@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
-	"github.com/tibrezus/harmostes/internal/claim"
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
+	"github.com/Harmostes/harmostes/internal/claim"
 )
 
 // PluginNodeConfig is the config for a "plugin" node. It maps to the existing

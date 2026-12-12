@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
 )
 
 func TestGateExecutorGreen(t *testing.T) {

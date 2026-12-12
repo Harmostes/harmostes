@@ -11,7 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/tibrezus/harmostes/internal/review"
+	"github.com/Harmostes/harmostes/internal/review"
 	"testing"
 	"time"
 
@@ -21,8 +21,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
-	"github.com/tibrezus/harmostes/internal/attempt"
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
+	"github.com/Harmostes/harmostes/internal/attempt"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"go.opentelemetry.io/otel"
@@ -2262,7 +2262,7 @@ func TestMultiArmHostilePrefixWakeIgnored(t *testing.T) {
 	pinReviewAPI(t, srv, true)
 	wf := gateWorkflow()
 	st := &fakeStatus{}
-	deps, ctx := gateEnvW(t, wf, st, "evil.com/github.com/tibrezus/harmostes#99", "labeled", "deadbeef123")
+	deps, ctx := gateEnvW(t, wf, st, "evil.com/github.com/Harmostes/harmostes#99", "labeled", "deadbeef123")
 
 	out, err := RunReviewGateSweep(ctx, deps, wf)
 	if err != nil {

@@ -17,7 +17,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
 )
 
 const testNS = "fleet"

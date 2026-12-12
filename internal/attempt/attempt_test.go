@@ -12,7 +12,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
 )
 
 // ---- workflow builders ------------------------------------------------------
@@ -275,9 +275,9 @@ func TestDeriveObjective_SourceRepoOverridesConfig(t *testing.T) {
 	// Source.Repo and config.repos derives its subject from the explicit
 	// field (identity stability for installs that predate the config seam).
 	wf := prReviewInstance1005()
-	wf.Spec.Source.Repo = "github.com/tibrezus/harmostes"
+	wf.Spec.Source.Repo = "github.com/Harmostes/harmostes"
 	obj := DeriveObjective(wf, TriggerContext{Revision: "x", Source: "webhook"})
-	if obj.PrimarySubject.Object != "github.com/tibrezus/harmostes" {
+	if obj.PrimarySubject.Object != "github.com/Harmostes/harmostes" {
 		t.Fatalf("primary subject = %+v, want the explicit Source.Repo verbatim", obj.PrimarySubject)
 	}
 	if len(obj.RelatedSubjects) != 0 {

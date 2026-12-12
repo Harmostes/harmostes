@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tibrezus/harmostes/api/v1alpha1"
-	"github.com/tibrezus/harmostes/internal/attempt"
-	"github.com/tibrezus/harmostes/internal/gate"
-	"github.com/tibrezus/harmostes/internal/review"
+	"github.com/Harmostes/harmostes/api/v1alpha1"
+	"github.com/Harmostes/harmostes/internal/attempt"
+	"github.com/Harmostes/harmostes/internal/gate"
+	"github.com/Harmostes/harmostes/internal/review"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 

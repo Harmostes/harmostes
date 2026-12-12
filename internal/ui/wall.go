@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
-	"github.com/tibrezus/harmostes/internal/graph"
-	"github.com/tibrezus/harmostes/internal/review"
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
+	"github.com/Harmostes/harmostes/internal/graph"
+	"github.com/Harmostes/harmostes/internal/review"
 )
 
 // ---------------------------------------------------------------------------

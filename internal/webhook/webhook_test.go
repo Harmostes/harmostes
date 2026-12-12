@@ -19,8 +19,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
-	"github.com/tibrezus/harmostes/internal/k8s"
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
+	"github.com/Harmostes/harmostes/internal/k8s"
 )
 
 // newTestHandler builds a webhook Handler backed by a fake client pre-loaded
@@ -296,7 +296,7 @@ func TestPullRequestEventGitHubNormalizesHost(t *testing.T) {
 	wf, _ := prWorkflow("w-gh", "", "")
 	h := newTestHandler(wf)
 
-	body := prEventBody("synchronize", 10, "def456abcdef456abcdef456abcdef456abcd", "tibrezus/harmostes", "https://github.com/tibrezus/harmostes")
+	body := prEventBody("synchronize", 10, "def456abcdef456abcdef456abcdef456abcd", "Harmostes/harmostes", "https://github.com/Harmostes/harmostes")
 	req := httptest.NewRequest(http.MethodPost, "/webhook/w-gh?namespace=harmostes", strings.NewReader(body))
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req, "w-gh")
@@ -305,7 +305,7 @@ func TestPullRequestEventGitHubNormalizesHost(t *testing.T) {
 	}
 	var got v1alpha1.Workflow
 	_ = h.Get(context.Background(), types.NamespacedName{Namespace: "harmostes", Name: "w-gh"}, &got)
-	if g := got.Annotations[TriggerPRAnnotation]; g != "github.com/tibrezus/harmostes#10" {
+	if g := got.Annotations[TriggerPRAnnotation]; g != "github.com/Harmostes/harmostes#10" {
 		t.Errorf("trigger-pr = %q, want github.com-normalized", g)
 	}
 }
@@ -464,14 +464,14 @@ func ciAssertion(t *testing.T, h *Handler, wfName, wantRepo string, wantActionSe
 func TestCIWakeCheckSuiteAnnotates(t *testing.T) {
 	wf, _ := prWorkflow("w-ci", "", "")
 	h := newTestHandler(wf)
-	body := []byte(`{"action":"completed","check_suite":{"head_sha":"` + validSHA + `","conclusion":"success"},"repository":{"full_name":"tibrezus/harmostes","html_url":"https://github.com/tibrezus/harmostes"}}`)
+	body := []byte(`{"action":"completed","check_suite":{"head_sha":"` + validSHA + `","conclusion":"success"},"repository":{"full_name":"Harmostes/harmostes","html_url":"https://github.com/Harmostes/harmostes"}}`)
 	req := httptest.NewRequest(http.MethodPost, "/webhook/w-ci?namespace=harmostes", bytes.NewReader(body))
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req, "w-ci")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
 	}
-	ann := ciAssertion(t, h, "w-ci", "github.com/tibrezus/harmostes", true)
+	ann := ciAssertion(t, h, "w-ci", "github.com/Harmostes/harmostes", true)
 	if ann[TriggerRevisionAnnotation] != validSHA {
 		t.Errorf("trigger-revision = %q", ann[TriggerRevisionAnnotation])
 	}
@@ -480,7 +480,7 @@ func TestCIWakeCheckSuiteAnnotates(t *testing.T) {
 func TestCIWakeCheckSuiteNonTerminalIgnored(t *testing.T) {
 	wf, _ := prWorkflow("w-ci2", "", "")
 	h := newTestHandler(wf)
-	body := []byte(`{"action":"requested","check_suite":{"head_sha":"` + validSHA + `"},"repository":{"full_name":"tibrezus/harmostes","html_url":"https://github.com/tibrezus/harmostes"}}`)
+	body := []byte(`{"action":"requested","check_suite":{"head_sha":"` + validSHA + `"},"repository":{"full_name":"Harmostes/harmostes","html_url":"https://github.com/Harmostes/harmostes"}}`)
 	req := httptest.NewRequest(http.MethodPost, "/webhook/w-ci2?namespace=harmostes", bytes.NewReader(body))
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req, "w-ci2")
@@ -497,14 +497,14 @@ func TestCIWakeCheckSuiteNonTerminalIgnored(t *testing.T) {
 func TestCIWakeWorkflowRunAnnotates(t *testing.T) {
 	wf, _ := prWorkflow("w-ci3", "", "")
 	h := newTestHandler(wf)
-	body := []byte(`{"action":"completed","workflow_run":{"head_sha":"` + validSHA + `","conclusion":"failure"},"repository":{"full_name":"tibrezus/harmostes","html_url":"https://github.com/tibrezus/harmostes"}}`)
+	body := []byte(`{"action":"completed","workflow_run":{"head_sha":"` + validSHA + `","conclusion":"failure"},"repository":{"full_name":"Harmostes/harmostes","html_url":"https://github.com/Harmostes/harmostes"}}`)
 	req := httptest.NewRequest(http.MethodPost, "/webhook/w-ci3?namespace=harmostes", bytes.NewReader(body))
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req, "w-ci3")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
 	}
-	ann := ciAssertion(t, h, "w-ci3", "github.com/tibrezus/harmostes", true)
+	ann := ciAssertion(t, h, "w-ci3", "github.com/Harmostes/harmostes", true)
 	if ann[TriggerRevisionAnnotation] != validSHA {
 		t.Errorf("trigger-revision = %q", ann[TriggerRevisionAnnotation])
 	}
@@ -514,14 +514,14 @@ func TestCIWakeStatusTerminalWakes(t *testing.T) {
 	wf, _ := prWorkflow("w-ci4", "", "")
 	h := newTestHandler(wf)
 	for _, state := range []string{"success", "failure", "error"} {
-		body := []byte(`{"state":"` + state + `","sha":"` + validSHA + `","repository":{"full_name":"tibrezus/harmostes","html_url":"https://github.com/tibrezus/harmostes"}}`)
+		body := []byte(`{"state":"` + state + `","sha":"` + validSHA + `","repository":{"full_name":"Harmostes/harmostes","html_url":"https://github.com/Harmostes/harmostes"}}`)
 		req := httptest.NewRequest(http.MethodPost, "/webhook/w-ci4?namespace=harmostes", bytes.NewReader(body))
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req, "w-ci4")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status %s: code %d", state, rec.Code)
 		}
-		if ann := ciAssertion(t, h, "w-ci4", "github.com/tibrezus/harmostes", true); ann[TriggerRevisionAnnotation] != validSHA {
+		if ann := ciAssertion(t, h, "w-ci4", "github.com/Harmostes/harmostes", true); ann[TriggerRevisionAnnotation] != validSHA {
 			t.Fatalf("state %s: trigger-revision = %q", state, ann[TriggerRevisionAnnotation])
 		}
 	}
@@ -530,7 +530,7 @@ func TestCIWakeStatusTerminalWakes(t *testing.T) {
 func TestCIWakeStatusPendingIgnored(t *testing.T) {
 	wf, _ := prWorkflow("w-ci5", "", "")
 	h := newTestHandler(wf)
-	body := []byte(`{"state":"pending","sha":"` + validSHA + `","repository":{"full_name":"tibrezus/harmostes","html_url":"https://github.com/tibrezus/harmostes"}}`)
+	body := []byte(`{"state":"pending","sha":"` + validSHA + `","repository":{"full_name":"Harmostes/harmostes","html_url":"https://github.com/Harmostes/harmostes"}}`)
 	req := httptest.NewRequest(http.MethodPost, "/webhook/w-ci5?namespace=harmostes", bytes.NewReader(body))
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req, "w-ci5")
@@ -547,7 +547,7 @@ func TestCIWakeStatusPendingIgnored(t *testing.T) {
 func TestCIWakeMissingSHA400(t *testing.T) {
 	wf, _ := prWorkflow("w-ci6", "", "")
 	h := newTestHandler(wf)
-	body := []byte(`{"action":"completed","check_suite":{"head_sha":""},"repository":{"full_name":"tibrezus/harmostes","html_url":"https://github.com/tibrezus/harmostes"}}`)
+	body := []byte(`{"action":"completed","check_suite":{"head_sha":""},"repository":{"full_name":"Harmostes/harmostes","html_url":"https://github.com/Harmostes/harmostes"}}`)
 	req := httptest.NewRequest(http.MethodPost, "/webhook/w-ci6?namespace=harmostes", bytes.NewReader(body))
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req, "w-ci6")
@@ -581,7 +581,7 @@ func TestCIWakeClearsStalePRWakeAnnotations(t *testing.T) {
 		TriggerTitleAnnotation: "an older PR wake",
 	}
 	h := newTestHandler(wf)
-	body := []byte(`{"action":"completed","check_suite":{"head_sha":"` + validSHA + `"},"repository":{"full_name":"tibrezus/harmostes","html_url":"https://github.com/tibrezus/harmostes"}}`)
+	body := []byte(`{"action":"completed","check_suite":{"head_sha":"` + validSHA + `"},"repository":{"full_name":"Harmostes/harmostes","html_url":"https://github.com/Harmostes/harmostes"}}`)
 	req := httptest.NewRequest(http.MethodPost, "/webhook/w-ci8?namespace=harmostes", bytes.NewReader(body))
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req, "w-ci8")
@@ -596,7 +596,7 @@ func TestCIWakeClearsStalePRWakeAnnotations(t *testing.T) {
 	if _, has := got.Annotations[TriggerTitleAnnotation]; has {
 		t.Error("CI wake must clear a stale trigger-title, still present")
 	}
-	if got.Annotations[v1alpha1.TriggerRepoAnnotation] != "github.com/tibrezus/harmostes" {
+	if got.Annotations[v1alpha1.TriggerRepoAnnotation] != "github.com/Harmostes/harmostes" {
 		t.Errorf("trigger-repo = %q", got.Annotations[v1alpha1.TriggerRepoAnnotation])
 	}
 }

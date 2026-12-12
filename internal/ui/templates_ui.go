@@ -8,7 +8,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
 )
 
 // templateCardView is the display model for a template in the list page.

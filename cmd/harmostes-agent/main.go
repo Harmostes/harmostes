@@ -20,16 +20,16 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"github.com/tibrezus/harmostes/internal/piargs"
+	"github.com/Harmostes/harmostes/internal/piargs"
 	"log"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/tibrezus/harmostes/internal/agent"
-	"github.com/tibrezus/harmostes/internal/observability"
-	"github.com/tibrezus/harmostes/version"
+	"github.com/Harmostes/harmostes/internal/agent"
+	"github.com/Harmostes/harmostes/internal/observability"
+	"github.com/Harmostes/harmostes/version"
 )
 
 var obsShutdown observability.ShutdownFunc

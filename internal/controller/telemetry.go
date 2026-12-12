@@ -15,7 +15,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
-	"github.com/tibrezus/harmostes/internal/observability"
+	"github.com/Harmostes/harmostes/internal/observability"
 )
 
 // recordWorkflowRunScheduled increments harmostes_workflow_runs_total{workflow,

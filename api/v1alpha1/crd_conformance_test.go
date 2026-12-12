@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tibrezus/harmostes/internal/crdwalk"
+	"github.com/Harmostes/harmostes/internal/crdwalk"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"sigs.k8s.io/yaml"
 )

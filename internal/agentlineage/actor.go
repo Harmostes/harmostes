@@ -26,8 +26,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/tibrezus/harmostes/internal/dapr"
-	"github.com/tibrezus/harmostes/internal/sessionstore"
+	"github.com/Harmostes/harmostes/internal/dapr"
+	"github.com/Harmostes/harmostes/internal/sessionstore"
 )
 
 // ActorType is the registered entity name.

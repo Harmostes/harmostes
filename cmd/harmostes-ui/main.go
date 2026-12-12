@@ -35,13 +35,13 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/tibrezus/harmostes"
-	"github.com/tibrezus/harmostes/internal/dapr"
-	"github.com/tibrezus/harmostes/internal/k8s"
-	"github.com/tibrezus/harmostes/internal/timeline"
-	"github.com/tibrezus/harmostes/internal/ui"
-	"github.com/tibrezus/harmostes/internal/ui/fixture"
-	"github.com/tibrezus/harmostes/version"
+	"github.com/Harmostes/harmostes"
+	"github.com/Harmostes/harmostes/internal/dapr"
+	"github.com/Harmostes/harmostes/internal/k8s"
+	"github.com/Harmostes/harmostes/internal/timeline"
+	"github.com/Harmostes/harmostes/internal/ui"
+	"github.com/Harmostes/harmostes/internal/ui/fixture"
+	"github.com/Harmostes/harmostes/version"
 )
 
 func main() {

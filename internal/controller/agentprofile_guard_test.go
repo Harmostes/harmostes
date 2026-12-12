@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tibrezus/harmostes/api/v1alpha1"
+	"github.com/Harmostes/harmostes/api/v1alpha1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/events"

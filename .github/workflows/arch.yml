@@ -193,7 +193,7 @@ jobs:
             echo "raw/arch/harmostes unchanged — nothing to push"
             exit 0
           fi
-          git commit -m "arch-sync(harmostes): refresh from tibrezus/harmostes@${GITHUB_SHA}"
+          git commit -m "arch-sync(harmostes): refresh from Harmostes/harmostes@${GITHUB_SHA}"
           # Rebase on concurrent instance pushes instead of failing the run.
           for attempt in 1 2 3; do
             git push origin main && break

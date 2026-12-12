@@ -22,7 +22,7 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/tibrezus/harmostes/internal/observability"
+	"github.com/Harmostes/harmostes/internal/observability"
 )
 
 // Client is the Dapr surface harmostes uses.

@@ -5,10 +5,10 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
-	"github.com/tibrezus/harmostes/internal/agent"
-	"github.com/tibrezus/harmostes/internal/observability"
-	"github.com/tibrezus/harmostes/internal/worker"
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
+	"github.com/Harmostes/harmostes/internal/agent"
+	"github.com/Harmostes/harmostes/internal/observability"
+	"github.com/Harmostes/harmostes/internal/worker"
 )
 
 // GateExecutor runs a "gate" node — a validation plugin where exit 0 = green

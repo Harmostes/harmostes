@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
 )
 
 // ---------------------------------------------------------------------------
@@ -49,9 +49,9 @@ const maxSlugLen = 40
 // repoSlug extracts a DNS-safe slug from a git repo URL or short path.
 //
 // Accepts:
-//   - full HTTPS/SSH URLs: "https://github.com/tibrezus/harmostes.git",
+//   - full HTTPS/SSH URLs: "https://github.com/Harmostes/harmostes.git",
 //     "git@github.com:tibrezus/harmostes.git"
-//   - short paths: "github.com/tibrezus/harmostes"
+//   - short paths: "github.com/Harmostes/harmostes"
 //   - bare names: "harmostes"
 //
 // The slug is the final path component, lowercased, with a .git suffix

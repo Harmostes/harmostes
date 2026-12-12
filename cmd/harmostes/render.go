@@ -7,7 +7,7 @@ import (
 	"io"
 	"text/tabwriter"
 
-	"github.com/tibrezus/harmostes/internal/ops"
+	"github.com/Harmostes/harmostes/internal/ops"
 )
 
 func printWorkflowsTable(w io.Writer, ws []ops.WorkflowSummary) {

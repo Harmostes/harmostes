@@ -17,8 +17,8 @@ namespace: harmostes
 namespaceCreate: true
 
 image:
-  controller: ghcr.io/tibrezus/harmostes-controller:0.6.0   # Phase 0: requires --daprd-image/--otlp-insecure flags (≥0.6.0)
-  worker: ghcr.io/tibrezus/harmostes-worker:0.4.2
+  controller: ghcr.io/harmostes/harmostes-controller:0.6.0   # Phase 0: requires --daprd-image/--otlp-insecure flags (≥0.6.0)
+  worker: ghcr.io/harmostes/harmostes-worker:0.4.2
   pullSecret: ghcr-pull   # set to "" to disable
 
 skills:
@@ -252,7 +252,7 @@ workerPool:
 forkMaintenance:
   enabled: false
   # WHO renders the engine payload ConfigMaps (scripts/checks/hooks/defs/
-  # skill): the template repo tibrezus/harmostes-template-fork-maintenance
+  # skill): the template repo Harmostes/harmostes-template-fork-maintenance
   # (code) + the config tier (defs, per-env data) — ALWAYS since phase 4
   # (#792). The chart renders ONLY the consumers (pool mounts +
   # HARMOSTES_EXTRA_CONFIGMAP_MOUNTS + the resolver). The payload key is
@@ -300,7 +300,7 @@ ui:
   readOnly: false
   readOnlyAs: ""
   adminGroups: "harmostes-admins"
-  image: ghcr.io/tibrezus/harmostes-ui:dev
+  image: ghcr.io/harmostes/harmostes-ui:dev
   serviceAccount: harmostes-ui
   host: harmostes.rezus.cloud   # Gateway API HTTPRoute hostname (behind Authentik forward-auth)
   # Dev-identity writes (X-Harmostes-Dev-User → POST /workflows): leave false
@@ -365,7 +365,7 @@ observability:
 # spec. Plugins reference in-image built-ins by bare name — no configMap refs.
 # Change a template here, release the chart, Flux reconciles.
 # workflowTemplates: REMOVED (three-tier phase 4, #792) — every template
-# ships from its own repo (tibrezus/harmostes-template-{fork-maintenance,
+# ships from its own repo (Harmostes/harmostes-template-{fork-maintenance,
 # pr-review,wiki-lint,noop}), wired by the deployment's Kustomizations.
 # The chart renders zero WorkflowTemplates by construction.
 # tasks: REMOVED (three-tier phase 4, #792) — task texts ride their

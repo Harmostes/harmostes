@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tibrezus/harmostes/internal/dapr"
+	"github.com/Harmostes/harmostes/internal/dapr"
 )
 
 // fakeSidecar stands in for the Dapr sidecar: actor-scoped state keyed by

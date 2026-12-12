@@ -1,7 +1,7 @@
 package main
 
 import (
-	"github.com/tibrezus/harmostes/version"
+	"github.com/Harmostes/harmostes/version"
 )
 
 // Build metadata (ldflags-injected by GoReleaser, same as the other cmds).

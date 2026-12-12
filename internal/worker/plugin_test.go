@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tibrezus/harmostes/internal/agent"
+	"github.com/Harmostes/harmostes/internal/agent"
 )
 
 // #350: SpawnEnv is evaluated at RUN time — before NewRPC spawns the pi

@@ -9,9 +9,9 @@ import (
 
 	"log/slog"
 
-	"github.com/tibrezus/harmostes/api/v1alpha1"
-	"github.com/tibrezus/harmostes/internal/k8s"
-	"github.com/tibrezus/harmostes/internal/materialize"
+	"github.com/Harmostes/harmostes/api/v1alpha1"
+	"github.com/Harmostes/harmostes/internal/k8s"
+	"github.com/Harmostes/harmostes/internal/materialize"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/config"
 )

@@ -13,7 +13,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	"github.com/tibrezus/harmostes/internal/k8s"
+	"github.com/Harmostes/harmostes/internal/k8s"
 )
 
 // withManualMeter installs a manual-reader meter provider as the global meter,

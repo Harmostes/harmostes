@@ -11,7 +11,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/tibrezus/harmostes/internal/piargs"
+	"github.com/Harmostes/harmostes/internal/piargs"
 )
 
 func main() {

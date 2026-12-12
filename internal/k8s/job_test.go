@@ -19,7 +19,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	sigsyaml "sigs.k8s.io/yaml"
 
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
 
 	"k8s.io/utils/ptr"
 )
@@ -70,7 +70,7 @@ func TestBuildJobShape(t *testing.T) {
 		TTLSecondsAfterFinished: &ttl,
 		PluginConfigMaps:        []string{"fork-maintenance-plugins"},
 		DaprdImage:              "ghcr.io/daprio/daprd:1.16",
-		ExtraEnv:                []string{"HARMOSTES_TRIGGER_PR=github.com/tibrezus/harmostes#264", "malformed-no-equals", ""},
+		ExtraEnv:                []string{"HARMOSTES_TRIGGER_PR=github.com/Harmostes/harmostes#264", "malformed-no-equals", ""},
 	})
 
 	if job.GenerateName != attempt.Name+"-" || job.Namespace != attempt.Namespace {
@@ -112,7 +112,7 @@ func TestBuildJobShape(t *testing.T) {
 	if env["HARMOSTES_WORKFLOW"] != "pr-review-harmostes" || env["HARMOSTES_NAMESPACE"] != "harmostes" {
 		t.Fatalf("workflow env missing: %v", env)
 	}
-	if env["HARMOSTES_TRIGGER_PR"] != "github.com/tibrezus/harmostes#264" {
+	if env["HARMOSTES_TRIGGER_PR"] != "github.com/Harmostes/harmostes#264" {
 		t.Fatalf("trigger envelope env not passed through: %v", env)
 	}
 

@@ -17,13 +17,13 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
-	"github.com/tibrezus/harmostes/internal/capability"
-	"github.com/tibrezus/harmostes/internal/claim"
-	"github.com/tibrezus/harmostes/internal/dapr"
-	"github.com/tibrezus/harmostes/internal/observability"
-	"github.com/tibrezus/harmostes/internal/timeline"
-	"github.com/tibrezus/harmostes/internal/worker"
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
+	"github.com/Harmostes/harmostes/internal/capability"
+	"github.com/Harmostes/harmostes/internal/claim"
+	"github.com/Harmostes/harmostes/internal/dapr"
+	"github.com/Harmostes/harmostes/internal/observability"
+	"github.com/Harmostes/harmostes/internal/timeline"
+	"github.com/Harmostes/harmostes/internal/worker"
 )
 
 // MaxIterations guards against infinite loops in cyclic graphs where maxRetries

@@ -3,7 +3,7 @@ package ui
 import (
 	"testing"
 
-	"github.com/tibrezus/harmostes/api/v1alpha1"
+	"github.com/Harmostes/harmostes/api/v1alpha1"
 )
 
 // wrapTitle: long model ids split at a path separator — the FULL id renders

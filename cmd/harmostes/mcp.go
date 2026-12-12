@@ -22,7 +22,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/tibrezus/harmostes/internal/ops"
+	"github.com/Harmostes/harmostes/internal/ops"
 )
 
 const mcpUsage = `usage: harmostes mcp [flags]

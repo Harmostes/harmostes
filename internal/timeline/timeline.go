@@ -26,7 +26,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/tibrezus/harmostes/internal/dapr"
+	"github.com/Harmostes/harmostes/internal/dapr"
 )
 
 // KeyPrefix namespaces all timeline state keys.

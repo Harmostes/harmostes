@@ -21,7 +21,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/tibrezus/harmostes/internal/ops"
+	"github.com/Harmostes/harmostes/internal/ops"
 )
 
 // coreFactory abstracts cluster connection so tests inject a fake-backed

@@ -14,10 +14,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
 	"log/slog"
 
-	"github.com/tibrezus/harmostes/internal/claim"
+	"github.com/Harmostes/harmostes/internal/claim"
 )
 
 // ResolveOptions parameterize ResolveOrCreate.

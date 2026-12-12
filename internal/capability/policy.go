@@ -23,7 +23,7 @@ import (
 	"sort"
 	"strings"
 
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
 )
 
 // Violation describes a single unmet capability requirement.

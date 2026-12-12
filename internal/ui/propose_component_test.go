@@ -16,8 +16,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tibrezus/harmostes/internal/ui"
-	"github.com/tibrezus/harmostes/internal/ui/fixture"
+	"github.com/Harmostes/harmostes/internal/ui"
+	"github.com/Harmostes/harmostes/internal/ui/fixture"
 )
 
 // committedTemplateFile plays the template repo's template.yaml — document

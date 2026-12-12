@@ -13,7 +13,7 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
-	"github.com/tibrezus/harmostes/internal/observability"
+	"github.com/Harmostes/harmostes/internal/observability"
 )
 
 // withTestTracer installs an in-memory span exporter (synchronous) as the global

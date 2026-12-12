@@ -16,7 +16,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
 )
 
 // workflowTestServer builds a Server with a fake k8s client preloaded with objects.
@@ -181,7 +181,7 @@ func TestWorkflowListHubTable(t *testing.T) {
 		}
 	}
 	wfs := []*v1alpha1.Workflow{
-		mkWf("pr-review-harmostes", "pr-review", "github.com/tibrezus/harmostes"),
+		mkWf("pr-review-harmostes", "pr-review", "github.com/Harmostes/harmostes"),
 		mkWf("pr-review-rhesadox", "pr-review", "git.rezus.cloud/tibrez/rhesadox"),
 		mkWf("signoz", "sync", "github.com/rezuscloud/signoz"),
 	}

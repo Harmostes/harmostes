@@ -24,7 +24,7 @@ import (
 
 	"github.com/PuerkitoBio/goquery"
 
-	"github.com/tibrezus/harmostes/internal/ui/fixture"
+	"github.com/Harmostes/harmostes/internal/ui/fixture"
 )
 
 const fixtureNamespace = "fixture-ns"

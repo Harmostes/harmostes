@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tibrezus/harmostes/api/v1alpha1"
+	"github.com/Harmostes/harmostes/api/v1alpha1"
 )
 
 // #786 run-form contract: a DECLARED runtime set must never silently shrink

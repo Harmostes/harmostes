@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
 )
 
 func specNodes(nodes ...v1alpha1.NodeSpec) []v1alpha1.NodeSpec { return nodes }
