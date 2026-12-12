@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.12](https://github.com/Harmostes/harmostes/compare/v1.12.11...v1.12.12) (2026-12-12)
+
+
+### Bug Fixes
+
+* **release:** goreleaser image repos + chart push to the Harmostes org namespace ([#1069](https://github.com/Harmostes/harmostes/issues/1069)) ([67fcd9a](https://github.com/Harmostes/harmostes/commit/67fcd9afad7b56032a02fa76144afcdac997183c))
+
 ## [1.12.11](https://github.com/Harmostes/harmostes/compare/v1.12.10...v1.12.11) (2026-12-12)
 
 
