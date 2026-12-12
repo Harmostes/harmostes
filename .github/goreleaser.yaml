@@ -21,9 +21,9 @@ builds:
     goarch: [amd64]
     ldflags:
       - -s -w
-      - -X github.com/tibrezus/harmostes/version.Version={{.Version}}
-      - -X github.com/tibrezus/harmostes/version.GitCommit={{.ShortCommit}}
-      - -X github.com/tibrezus/harmostes/version.BuildTime={{.CommitDate}}
+      - -X github.com/Harmostes/harmostes/version.Version={{.Version}}
+      - -X github.com/Harmostes/harmostes/version.GitCommit={{.ShortCommit}}
+      - -X github.com/Harmostes/harmostes/version.BuildTime={{.CommitDate}}
 
   - id: worker
     main: ./cmd/harmostes-worker
@@ -34,9 +34,9 @@ builds:
     goarch: [amd64]
     ldflags:
       - -s -w
-      - -X github.com/tibrezus/harmostes/version.Version={{.Version}}
-      - -X github.com/tibrezus/harmostes/version.GitCommit={{.ShortCommit}}
-      - -X github.com/tibrezus/harmostes/version.BuildTime={{.CommitDate}}
+      - -X github.com/Harmostes/harmostes/version.Version={{.Version}}
+      - -X github.com/Harmostes/harmostes/version.GitCommit={{.ShortCommit}}
+      - -X github.com/Harmostes/harmostes/version.BuildTime={{.CommitDate}}
 
   - id: agent
     main: ./cmd/harmostes-agent
@@ -47,9 +47,9 @@ builds:
     goarch: [amd64]
     ldflags:
       - -s -w
-      - -X github.com/tibrezus/harmostes/version.Version={{.Version}}
-      - -X github.com/tibrezus/harmostes/version.GitCommit={{.ShortCommit}}
-      - -X github.com/tibrezus/harmostes/version.BuildTime={{.CommitDate}}
+      - -X github.com/Harmostes/harmostes/version.Version={{.Version}}
+      - -X github.com/Harmostes/harmostes/version.GitCommit={{.ShortCommit}}
+      - -X github.com/Harmostes/harmostes/version.BuildTime={{.CommitDate}}
 
   - id: ui
     main: ./cmd/harmostes-ui
@@ -60,9 +60,9 @@ builds:
     goarch: [amd64]
     ldflags:
       - -s -w
-      - -X github.com/tibrezus/harmostes/version.Version={{.Version}}
-      - -X github.com/tibrezus/harmostes/version.GitCommit={{.ShortCommit}}
-      - -X github.com/tibrezus/harmostes/version.BuildTime={{.CommitDate}}
+      - -X github.com/Harmostes/harmostes/version.Version={{.Version}}
+      - -X github.com/Harmostes/harmostes/version.GitCommit={{.ShortCommit}}
+      - -X github.com/Harmostes/harmostes/version.BuildTime={{.CommitDate}}
 
   # The operator/agent CLI is a LAPTOP tool: multi-OS, multi-arch (the
   # cluster builds above stay linux/amd64 — they run as cluster workloads).
@@ -76,9 +76,9 @@ builds:
     goarch: [amd64, arm64]
     ldflags:
       - -s -w
-      - -X github.com/tibrezus/harmostes/version.Version={{.Version}}
-      - -X github.com/tibrezus/harmostes/version.GitCommit={{.ShortCommit}}
-      - -X github.com/tibrezus/harmostes/version.BuildTime={{.CommitDate}}
+      - -X github.com/Harmostes/harmostes/version.Version={{.Version}}
+      - -X github.com/Harmostes/harmostes/version.GitCommit={{.ShortCommit}}
+      - -X github.com/Harmostes/harmostes/version.BuildTime={{.CommitDate}}
 
 # Two archives, one per audience (GoReleaser OSS forbids one archive over
 # multiple builds): the CLI laptop tarball (multi-OS) keeps the plain
@@ -176,5 +176,5 @@ changelog:
 
 release:
   github:
-    owner: tibrezus
+    owner: Harmostes
     name: harmostes
