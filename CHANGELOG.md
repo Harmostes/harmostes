@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.13](https://github.com/Harmostes/harmostes/compare/v1.12.12...v1.12.13) (2026-12-12)
+
+
+### Bug Fixes
+
+* **release:** goreleaser release slug + version ldflags to the Harmostes org ([#1071](https://github.com/Harmostes/harmostes/issues/1071)) ([2cf4773](https://github.com/Harmostes/harmostes/commit/2cf4773b18afb111978da45a3d2cdd0a227b2721))
+
 ## [1.12.12](https://github.com/Harmostes/harmostes/compare/v1.12.11...v1.12.12) (2026-12-12)
 
 
