@@ -116,7 +116,7 @@ dockers_v2:
     ids: [controller]
     dockerfile: .github/Dockerfile.controller.release
     images:
-      - ghcr.io/tibrezus/harmostes-controller
+      - ghcr.io/harmostes/harmostes-controller
     tags:
       - "{{ .Version }}"
       - "{{ .Major }}.{{ .Minor }}"
@@ -133,7 +133,7 @@ dockers_v2:
     ids: [worker, agent]
     dockerfile: .github/Dockerfile.worker.release
     images:
-      - ghcr.io/tibrezus/harmostes-worker
+      - ghcr.io/harmostes/harmostes-worker
     tags:
       - "{{ .Version }}"
       - "{{ .Major }}.{{ .Minor }}"
@@ -153,7 +153,7 @@ dockers_v2:
     ids: [ui]
     dockerfile: .github/Dockerfile.ui.release
     images:
-      - ghcr.io/tibrezus/harmostes-ui
+      - ghcr.io/harmostes/harmostes-ui
     tags:
       - "{{ .Version }}"
       - "{{ .Major }}.{{ .Minor }}"
