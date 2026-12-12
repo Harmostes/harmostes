@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.11](https://github.com/Harmostes/harmostes/compare/v1.12.10...v1.12.11) (2026-12-12)
+
+
+### Bug Fixes
+
+* **org:** move the platform to the Harmostes org — module path, GHCR namespace, CI self-references ([#1063](https://github.com/Harmostes/harmostes/issues/1063)) ([21e683f](https://github.com/Harmostes/harmostes/commit/21e683fb9f5ddc14a17614ef127ade3cd857846c))
+
 ## [1.12.10](https://github.com/tibrezus/harmostes/compare/v1.12.9...v1.12.10) (2026-12-11)
 
 
