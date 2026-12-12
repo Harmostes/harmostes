@@ -7,7 +7,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/utils/ptr"
 
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
 )
 
 // #707 gate half 2: uid separation renders ONLY when the uid is set — the

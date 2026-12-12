@@ -6,18 +6,18 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/tibrezus/harmostes/internal/timeline"
+	"github.com/Harmostes/harmostes/internal/timeline"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
-	"github.com/tibrezus/harmostes/internal/dapr"
-	"github.com/tibrezus/harmostes/internal/observability"
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
+	"github.com/Harmostes/harmostes/internal/dapr"
+	"github.com/Harmostes/harmostes/internal/observability"
 
-	"github.com/tibrezus/harmostes/internal/agent"
+	"github.com/Harmostes/harmostes/internal/agent"
 )
 
 // Outcome of a pipeline run.

@@ -45,21 +45,21 @@ jobs:
           # The upsert: one open issue per degraded object, ever. Fold
           # recurring identical errors into the existing issue (the
           # reconciler re-fires every interval — a comment per fire is spam).
-          existing="$(gh issue list -R tibrezus/harmostes --state open \
+          existing="$(gh issue list -R Harmostes/harmostes --state open \
             --search "$title in:title" --json number --jq '.[0].number' 2>/dev/null || true)"
           if [ -n "$existing" ]; then
-            if gh issue view "$existing" -R tibrezus/harmostes --json comments \
+            if gh issue view "$existing" -R Harmostes/harmostes --json comments \
                  --jq '.comments[-1].body' 2>/dev/null | grep -qF "$MESSAGE"; then
               echo "issue #$existing already carries this occurrence — folded"
               exit 0
             fi
-            gh issue comment "$existing" -R tibrezus/harmostes \
+            gh issue comment "$existing" -R Harmostes/harmostes \
               --body "recurrence $(date -u +%FT%TZ): $MESSAGE"
             echo "appended recurrence to #$existing"
           else
-            gh issue create -R tibrezus/harmostes \
+            gh issue create -R Harmostes/harmostes \
               --title "$title" --body "$body" \
               --label "flux-health" 2>/dev/null \
-            || gh issue create -R tibrezus/harmostes --title "$title" --body "$body"
+            || gh issue create -R Harmostes/harmostes --title "$title" --body "$body"
             echo "filed the tracking issue"
           fi

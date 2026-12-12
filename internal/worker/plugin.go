@@ -26,10 +26,10 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
-	"github.com/tibrezus/harmostes/internal/agent"
-	"github.com/tibrezus/harmostes/internal/dapr"
-	"github.com/tibrezus/harmostes/internal/observability"
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
+	"github.com/Harmostes/harmostes/internal/agent"
+	"github.com/Harmostes/harmostes/internal/dapr"
+	"github.com/Harmostes/harmostes/internal/observability"
 )
 
 // PluginResult is the JSON a plugin emits as the LAST line of stdout.

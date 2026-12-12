@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tibrezus/harmostes/internal/dapr"
+	"github.com/Harmostes/harmostes/internal/dapr"
 )
 
 // mockDaprClient is a test double for dapr.Client that allows overriding behavior

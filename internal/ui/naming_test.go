@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
 )
 
 func TestRepoSlug(t *testing.T) {
@@ -14,19 +14,19 @@ func TestRepoSlug(t *testing.T) {
 		want string
 	}{
 		// HTTPS URLs
-		{"https github with .git", "https://github.com/tibrezus/harmostes.git", "harmostes"},
-		{"https github no .git", "https://github.com/tibrezus/harmostes", "harmostes"},
+		{"https github with .git", "https://github.com/Harmostes/harmostes.git", "harmostes"},
+		{"https github no .git", "https://github.com/Harmostes/harmostes", "harmostes"},
 		{"https codeberg", "https://codeberg.org/forgejo/forgejo", "forgejo"},
 		{"https forgejo subpath", "https://git.rezus.cloud/tibrez/rhesadox.git", "rhesadox"},
 		// SSH URLs
 		{"ssh github", "git@github.com:tibrezus/harmostes.git", "harmostes"},
 		{"ssh gitlab", "git@gitlab.com:rezusnet/operations/k8s-config.git", "k8s-config"},
 		// Short paths
-		{"short path", "github.com/tibrezus/harmostes", "harmostes"},
+		{"short path", "github.com/Harmostes/harmostes", "harmostes"},
 		{"bare name", "harmostes", "harmostes"},
 		// Edge cases
 		{"uppercase normalised", "https://github.com/Tibrezus/Harmostes.git", "harmostes"},
-		{"trailing slash", "https://github.com/tibrezus/harmostes/", "harmostes"},
+		{"trailing slash", "https://github.com/Harmostes/harmostes/", "harmostes"},
 		{"empty", "", ""},
 		{"only domain", "https://github.com", "githubcom"},
 		// Special characters stripped
@@ -49,8 +49,8 @@ func TestDeterministicWorkflowName(t *testing.T) {
 		repoURL  string
 		want     string
 	}{
-		{"wiki-lint", "https://github.com/tibrezus/harmostes.git", "wiki-lint-harmostes"},
-		{"pr-review", "https://github.com/tibrezus/harmostes.git", "pr-review-harmostes"},
+		{"wiki-lint", "https://github.com/Harmostes/harmostes.git", "wiki-lint-harmostes"},
+		{"pr-review", "https://github.com/Harmostes/harmostes.git", "pr-review-harmostes"},
 		{"fork-maintenance", "https://github.com/rezuscloud/dapr.git", "fork-maintenance-dapr"},
 		{"noop", "smoke", "noop-smoke"},
 		// Empty inputs
@@ -83,18 +83,18 @@ func TestDeterministicWorkflowName_DNSSafe(t *testing.T) {
 func TestWorkflowTarget_SourceRepo(t *testing.T) {
 	wf := v1alpha1.WorkflowSpec{
 		Source: v1alpha1.SourceSpec{
-			Repo: "https://github.com/tibrezus/harmostes.git",
+			Repo: "https://github.com/Harmostes/harmostes.git",
 		},
 	}
 	got := workflowTarget(wf)
-	if got != "https://github.com/tibrezus/harmostes.git" {
+	if got != "https://github.com/Harmostes/harmostes.git" {
 		t.Errorf("workflowTarget() = %q, want the source repo URL", got)
 	}
 }
 
 func TestWorkflowTarget_ReviewValidate_PrepareRepos(t *testing.T) {
 	config, _ := json.Marshal(map[string]any{
-		"repos": []string{"github.com/tibrezus/harmostes"},
+		"repos": []string{"github.com/Harmostes/harmostes"},
 		"label": "needs-review",
 	})
 	wf := v1alpha1.WorkflowSpec{
@@ -108,7 +108,7 @@ func TestWorkflowTarget_ReviewValidate_PrepareRepos(t *testing.T) {
 		},
 	}
 	got := workflowTarget(wf)
-	if got != "github.com/tibrezus/harmostes" {
+	if got != "github.com/Harmostes/harmostes" {
 		t.Errorf("workflowTarget() = %q, want the prepare repos entry", got)
 	}
 }
@@ -170,12 +170,12 @@ func TestDeterministicNameForExistingWorkflows(t *testing.T) {
 		repo string
 		want string
 	}{
-		{"wiki-lint", "https://github.com/tibrezus/harmostes.git", "wiki-lint-harmostes"},
+		{"wiki-lint", "https://github.com/Harmostes/harmostes.git", "wiki-lint-harmostes"},
 		{"wiki-lint", "https://github.com/rezuscloud/platform-website", "wiki-lint-platform-website"},
 		{"wiki-lint", "https://github.com/rezuscloud/rezuscloud.git", "wiki-lint-rezuscloud"},
 		{"wiki-lint", "https://github.com/rezuscloud/signoz.git", "wiki-lint-signoz"},
 		{"wiki-lint", "https://codeberg.org/forgejo/forgejo", "wiki-lint-forgejo"},
-		{"pr-review", "github.com/tibrezus/harmostes", "pr-review-harmostes"},
+		{"pr-review", "github.com/Harmostes/harmostes", "pr-review-harmostes"},
 		{"pr-review", "github.com/rezuscloud/llm-wiki", "pr-review-llm-wiki"},
 		{"pr-review", "github.com/tibrez/rhesadox", "pr-review-rhesadox"},
 		{"noop", "smoke", "noop-smoke"},

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
-	"github.com/tibrezus/harmostes/internal/worker"
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
+	"github.com/Harmostes/harmostes/internal/worker"
 )
 
 func TestCompileWorkflowProducesScope(t *testing.T) {

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tibrezus/harmostes/internal/dapr"
+	"github.com/Harmostes/harmostes/internal/dapr"
 )
 
 // fakeDapr is an in-memory Dapr state store honouring the two extra methods

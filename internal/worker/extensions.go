@@ -3,7 +3,7 @@ package worker
 import (
 	"fmt"
 
-	"github.com/tibrezus/harmostes/api/v1alpha1"
+	"github.com/Harmostes/harmostes/api/v1alpha1"
 )
 
 // Extension composition (ADR-0011 amendment, three-tier 1b / #786): the

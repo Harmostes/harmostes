@@ -29,10 +29,10 @@ import (
 	fakectrl "sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/yaml"
 
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
-	"github.com/tibrezus/harmostes/internal/crdwalk"
-	"github.com/tibrezus/harmostes/internal/k8s"
-	"github.com/tibrezus/harmostes/internal/ui"
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
+	"github.com/Harmostes/harmostes/internal/crdwalk"
+	"github.com/Harmostes/harmostes/internal/k8s"
+	"github.com/Harmostes/harmostes/internal/ui"
 )
 
 // DevUser is the identity the fixture world belongs to. `harmostes-ui

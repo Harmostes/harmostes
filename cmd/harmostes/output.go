@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/tibrezus/harmostes/internal/ops"
+	"github.com/Harmostes/harmostes/internal/ops"
 )
 
 // say/sayf/sayln write command output with the write error ignored

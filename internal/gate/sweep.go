@@ -20,11 +20,11 @@ import (
 
 	batchv1 "k8s.io/api/batch/v1"
 
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
-	"github.com/tibrezus/harmostes/internal/attempt"
-	"github.com/tibrezus/harmostes/internal/k8s"
-	"github.com/tibrezus/harmostes/internal/review"
-	"github.com/tibrezus/harmostes/internal/timeline"
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
+	"github.com/Harmostes/harmostes/internal/attempt"
+	"github.com/Harmostes/harmostes/internal/k8s"
+	"github.com/Harmostes/harmostes/internal/review"
+	"github.com/Harmostes/harmostes/internal/timeline"
 )
 
 // reDispatchGrace bounds how long an armed-but-never-dispatched claim

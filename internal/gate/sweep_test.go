@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
-	"github.com/tibrezus/harmostes/internal/review"
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
+	"github.com/Harmostes/harmostes/internal/review"
 )
 
 // Shared fixtures for the gate tests. The single-slot suite was re-indexed
@@ -86,7 +86,7 @@ func TestParsePRPointer(t *testing.T) {
 		wantError bool
 	}{
 		{"git.rezus.cloud/tibrez/rhesadox#1566", "git.rezus.cloud/tibrez/rhesadox", 1566, false},
-		{"github.com/tibrezus/harmostes#10", "github.com/tibrezus/harmostes", 10, false},
+		{"github.com/Harmostes/harmostes#10", "github.com/Harmostes/harmostes", 10, false},
 		{"nohash", "", 0, true},
 		{"repo/x#zero", "", 0, true},
 	}

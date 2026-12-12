@@ -11,9 +11,10 @@ name: Preview Image Cleanup
 # (preview-artifacts skips forks) — no fork concern.
 #
 # Credential contract: HARMOSTES_GITHUB_TOKEN needs read:packages +
-# delete:packages on the tibrezus/* user namespace. The push proves
-# packages:write only — the list call below fails LOUD naming the missing
-# scopes before any delete can be considered (#504: fail loudly, name the
+# delete:packages on the ORG namespace (Harmostes/*) — the classic PAT
+# works as org-admin package access since the 2026-12-08 org migration.
+# The push proves packages:write only — the list call below fails LOUD
+# naming the missing scopes before any delete can be considered (#504: fail loudly, name the
 # cause). First runs ship with dry_run: true; the listing is the review
 # artifact.
 
@@ -32,7 +33,7 @@ permissions:
 
 env:
   PACKAGES: harmostes-controller harmostes-ui harmostes-worker
-  REPO: tibrezus/harmostes
+  REPO: Harmostes/harmostes
 
 jobs:
   purge:
@@ -48,8 +49,8 @@ jobs:
           for pkg in $PACKAGES; do
             page=1
             while :; do
-              versions="$(gh api "users/tibrezus/packages/container/${pkg}/versions?per_page=100&page=${page}")" \
-                || { echo "::error::listing ${pkg} versions failed — HARMOSTES_GITHUB_TOKEN needs read:packages (and delete:packages for the real run) on the tibrezus/* user namespace; extend the PAT and re-dispatch"; exit 1; }
+              versions="$(gh api "orgs/Harmostes/packages/container/${pkg}/versions?per_page=100&page=${page}")" \
+                || { echo "::error::listing ${pkg} versions failed — HARMOSTES_GITHUB_TOKEN needs read:packages (and delete:packages for the real run) on the Harmostes/* org namespace; extend the PAT and re-dispatch"; exit 1; }
               if [ "$(echo "$versions" | jq 'length')" -eq 0 ]; then
                 break
               fi
@@ -75,7 +76,7 @@ jobs:
                 if [ "$DRY_RUN" = "true" ]; then
                   echo "WOULD DELETE $pkg version $id ($tags) — pr #$pr $state"
                 else
-                  gh api -X DELETE "users/tibrezus/packages/container/${pkg}/versions/${id}"
+                  gh api -X DELETE "orgs/Harmostes/packages/container/${pkg}/versions/${id}"
                   echo "deleted $pkg version $id ($tags) — pr #$pr $state"
                 fi
               done < <(echo "$versions" | jq -c '.[]')

@@ -14,8 +14,8 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
-	k8s "github.com/tibrezus/harmostes/internal/k8s"
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
+	k8s "github.com/Harmostes/harmostes/internal/k8s"
 )
 
 func TestConsumerSubscribeEndpoint(t *testing.T) {

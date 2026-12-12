@@ -4,7 +4,7 @@ import (
 	"flag"
 	"io"
 
-	"github.com/tibrezus/harmostes/internal/ops"
+	"github.com/Harmostes/harmostes/internal/ops"
 )
 
 // globals carries the flags every command shares. Registered into each

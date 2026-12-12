@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tibrezus/harmostes/internal/sessionstore"
+	"github.com/Harmostes/harmostes/internal/sessionstore"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -18,7 +18,7 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
 )
 
 // attemptGVK is the Attempt's fully-qualified kind (owner references).

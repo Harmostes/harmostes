@@ -23,9 +23,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
-	"github.com/tibrezus/harmostes/internal/attempt"
-	"github.com/tibrezus/harmostes/internal/k8s"
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
+	"github.com/Harmostes/harmostes/internal/attempt"
+	"github.com/Harmostes/harmostes/internal/k8s"
 	"k8s.io/apimachinery/pkg/runtime"
 )
 

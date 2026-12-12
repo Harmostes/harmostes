@@ -29,11 +29,11 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
-	"github.com/tibrezus/harmostes/internal/attempt"
-	"github.com/tibrezus/harmostes/internal/dapr"
-	"github.com/tibrezus/harmostes/internal/observability"
-	"github.com/tibrezus/harmostes/version"
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
+	"github.com/Harmostes/harmostes/internal/attempt"
+	"github.com/Harmostes/harmostes/internal/dapr"
+	"github.com/Harmostes/harmostes/internal/observability"
+	"github.com/Harmostes/harmostes/version"
 )
 
 // WorkflowReconciler publishes trigger events for due Workflows.

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"net/http"
 
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
 	"sigs.k8s.io/yaml"
 )
 

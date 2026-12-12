@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tibrezus/harmostes/internal/agent"
-	"github.com/tibrezus/harmostes/internal/dapr"
+	"github.com/Harmostes/harmostes/internal/agent"
+	"github.com/Harmostes/harmostes/internal/dapr"
 )
 
 type recordingDapr struct {

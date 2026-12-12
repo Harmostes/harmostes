@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
 )
 
 func TestBuildTemplatePipelineView_StandardGate(t *testing.T) {

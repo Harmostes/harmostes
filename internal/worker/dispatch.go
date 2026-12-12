@@ -18,15 +18,15 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
-	"github.com/tibrezus/harmostes/internal/attempt"
-	"github.com/tibrezus/harmostes/internal/dapr"
-	"github.com/tibrezus/harmostes/internal/gate"
-	"github.com/tibrezus/harmostes/internal/k8s"
-	"github.com/tibrezus/harmostes/internal/observability"
-	"github.com/tibrezus/harmostes/internal/review"
-	"github.com/tibrezus/harmostes/internal/sessionstore"
-	"github.com/tibrezus/harmostes/internal/timeline"
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
+	"github.com/Harmostes/harmostes/internal/attempt"
+	"github.com/Harmostes/harmostes/internal/dapr"
+	"github.com/Harmostes/harmostes/internal/gate"
+	"github.com/Harmostes/harmostes/internal/k8s"
+	"github.com/Harmostes/harmostes/internal/observability"
+	"github.com/Harmostes/harmostes/internal/review"
+	"github.com/Harmostes/harmostes/internal/sessionstore"
+	"github.com/Harmostes/harmostes/internal/timeline"
 )
 
 // Dispatcher is the consumer's RunFunc implementation (ADR-0007 phase 3):

@@ -10,7 +10,7 @@ package integration
 import (
 	"testing"
 
-	"github.com/tibrezus/harmostes/internal/k8s/k8sconform"
+	"github.com/Harmostes/harmostes/internal/k8s/k8sconform"
 )
 
 func TestConformanceEnvtest(t *testing.T) {

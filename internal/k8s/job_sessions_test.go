@@ -6,7 +6,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/tibrezus/harmostes/api/v1alpha1"
+	"github.com/Harmostes/harmostes/api/v1alpha1"
 )
 
 // ADR-0010 follow-up: the persistent lineage claim mounts per the

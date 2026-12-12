@@ -21,8 +21,8 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/tibrezus/harmostes/internal/observability"
-	"github.com/tibrezus/harmostes/internal/pijsonl"
+	"github.com/Harmostes/harmostes/internal/observability"
+	"github.com/Harmostes/harmostes/internal/pijsonl"
 )
 
 // RPC implements PiSession over a `pi --mode rpc` subprocess. One RPC = one

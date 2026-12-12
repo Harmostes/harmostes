@@ -482,9 +482,9 @@ func TestPiargsIsLeaf(t *testing.T) {
 	if err != nil {
 		t.Fatalf("go list -deps ./internal/piargs: %v", err)
 	}
-	self := "github.com/tibrezus/harmostes/internal/piargs"
+	self := "github.com/Harmostes/harmostes/internal/piargs"
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if line != self && strings.HasPrefix(line, "github.com/tibrezus/harmostes/internal/") {
+		if line != self && strings.HasPrefix(line, "github.com/Harmostes/harmostes/internal/") {
 			t.Fatalf("internal/piargs depends on %s — it must stay a leaf (api/* types are fine); move the shared shape to a new leaf instead", line)
 		}
 	}

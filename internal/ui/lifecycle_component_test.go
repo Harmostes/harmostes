@@ -10,7 +10,7 @@ import (
 
 	"github.com/PuerkitoBio/goquery"
 
-	"github.com/tibrezus/harmostes/internal/ui/fixture"
+	"github.com/Harmostes/harmostes/internal/ui/fixture"
 )
 
 // Fixture-tier DOM contract for the lifecycle controls (#418, ADR-0012 §7).

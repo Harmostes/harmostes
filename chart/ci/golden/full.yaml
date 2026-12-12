@@ -355,7 +355,7 @@ spec:
         - name: ghcr-pull
       containers:
         - name: controller
-          image: ghcr.io/tibrezus/harmostes-controller:0.6.0
+          image: ghcr.io/harmostes/harmostes-controller:0.6.0
           imagePullPolicy: Always
           args:
             - --namespace=harmostes-ci
@@ -367,7 +367,7 @@ spec:
             - name: HARMOSTES_ATTEMPT_RETENTION
               value: "720h"
             - name: HARMOSTES_WORKER_IMAGE
-              value: ghcr.io/tibrezus/harmostes-worker:0.4.2
+              value: ghcr.io/harmostes/harmostes-worker:0.4.2
             # #613/#965: arms the controller's dapr sidecar startup guard —
             # the requirement and the injection are ONE contract, rendered
             # together. The guard treats a missing DAPR_HTTP_PORT as a
@@ -444,7 +444,7 @@ spec:
         - name: ghcr-pull
       containers:
         - name: ui
-          image: ghcr.io/tibrezus/harmostes-ui:dev
+          image: ghcr.io/harmostes/harmostes-ui:dev
           imagePullPolicy: Always
           args:
             - --namespace=harmostes-ci
@@ -536,7 +536,7 @@ spec:
         - name: ghcr-pull
       initContainers:
         - name: sync-skills
-          image: "ghcr.io/tibrezus/harmostes-worker:0.4.2"
+          image: "ghcr.io/harmostes/harmostes-worker:0.4.2"
           imagePullPolicy: Always
           # #407: the repo URL travels as env data and the script references it
           # quoted as "$HARMOSTES_SKILLS_REPO" — POSIX shells never re-parse
@@ -559,7 +559,7 @@ spec:
               mountPath: /skills
       containers:
         - name: worker
-          image: "ghcr.io/tibrezus/harmostes-worker:0.4.2"
+          image: "ghcr.io/harmostes/harmostes-worker:0.4.2"
           imagePullPolicy: Always
           # Explicit subcommand (ADR-0007 phase 2): the pool pod is the
           # consumer + dispatcher; its children and the per-Attempt Job pods
@@ -601,7 +601,7 @@ spec:
             - name: LITELLM_PRIMARY_TIMEOUT_S
               value: "77"
             - name: HARMOSTES_WORKER_IMAGE
-              value: "ghcr.io/tibrezus/harmostes-worker:0.4.2"
+              value: "ghcr.io/harmostes/harmostes-worker:0.4.2"
             - name: HARMOSTES_SERVICE_ACCOUNT
               value: harmostes-controller
             - name: HARMOSTES_DAPRD_IMAGE

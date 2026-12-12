@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/tibrezus/harmostes/internal/dapr"
+	"github.com/Harmostes/harmostes/internal/dapr"
 )
 
 // DaprClient wraps the Dapr client with UI-specific operations.

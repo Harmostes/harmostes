@@ -9,7 +9,7 @@ import (
 
 	"github.com/PuerkitoBio/goquery"
 
-	"github.com/tibrezus/harmostes/internal/ui/fixture"
+	"github.com/Harmostes/harmostes/internal/ui/fixture"
 )
 
 // Component-tier DOM contract for the node inspector + version switcher

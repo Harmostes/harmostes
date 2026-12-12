@@ -3,7 +3,7 @@ package claim
 import (
 	"testing"
 
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
 )
 
 func claim(typ, binding, trust string) v1alpha1.Claim {

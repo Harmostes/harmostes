@@ -2,7 +2,7 @@ package ui
 
 import (
 	"context"
-	"github.com/tibrezus/harmostes/internal/k8s"
+	"github.com/Harmostes/harmostes/internal/k8s"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -16,7 +16,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
 )
 
 // runsTestServer builds a Server with a fake k8s client and a stub log fetcher.

@@ -20,8 +20,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tibrezus/harmostes/internal/timeline"
-	"github.com/tibrezus/harmostes/internal/ui"
+	"github.com/Harmostes/harmostes/internal/timeline"
+	"github.com/Harmostes/harmostes/internal/ui"
 )
 
 // FixTimeline is the fake reader over one seeded narrative — plus the

@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
 	"github.com/go-logr/logr"
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -14,7 +14,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/tibrezus/harmostes/internal/attempt"
+	"github.com/Harmostes/harmostes/internal/attempt"
 )
 
 // The janitor (#651): namespace-wide attempt-fleet hygiene, carried by the

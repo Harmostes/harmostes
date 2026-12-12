@@ -3,7 +3,7 @@ package worker
 import (
 	"testing"
 
-	"github.com/tibrezus/harmostes/internal/k8s"
+	"github.com/Harmostes/harmostes/internal/k8s"
 	batchv1 "k8s.io/api/batch/v1"
 )
 

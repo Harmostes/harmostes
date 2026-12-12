@@ -13,7 +13,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/tibrezus/harmostes/internal/ops"
+	"github.com/Harmostes/harmostes/internal/ops"
 )
 
 // nounUsage renders a noun's usage from its capabilities.

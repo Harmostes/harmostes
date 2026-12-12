@@ -7,8 +7,8 @@ import (
 	"path"
 	"sort"
 
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
-	"github.com/tibrezus/harmostes/internal/graph"
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
+	"github.com/Harmostes/harmostes/internal/graph"
 )
 
 // ---------------------------------------------------------------------------

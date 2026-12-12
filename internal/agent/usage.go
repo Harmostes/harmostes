@@ -13,7 +13,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
-	"github.com/tibrezus/harmostes/internal/observability"
+	"github.com/Harmostes/harmostes/internal/observability"
 )
 
 // Usage holds token counts + cost for one or more LLM responses.

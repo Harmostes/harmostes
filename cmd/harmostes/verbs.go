@@ -8,7 +8,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/tibrezus/harmostes/internal/ops"
+	"github.com/Harmostes/harmostes/internal/ops"
 )
 
 func routeVerb(ctx context.Context, noun, verb string, core *ops.Core, g globals, positional []string, tail int64, timeout, interval time.Duration, stdout, stderr io.Writer) int {

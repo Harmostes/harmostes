@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tibrezus/harmostes/internal/review"
+	"github.com/Harmostes/harmostes/internal/review"
 )
 
 // git-host.sh is the bash translation of internal/review's host resolver

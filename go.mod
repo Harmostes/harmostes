@@ -1,4 +1,4 @@
-module github.com/tibrezus/harmostes
+module github.com/Harmostes/harmostes
 
 go 1.26.0
 

@@ -17,7 +17,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 
-	v1alpha1 "github.com/tibrezus/harmostes/api/v1alpha1"
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
@@ -592,8 +592,8 @@ func TestGroupAttemptsRollup(t *testing.T) {
 		return a
 	}
 
-	inFlight := &v1alpha1.ReviewClaimStatus{PR: "github.com/tibrezus/harmostes#99", HeadSHA: "aaa", DispatchedAt: &metav1.Time{Time: now.Add(-30 * time.Minute)}}
-	consumed := &v1alpha1.ReviewClaimStatus{PR: "github.com/tibrezus/harmostes#99", HeadSHA: "bbb", Released: true, ReleaseReason: "consumed"}
+	inFlight := &v1alpha1.ReviewClaimStatus{PR: "github.com/Harmostes/harmostes#99", HeadSHA: "aaa", DispatchedAt: &metav1.Time{Time: now.Add(-30 * time.Minute)}}
+	consumed := &v1alpha1.ReviewClaimStatus{PR: "github.com/Harmostes/harmostes#99", HeadSHA: "bbb", Released: true, ReleaseReason: "consumed"}
 	attempts := []v1alpha1.Attempt{
 		mk("a1", "pr-review-harmostes", v1alpha1.ObjectiveKindPRReview, "tibrezus/harmostes", now.Add(-1*time.Hour), inFlight),
 		mk("a2", "pr-review-harmostes", v1alpha1.ObjectiveKindPRReview, "tibrezus/harmostes", now.Add(-3*time.Hour), consumed),
@@ -609,7 +609,7 @@ func TestGroupAttemptsRollup(t *testing.T) {
 	for _, g := range groups {
 		bySubject[g.Subject] = g
 	}
-	pr := bySubject["github.com/tibrezus/harmostes#99"]
+	pr := bySubject["github.com/Harmostes/harmostes#99"]
 	if !pr.IsReview || pr.Count != 2 || pr.ClaimState != "review in flight" {
 		t.Fatalf("PR rollup wrong: %+v", pr)
 	}
