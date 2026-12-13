@@ -188,12 +188,27 @@
 	     Heavy assets load only on this page (defer), theme maps live from
 	     tokens.css via the glue. -->
 	<section class="tpl-section">
-		<h3 class="tpl-section-heading">Workflow Code <span class="chip chip--neutral" data-testid="code-island-readonly">read-only</span></h3>
+		<h3 class="tpl-section-heading">Workflow Code <span class="chip chip--neutral" data-testid="code-island-readonly">read-only</span>
+			<span class="view-toggle" data-testid="view-toggle" role="group" aria-label="Document view">
+				<button type="button" class="view-toggle-btn view-toggle--on" data-testid="view-toggle-code" data-view-toggle="code" aria-pressed="true">Code</button>
+				<button type="button" class="view-toggle-btn" data-testid="view-toggle-canvas" data-view-toggle="canvas" aria-pressed="false">Canvas</button>
+			</span>
+		</h3>
 		<link rel="stylesheet" href="/static/vendor/code-island/code-island.css?v={{assetVersion}}">
+		<link rel="stylesheet" href="/static/vendor/canvas-island/canvas-island.css?v={{assetVersion}}">
 		<div id="code-island" class="code-island" data-testid="code-island" data-readonly="true" data-island-state="loading"></div>
+		<!-- Template Canvas (ADR-0012 canvas amendment, #1077 slice 2): the
+		     same Document as a graph projection — dagre-laid pipeline cards
+		     (prepare → agent → deploy, gate riding the agent). Hidden until
+		     toggled; mounts lazily on first reveal. The projection never
+		     holds state: edits go through the Document (inspector → island →
+		     MR bridge). -->
+		<div id="canvas-island" class="canvas-island" data-testid="canvas-island" data-island-state="loading" hidden></div>
 		<template id="code-island-source">{{.YAML}}</template>
 		<script defer src="/static/vendor/code-island/code-island.js?v={{assetVersion}}"></script>
 		<script defer src="/static/js/code-island-glue.js?v={{assetVersion}}"></script>
+		<script defer src="/static/vendor/canvas-island/canvas-island.js?v={{assetVersion}}"></script>
+		<script defer src="/static/js/canvas-glue.js?v={{assetVersion}}"></script>
 		<script>
 			document.addEventListener('DOMContentLoaded', function () {
 				var el = document.getElementById('code-island');
