@@ -8,6 +8,7 @@ package ui_test
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -51,6 +52,13 @@ type fakeForge struct {
 	commitBody map[string]any
 	prBody     map[string]any
 	mrURL      string
+	// git data API (slice 3c multi-file commit): recorded bodies + the
+	// ref the final PATCH fast-forwarded.
+	blobBodies     []map[string]any
+	treeBody       map[string]any
+	gitCommitBody  map[string]any
+	patchRefBody   map[string]any
+	patchRefBranch string
 }
 
 func (f *fakeForge) handler() http.Handler {
@@ -94,6 +102,54 @@ func (f *fakeForge) handler() http.Handler {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		f.commitBody = body
 		write(w, `{"commit":{"sha":"abc"}}`)
+	})
+	// Git data API (slice 3c): blobs → base commit → tree → commit → ref
+	// update, every call recorded for the choreography asserts.
+	mux.HandleFunc("POST /repos/golden-owner/golden-repo/git/blobs", func(w http.ResponseWriter, r *http.Request) {
+		f.assertAuth(r)
+		f.calls = append(f.calls, "blob")
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.blobBodies = append(f.blobBodies, body)
+		write(w, fmt.Sprintf(`{"sha":"blob-%d"}`, len(f.blobBodies)))
+	})
+	mux.HandleFunc("GET /repos/golden-owner/golden-repo/git/commits/", func(w http.ResponseWriter, r *http.Request) {
+		f.assertAuth(r)
+		f.calls = append(f.calls, "get-commit")
+		write(w, `{"sha":"basesha","tree":{"sha":"treesha"}}`)
+	})
+	mux.HandleFunc("POST /repos/golden-owner/golden-repo/git/trees", func(w http.ResponseWriter, r *http.Request) {
+		f.assertAuth(r)
+		f.calls = append(f.calls, "tree")
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.treeBody = body
+		write(w, `{"sha":"newtreesha"}`)
+	})
+	mux.HandleFunc("POST /repos/golden-owner/golden-repo/git/commits", func(w http.ResponseWriter, r *http.Request) {
+		f.assertAuth(r)
+		f.calls = append(f.calls, "commit")
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.gitCommitBody = body
+		write(w, `{"sha":"newcommitsha"}`)
+	})
+	mux.HandleFunc("PATCH /repos/golden-owner/golden-repo/git/refs/heads/", func(w http.ResponseWriter, r *http.Request) {
+		f.assertAuth(r)
+		f.calls = append(f.calls, "patch-ref")
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.patchRefBody = body
+		f.patchRefBranch = strings.TrimPrefix(r.URL.Path, "/repos/golden-owner/golden-repo/git/refs/heads/")
+		write(w, `{"object":{"sha":"newcommitsha"}}`)
+	})
+	// The working branch's ref read: commitFiles resolves the head of the
+	// branch createBranch just made (exact "main" pattern above keeps
+	// precedence for the base-branch read).
+	mux.HandleFunc("GET /repos/golden-owner/golden-repo/git/ref/heads/", func(w http.ResponseWriter, r *http.Request) {
+		f.assertAuth(r)
+		f.calls = append(f.calls, "ref")
+		write(w, `{"object":{"sha":"`+f.baseSHA+`"}}`)
 	})
 	mux.HandleFunc("POST /repos/golden-owner/golden-repo/pulls", func(w http.ResponseWriter, r *http.Request) {
 		f.assertAuth(r)

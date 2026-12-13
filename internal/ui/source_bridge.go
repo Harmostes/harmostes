@@ -86,9 +86,19 @@ func (s *Server) SetSourceToken(token string) { s.sourceToken = token }
 const SourceTokenEnv = "HARMOSTES_TEMPLATE_SOURCE_TOKEN"
 
 // proposeRequest is the JSON body the template page posts: the island's
-// current document (same shape templateYAML renders).
+// current document (same shape templateYAML renders), plus any payload file
+// edits riding the same proposal (#1077 slice 3c).
 type proposeRequest struct {
-	Document string `json:"document"`
+	Document     string               `json:"document"`
+	PayloadFiles []proposePayloadFile `json:"payloadFiles"`
+}
+
+// proposePayloadFile is one payload edit: path whitelisted (payloadPathOk),
+// content committed verbatim in the same tree-commit as the document splice.
+type proposePayloadFile struct {
+	Path    string `json:"path"`
+	Content string `json:"content"`
+	Create  bool   `json:"create"`
 }
 
 // proposeResponse carries the created MR/PR — the page links to it.
@@ -126,6 +136,16 @@ func (s *Server) handleTemplatePropose(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Document) == "" {
 		s.renderErrorStatus(w, r, http.StatusBadRequest, "A document is required (JSON body {document: <yaml>} )")
 		return
+	}
+
+	// Payload paths are refused at the door — every one of them, before any
+	// forge mutation (the write half of the drawer's read whitelist).
+	for _, pf := range req.PayloadFiles {
+		if !payloadPathOk(pf.Path) {
+			s.renderErrorStatus(w, r, http.StatusBadRequest,
+				fmt.Sprintf("payload file path %q must stay under tasks/ or plugins/", pf.Path))
+			return
+		}
 	}
 
 	// The document must be the real thing: parse through the same typed
@@ -229,7 +249,19 @@ func (s *Server) handleTemplatePropose(w http.ResponseWriter, r *http.Request) {
 		s.renderErrorStatus(w, r, http.StatusBadGateway, "Cannot create branch on "+ts.Host+": "+err.Error())
 		return
 	}
-	if err := forge.commitFile(ctx, ts.Path, branch, commitMsg, []byte(updated), blobSHA); err != nil {
+	if len(req.PayloadFiles) > 0 {
+		// One tree-commit for everything: the document splice plus the payload
+		// edits ride a single commit — N contents-PUTs would open N commits on
+		// the working branch and shred the review diff.
+		edits := []bridgeFileEdit{{Path: ts.Path, Content: []byte(updated), Create: false}}
+		for _, pf := range req.PayloadFiles {
+			edits = append(edits, bridgeFileEdit{Path: pf.Path, Content: []byte(pf.Content), Create: pf.Create})
+		}
+		err = forge.commitFiles(ctx, edits, branch, commitMsg)
+	} else {
+		err = forge.commitFile(ctx, ts.Path, branch, commitMsg, []byte(updated), blobSHA)
+	}
+	if err != nil {
 		s.renderErrorStatus(w, r, http.StatusBadGateway, "Cannot commit to "+branch+" on "+ts.Host+": "+err.Error())
 		return
 	}
@@ -359,9 +391,20 @@ func templateSourceOf(env *TemplateSource, spec *v1alpha1.TemplateSourceSpec) (*
 }
 
 // ── forge client surface ─────────────────────────────────────────────────────
-// Three operations per host: read a branch head, read/write one file, open
-// a merge request. Everything else (issues, releases, …) is out of scope by
-// design — the token needs nothing more.
+// Four operations per host: read a branch head, read/write one file, commit
+// many files at once (the multi-file proposal, #1077 slice 3c), open a merge
+// request. Everything else (issues, releases, …) is out of scope by design —
+// the token needs nothing more.
+
+// bridgeFileEdit is one file landed by a multi-file commit: the template
+// document splice plus any payload files. Create=false updates an existing
+// blob; Create=true adds a new one (GitLab's commits API wants the action
+// spelled; the git data API doesn't care).
+type bridgeFileEdit struct {
+	Path    string
+	Content []byte
+	Create  bool
+}
 
 type forgeClient interface {
 	branchHead(ctx context.Context, branch string) (string, error)
@@ -369,6 +412,7 @@ type forgeClient interface {
 	listDir(ctx context.Context, dir, ref string) ([]sourceEntry, error)
 	createBranch(ctx context.Context, name, sha string) error
 	commitFile(ctx context.Context, path, branch, message string, content []byte, blobSHA string) error
+	commitFiles(ctx context.Context, files []bridgeFileEdit, branch, message string) error
 	openMR(ctx context.Context, branch, title, body string) (string, error)
 }
 
@@ -478,6 +522,56 @@ func (g *githubClient) commitFile(ctx context.Context, path, branch, message str
 		"sha":     blobSHA,
 	}
 	return g.do(ctx, http.MethodPut, "/repos/"+g.ts.Owner+"/"+g.ts.Repo+"/contents/"+path, body, nil)
+}
+
+// commitFiles lands every edit as ONE commit via the git data API: blob
+// each file, grow the base commit's tree, commit against the branch head,
+// fast-forward the ref. Never N contents-PUTs — those open N commits.
+func (g *githubClient) commitFiles(ctx context.Context, files []bridgeFileEdit, branch, message string) error {
+	ownerRepo := "/repos/" + g.ts.Owner + "/" + g.ts.Repo
+	// The working branch was just created at the base head; resolve it to
+	// anchor the new commit (parent + base_tree).
+	headSHA, err := g.branchHead(ctx, branch)
+	if err != nil {
+		return err
+	}
+	var base struct {
+		Tree struct {
+			SHA string `json:"sha"`
+		} `json:"tree"`
+	}
+	if err := g.do(ctx, http.MethodGet, ownerRepo+"/git/commits/"+url.PathEscape(headSHA), nil, &base); err != nil {
+		return err
+	}
+	tree := make([]map[string]string, 0, len(files))
+	for _, f := range files {
+		var blob struct {
+			SHA string `json:"sha"`
+		}
+		body := map[string]string{
+			"content":  base64.StdEncoding.EncodeToString(f.Content),
+			"encoding": "base64",
+		}
+		if err := g.do(ctx, http.MethodPost, ownerRepo+"/git/blobs", body, &blob); err != nil {
+			return err
+		}
+		tree = append(tree, map[string]string{"path": f.Path, "mode": "100644", "type": "blob", "sha": blob.SHA})
+	}
+	var newTree struct {
+		SHA string `json:"sha"`
+	}
+	if err := g.do(ctx, http.MethodPost, ownerRepo+"/git/trees", map[string]any{"base_tree": base.Tree.SHA, "tree": tree}, &newTree); err != nil {
+		return err
+	}
+	var commit struct {
+		SHA string `json:"sha"`
+	}
+	payload := map[string]any{"message": message, "tree": newTree.SHA, "parents": []string{headSHA}}
+	if err := g.do(ctx, http.MethodPost, ownerRepo+"/git/commits", payload, &commit); err != nil {
+		return err
+	}
+	ref := map[string]any{"sha": commit.SHA, "force": false}
+	return g.do(ctx, http.MethodPatch, ownerRepo+"/git/refs/heads/"+url.PathEscape(branch), ref, nil)
 }
 
 func (g *githubClient) openMR(ctx context.Context, branch, title, body string) (string, error) {
@@ -593,6 +687,29 @@ func (g *gitlabClient) commitFile(ctx context.Context, path, branch, message str
 			"file_path": path,
 			"content":   string(content),
 		}},
+	}
+	return g.do(ctx, http.MethodPost, "/projects/"+g.project()+"/repository/commits", body, nil)
+}
+
+// commitFiles lands every edit as ONE commit: the commits API takes the
+// whole action list in a single POST, the action spelled per file.
+func (g *gitlabClient) commitFiles(ctx context.Context, files []bridgeFileEdit, branch, message string) error {
+	actions := make([]map[string]string, 0, len(files))
+	for _, f := range files {
+		action := "update"
+		if f.Create {
+			action = "create"
+		}
+		actions = append(actions, map[string]string{
+			"action":    action,
+			"file_path": f.Path,
+			"content":   string(f.Content),
+		})
+	}
+	body := map[string]any{
+		"branch":         branch,
+		"commit_message": message,
+		"actions":        actions,
 	}
 	return g.do(ctx, http.MethodPost, "/projects/"+g.project()+"/repository/commits", body, nil)
 }
