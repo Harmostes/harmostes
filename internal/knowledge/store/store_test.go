@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 
@@ -488,4 +489,77 @@ func TestStatsReflectsTheScope(t *testing.T) {
 	if st.Mutations == 0 {
 		t.Fatal("mutations must be counted")
 	}
+}
+
+// KS-2: MutationsFor is the store-side half of the Attempt evidence join
+// (ADR-0005/0028): a graph node's References must map 1:1 to the audit
+// rows its mutations logged — exactly its own provenance, nothing else's.
+func TestMutationsForJoinsByProvenance(t *testing.T) {
+	s := openTestScope(t)
+	ctx := context.Background()
+
+	// Two different executions (distinct provenance) mutate the scope:
+	// one entity upsert, then a fact add that conflicts (adjudication row
+	// included).
+	execA := testProv
+	mustUpsertEntity(t, s, "wiki/Join", "page", "Join", "The join probe.", execA)
+
+	execB := pageProv("sha-execB", ingestAt.Add(time.Minute))
+	execB.Node = "write-fact"
+	mustAddFact(t, s, model.FactWrite{
+		SubjectID: "wiki/Join", Predicate: "status", Object: "v1",
+		Origin: model.OriginEnriched, SourceRef: "agent-enrich", Provenance: execB,
+	})
+	wiki := mustAddFact(t, s, model.FactWrite{
+		SubjectID: "wiki/Join", Predicate: "status", Object: "v2",
+		Origin: model.OriginWiki, SourceRef: "wiki/Join.md", Provenance: execB,
+	})
+	if wiki.Resolution.Rule != "origin-rank" || !wiki.Resolution.IncomingIsWinner {
+		t.Fatalf("conflict expected for the second fact: %+v", wiki.Resolution)
+	}
+
+	rowsA, err := s.MutationsFor(ctx, execA)
+	if err != nil {
+		t.Fatalf("mutations for execA: %v", err)
+	}
+	if len(rowsA) != 1 || rowsA[0].Kind != "entity.upsert" || rowsA[0].Ref != "wiki/Join" {
+		t.Fatalf("execA rows = %+v, want exactly entity.upsert:wiki/Join", rowsA)
+	}
+
+	rowsB, err := s.MutationsFor(ctx, execB)
+	if err != nil {
+		t.Fatalf("mutations for execB: %v", err)
+	}
+	var kinds []string
+	for _, r := range rowsB {
+		kinds = append(kinds, r.Kind+":"+r.Ref)
+	}
+	want := []string{
+		"fact.add:" + fmtInt(t, 1), // first fact row (id 1 in this clean scope)
+		"fact.add:" + fmtInt(t, wiki.FactID),
+		"adjudicate.origin-rank:wiki/Join/status",
+	}
+	if len(rowsB) != len(want) {
+		t.Fatalf("execB rows = %v, want %v", kinds, want)
+	}
+	for i, w := range want {
+		if kinds[i] != w {
+			t.Errorf("execB row %d = %q, want %q", i, kinds[i], w)
+		}
+	}
+	if !rowsB[0].At.Equal(ingestAt.Add(time.Minute)) {
+		t.Errorf("mutation At must round-trip from the row: %v", rowsB[0].At)
+	}
+
+	// A foreign provenance (different attempt) reads nothing.
+	foreign := execA
+	foreign.Attempt = "someone-else"
+	if rows, err := s.MutationsFor(ctx, foreign); err != nil || len(rows) != 0 {
+		t.Fatalf("foreign provenance must see no rows, got %d err=%v", len(rows), err)
+	}
+}
+
+func fmtInt(t *testing.T, n int64) string {
+	t.Helper()
+	return strconv.FormatInt(n, 10)
 }

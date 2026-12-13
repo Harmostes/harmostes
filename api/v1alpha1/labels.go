@@ -41,6 +41,16 @@ const (
 	// — any unprocessed annotation value wakes immediately.
 	ManualTriggerPrefix = "manual-"
 
+	// KnowledgeTriggerPrefix marks a TriggerRevisionAnnotation value as a
+	// knowledge-write node's arming (ADR-0028): the value is
+	// "knowledge-<attempt>-<node>-<inputSHA12>" (KnowledgeTriggerRevision).
+	// A knowledge-write node stamps it on each Workflow named in its config
+	// after committing its store mutation; the controller's dueReason
+	// carve-out reports the wake honestly as triggerType "knowledge". The
+	// trigger/cooldown predicate is unchanged — it is the ordinary
+	// trigger-revision rail, only the label differs.
+	KnowledgeTriggerPrefix = "knowledge-"
+
 	// TemplateRevisionsAnnotation carries a WorkflowTemplate's revision
 	// history as JSON ([]TemplateRevision, ascending, head = the live spec).
 	// The template-history recorder (controller) appends an entry whenever
@@ -108,6 +118,15 @@ const (
 	// hygiene, the marker's absence is the correctness leg).
 	ObjectiveKindLabel = "harmostes.dev/objective-kind"
 
+	// KnowledgeLabel marks an Attempt whose resolved graph declares at
+	// least one knowledge node (GraphHasKnowledgeNodes, ADR-0028). Value
+	// "true"; set once at Attempt create (ResolveOrCreate) — the existing
+	// create-time invariant: resolution returns existing Attempts
+	// untouched, so the label never lies retroactively about a graph that
+	// changed after mint. Consumers (UI scopes, future KnowledgeScope
+	// ACLs) read the label, not the graph.
+	KnowledgeLabel = "harmostes.dev/knowledge"
+
 	// AttemptLabel links an attempt-runner Job (and its pods, via the Job's
 	// pod template) to the Attempt CR that owns the run. Set by BuildJob;
 	// consumed by the UI's run-log discovery and the dispatcher's liveness
@@ -123,6 +142,21 @@ const (
 	// Absence means deterministic-only: a plugin-only run is not a session.
 	AgentSessionLabel = "harmostes.dev/agent-session"
 )
+
+// KnowledgeTriggerRevision builds the TriggerRevisionAnnotation value a
+// knowledge-write node arms a downstream Workflow with:
+// "knowledge-<attempt>-<node>-<inputSHA12>". The shape names WHO armed
+// (attempt), WHICH node (node), and WHAT input (first 12 hex chars of the
+// input SHA — content-addressed, so identical re-imports re-arm with the
+// identical value). The controller's dueReason reads the prefix; the
+// remainder is provenance for the operator reading kubectl.
+func KnowledgeTriggerRevision(attempt, node, inputSHA string) string {
+	sha := inputSHA
+	if len(sha) > 12 {
+		sha = sha[:12]
+	}
+	return KnowledgeTriggerPrefix + attempt + "-" + node + "-" + sha
+}
 
 // ownerLabelValueRe validates the label VALUE form (RFC 1123 label, ≤63
 // chars) before it is ever sent to the API server. The owner originates from

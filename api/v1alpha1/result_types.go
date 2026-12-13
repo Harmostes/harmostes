@@ -28,6 +28,30 @@ const (
 	ClaimTrustValidated = "validated" // promoted by deterministic validation; authoritative
 )
 
+// Canonical claim types. Claim.Type is conventionally
+// "<surface>.<object>.<verb>"; the constants centralize the vocabulary so
+// executors and validators glob the same strings (no drift between the
+// emitting and validating sides).
+const (
+	// ClaimKnowledgeScopeMutated: a knowledge-write node committed at
+	// least one store mutation to the Knowledge Scope named in the
+	// claim's Binding (ADR-0028). The write executor is deterministic, so
+	// its self-asserted validated trust class survives claim.Enforce —
+	// a committed store row IS deterministic validation of the claim.
+	ClaimKnowledgeScopeMutated = "knowledge.scope.mutated"
+)
+
+// Canonical evidence kinds. EvidenceReference.Kind is the canonical kind
+// of evidence a reference points at; the constants centralize the
+// vocabulary the envelope writers and the UI read.
+const (
+	// EvidenceKindKnowledgeMutation: a Knowledge Scope mutation row
+	// (mutations audit table) — Identifier is "<mutation kind>:<ref>"
+	// (e.g. "entity.upsert:wiki/Home"), Binding is the scope name.
+	// ADR-0028 §2: a fact's lineage is its attempt's evidence chain.
+	EvidenceKindKnowledgeMutation = "knowledge-mutation"
+)
+
 // Node Result status values — the execution outcome recorded in a
 // NodeResultEnvelope (ADR-0004). These are the canonical envelope strings,
 // distinct from the graph package's internal NodeStatus (green/failed/skipped):
@@ -116,6 +140,10 @@ type Claim struct {
 
 	// Binding is the ExternalSystemBinding.Name this claim is asserted against.
 	// Must reference a binding declared on the Workflow/Attempt.
+	// Exception (ADR-0028 §2, until the KnowledgeScope CRD lands): for
+	// knowledge nodes the Binding is the KNOWLEDGE SCOPE name — knowledge
+	// nodes authorize trivially (no binding), and the scope is the domain
+	// the claim mutates.
 	Binding string `json:"binding"`
 
 	// ExternalID is the durable identifier for the claimed fact: commit SHA,
@@ -155,6 +183,9 @@ type Artifact struct {
 // them through these references in its Canonical Orchestration History.
 type EvidenceReference struct {
 	// Binding is the ExternalSystemBinding.Name the evidence lives on.
+	// Exception (ADR-0028 §2, until the KnowledgeScope CRD lands): for
+	// knowledge evidence (EvidenceKindKnowledgeMutation) the Binding is
+	// the Knowledge Scope name, not an External System Binding.
 	Binding string `json:"binding"`
 
 	// Kind is the canonical kind of evidence: commit | issue-comment |
