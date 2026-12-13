@@ -12,10 +12,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
+	"github.com/Harmostes/harmostes/internal/knowledge/model"
 	"github.com/Harmostes/harmostes/internal/knowledge/store"
 )
 
@@ -518,6 +521,12 @@ func TestKnowledgeWriteArmMissingWorkflowFailsButKeepsEvidence(t *testing.T) {
 	if res.Envelope.References[0].Identifier != "entity.upsert:wiki/Home" {
 		t.Errorf("reference = %+v", res.Envelope.References[0])
 	}
+	// The retained Summary must not sound green: status.nodeResults keeps
+	// the envelope, not Feedback — "arming failed" is what an operator
+	// reading the attempt sees.
+	if !strings.Contains(res.Envelope.Summary, "arming failed") {
+		t.Errorf("envelope Summary = %q, want the honest 'mutation committed but arming failed' shape", res.Envelope.Summary)
+	}
 }
 
 func TestKnowledgeWriteArmNilKubeFails(t *testing.T) {
@@ -531,6 +540,55 @@ func TestKnowledgeWriteArmNilKubeFails(t *testing.T) {
 	}
 	if res.Envelope == nil || len(res.Envelope.References) == 0 {
 		t.Fatalf("evidence must survive: %+v", res.Envelope)
+	}
+	if !strings.Contains(res.Envelope.Summary, "arming failed") {
+		t.Errorf("envelope Summary = %q, want the honest 'mutation committed but arming failed' shape", res.Envelope.Summary)
+	}
+}
+
+// --- resolved-empty config values: validate the RESOLVED strings ---
+
+// TestKnowledgeWriteResolvedEmptyInputSHAFails (review fix 4): an InputSHA
+// that is non-empty as written but template-resolves to "" must fail
+// validation — silently falling back to the canonical-SHA default would
+// break the evidence join's content address — and it must fail BEFORE the
+// store is opened.
+func TestKnowledgeWriteResolvedEmptyInputSHAFails(t *testing.T) {
+	count, opener := newCountingOpener(t)
+	exec := NewKnowledgeWriteExecutor(opener, nil)
+	cfg := entityWriteCfg("wiki/Home")
+	// The upstream node exists and its template executes cleanly — but the
+	// "sha" output it names is an EMPTY string (a node that emitted the
+	// key with no value). Resolves to "" without any template error: the
+	// exact escape the raw != resolved check closes.
+	cfg.InputSHA = "{{ .Nodes.seed.sha }}"
+	node := knowledgeWriteNode("w", cfg)
+	env := writeEnv("att-1")
+	env.Inputs = map[string]NodeOutputs{"seed": {"id": "wiki/Other", "sha": ""}}
+	_, err := exec.Execute(context.Background(), node, env)
+	if err == nil || !strings.Contains(err.Error(), "inputSHA resolved to an empty value") {
+		t.Fatalf("resolved-empty inputSHA must fail, got %v", err)
+	}
+	if count.calls != 0 {
+		t.Fatalf("resolved-empty inputSHA must not open the store, opens=%d", count.calls)
+	}
+}
+
+// TestKnowledgeWriteResolvedEmptyArmEntryFails (review fix 4): an Arm
+// entry that resolves to "" arms nothing while the mutation reports
+// green — refuse before any store work.
+func TestKnowledgeWriteResolvedEmptyArmEntryFails(t *testing.T) {
+	count, opener := newCountingOpener(t)
+	exec := NewKnowledgeWriteExecutor(opener, nil)
+	cfg := entityWriteCfg("wiki/Home")
+	cfg.Arm = []string{""}
+	node := knowledgeWriteNode("w", cfg)
+	_, err := exec.Execute(context.Background(), node, writeEnv("att-1"))
+	if err == nil || !strings.Contains(err.Error(), "arm entry resolved to an empty value") {
+		t.Fatalf("resolved-empty arm entry must fail, got %v", err)
+	}
+	if count.calls != 0 {
+		t.Fatalf("resolved-empty arm entry must not open the store, opens=%d", count.calls)
 	}
 }
 
@@ -592,14 +650,15 @@ func TestKnowledgeReadSearchLimitDefaultAndCap(t *testing.T) {
 	seedScopeViaWrites(t, writer) // 3 entities — default 20 must NOT be observable here…
 	// …so seed a 4th scope worth: 30 entities in one more scope.
 
-	// 30 entities: default limit (unset) returns 20, not 30; cap 50 beats
-	// an explicit 100; ≤0 falls back to the default.
-	for i := 0; i < 30; i++ {
+	// 55 entities: more than the 50 cap, so default (unset) returns 20 and
+	// "limit 100" MUST return exactly 50 — a 30-entity seed would make the
+	// cap assertion pass vacuously (all seeds fit under the cap).
+	for i := 0; i < 55; i++ {
 		cfg := KnowledgeWriteConfig{
 			Scope: "bulk-scope",
 			Op:    KnowledgeOpUpsertEntity,
 			Entity: &KnowledgeEntity{
-				ID: "wiki/Page" + strings.Repeat("x", i), Kind: "page",
+				ID: "wiki/Page" + strconv.Itoa(i), Kind: "page",
 				Name: "Bulk", Description: "bulk entity for limit tests",
 			},
 		}
@@ -625,8 +684,18 @@ func TestKnowledgeReadSearchLimitDefaultAndCap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("search: %v", err)
 	}
+	if got := res.Outputs["count"]; got != 50 {
+		t.Errorf("limit 100 on a 55-entity scope returned %v, want the hard cap 50", got)
+	}
+
+	res, err = exec.Execute(context.Background(), knowledgeReadNode("r", KnowledgeReadConfig{
+		Scope: "bulk-scope", Op: KnowledgeOpSearch, Query: "bulk", Limit: "30",
+	}), NodeEnv{})
+	if err != nil {
+		t.Fatalf("search: %v", err)
+	}
 	if got := res.Outputs["count"]; got != 30 {
-		t.Errorf("cap on a 30-entity scope returned %v, want 30 (all, under the 50 cap)", got)
+		t.Errorf("explicit limit 30 returned %v, want 30", got)
 	}
 
 	res, err = exec.Execute(context.Background(), knowledgeReadNode("r", KnowledgeReadConfig{
@@ -675,6 +744,78 @@ func TestKnowledgeReadEntityFoundAndMiss(t *testing.T) {
 	}
 	if res.Outputs["found"] != false {
 		t.Errorf("found = %v, want false", res.Outputs["found"])
+	}
+}
+
+// The dossier is bounded (knowledgeReadEntityMax): an entity with >100
+// facts returns exactly 100 + factsTruncated=true — truncation is a
+// flag, never silence. A small subject reports both flags false. Facts
+// keep ALL statuses: the seed carries distinct effectiveAt stamps, so
+// the conflict policy supersedes every older fact (recency within one
+// class) and the over-100 read necessarily returns non-current rows.
+func TestKnowledgeReadEntityDossierTruncation(t *testing.T) {
+	wopener := KnowledgeDirOpener(t.TempDir())
+	writer := NewKnowledgeWriteExecutor(wopener, nil)
+	// The dossier reads require the ENTITY to exist — seed it, then the
+	// >100 facts that force the cap.
+	if _, err := writer.Execute(context.Background(), knowledgeWriteNode("seed-entity", entityWriteCfg("wiki/Chatty")), writeEnv("att-seed")); err != nil {
+		t.Fatalf("seed entity: %v", err)
+	}
+	for i := 0; i < 105; i++ {
+		cfg := factWriteCfg("wiki/Chatty", "observation "+strconv.Itoa(i))
+		cfg.Fact.SourceRef = "wiki/Home.md#" + strconv.Itoa(i)
+		at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Add(time.Duration(i) * time.Hour)
+		cfg.Fact.EffectiveAt = at.Format(time.RFC3339)
+		if _, err := writer.Execute(context.Background(), knowledgeWriteNode("seed", cfg), writeEnv("att-seed")); err != nil {
+			t.Fatalf("seed fact %d: %v", i, err)
+		}
+	}
+	exec := NewKnowledgeReadExecutor(wopener)
+	small := entityWriteCfg("wiki/Small")
+	if _, err := writer.Execute(context.Background(), knowledgeWriteNode("seed-small", small), writeEnv("att-seed")); err != nil {
+		t.Fatalf("seed small subject: %v", err)
+	}
+
+	res, err := exec.Execute(context.Background(), knowledgeReadNode("dossier", KnowledgeReadConfig{
+		Scope: "wiki-harmostes", Op: KnowledgeOpEntity, ID: "wiki/Chatty",
+	}), NodeEnv{})
+	if err != nil || res.Status != StatusGreen {
+		t.Fatalf("over-cap dossier must stay green: %v %+v", err, res)
+	}
+	facts, ok := res.Outputs["facts"].([]map[string]any)
+	if !ok {
+		t.Fatalf("facts = %T, want []map[string]any", res.Outputs["facts"])
+	}
+	if len(facts) != 100 {
+		t.Errorf("facts = %d, want the knowledgeReadEntityMax cap 100", len(facts))
+	}
+	if res.Outputs["factsTruncated"] != true {
+		t.Errorf("factsTruncated = %v, want true (105 facts cut to 100)", res.Outputs["factsTruncated"])
+	}
+	if res.Outputs["relationsTruncated"] != false {
+		t.Errorf("relationsTruncated = %v, want false (no relations seeded)", res.Outputs["relationsTruncated"])
+	}
+	statuses := map[string]bool{}
+	for _, f := range facts {
+		statuses[f["status"].(string)] = true
+	}
+	if !statuses[string(model.StatusSuperseded)] {
+		t.Errorf("facts lost non-current statuses: %v — the dossier must surface ALL statuses", statuses)
+	}
+
+	// A small subject reports both truncation flags false.
+	res, err = exec.Execute(context.Background(), knowledgeReadNode("dossier", KnowledgeReadConfig{
+		Scope: "wiki-harmostes", Op: KnowledgeOpEntity, ID: "wiki/Small",
+	}), NodeEnv{})
+	if err != nil {
+		t.Fatalf("small dossier: %v", err)
+	}
+	if res.Outputs["found"] != true {
+		t.Fatalf("found = %v, want true (seeded above)", res.Outputs["found"])
+	}
+	if res.Outputs["factsTruncated"] != false || res.Outputs["relationsTruncated"] != false {
+		t.Errorf("small subject truncation flags = %v/%v, want false/false",
+			res.Outputs["factsTruncated"], res.Outputs["relationsTruncated"])
 	}
 }
 

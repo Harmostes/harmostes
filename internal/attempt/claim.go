@@ -99,6 +99,9 @@ func ArmClaim(ctx context.Context, c client.Client, scheme *runtime.Scheme, wf *
 		WorkflowRef: wf.Namespace + "/" + wf.Name,
 		Owner:       wf,
 		Scheme:      scheme,
+		// Same as the controller's resolve site and the dispatcher: the
+		// graph this arm will run decides the knowledge label at mint.
+		Knowledge: v1alpha1.GraphHasKnowledgeNodes(wf.Spec.Graph),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("resolve claim attempt: %w", err)

@@ -726,9 +726,9 @@ func (d *Dispatcher) Dispatch(ctx context.Context, req RunRequest) error {
 			WorkflowRef: req.Namespace + "/" + req.Workflow,
 			Owner:       wf,
 			Scheme:      d.scheme,
-			// Non-gated classes derive from the instance graph directly
-			// (no template merge on this path — the gate owns the merged
-			// view): the raw spec decides the knowledge label.
+			// FetchWorkflow already returned the template-merged wf, so this
+			// is the RESOLVED graph — the same view the controller's resolve
+			// site labels from. (No raw spec exists on this path.)
 			Knowledge: v1alpha1.GraphHasKnowledgeNodes(wf.Spec.Graph),
 		})
 		if err != nil {

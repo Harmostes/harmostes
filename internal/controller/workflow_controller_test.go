@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -604,8 +605,7 @@ func TestNextCronActivationClamp(t *testing.T) {
 func TestReconcile_KnowledgeWakePublishesKnowledgeTrigger(t *testing.T) {
 	var bodies []TriggerEvent
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		buf := make([]byte, r.ContentLength)
-		_, _ = r.Body.Read(buf)
+		buf, _ := io.ReadAll(r.Body)
 		var ev TriggerEvent
 		if err := json.Unmarshal(buf, &ev); err == nil {
 			bodies = append(bodies, ev)

@@ -1213,10 +1213,19 @@ func TestBuildJobKnowledgeMount(t *testing.T) {
 		return false
 	}
 
-	// Armed: volume + mount + env on the run container.
+	// Armed: volume + mount + env on the run container; init containers
+	// EXIST (the materialization seam armed, mirroring
+	// TestBuildJobMaterializationArmed) — otherwise the never-mounts guard
+	// below would loop zero times and assert nothing.
 	job := BuildJob(AttemptJobParams{
 		Attempt: jobTestAttempt(), WorkflowName: "wiki-import", Namespace: "harmostes",
 		Knowledge: &KnowledgeMount{PVC: "harmostes-knowledge"},
+		Extensions: []v1alpha1.ExtensionPin{
+			{Name: "left-pad", Source: "left-pad@1.3.0", Integrity: "sha512-AAAA"},
+		},
+		Harness:          &v1alpha1.HarnessRef{Runtime: "pi@1.3.0", Source: "@earendil-works/pi-coding-agent@1.3.0", Integrity: "sha512-BBBB"},
+		AggregatePlugins: true,
+		PluginLabelValue: "true",
 	})
 	if !hasVol(job, "knowledge") {
 		t.Fatal("knowledge volume missing")
@@ -1237,6 +1246,9 @@ func TestBuildJobKnowledgeMount(t *testing.T) {
 	}
 
 	// Init containers never mount the store (the run container only).
+	if len(job.Spec.Template.Spec.InitContainers) == 0 {
+		t.Fatal("fixture rendered no init containers — the never-mounts guard must have inits to inspect")
+	}
 	for _, init := range job.Spec.Template.Spec.InitContainers {
 		if m := mountOn(init, "knowledge"); m != nil {
 			t.Fatalf("init container %s must not mount the knowledge store", init.Name)

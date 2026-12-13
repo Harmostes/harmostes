@@ -4,7 +4,8 @@ package graph
 // windows into the kernel-embedded Knowledge Store
 // (internal/knowledge/store) — knowledge-write (one store mutation per
 // node) and knowledge-read (the scope's read surface). Both execute inside
-// the worker process (pure orchestration: no compute, no Kubernetes API).
+// the worker process: pure orchestration; kernel-side store access;
+// optional workflow arming via annotation.
 //
 // Evidence contract (ADR-0005/0028): every write reports the store's OWN
 // audit rows (MutationsFor) as EvidenceReferences, so a store mutation
@@ -61,6 +62,15 @@ const (
 	knowledgeReadLimitDefault = 20
 	knowledgeReadLimitMax     = 50
 )
+
+// knowledgeReadEntityMax bounds the entity dossier: RelationsFrom and
+// FactsFor return UNBOUNDED per-entity lists (every relation from the
+// entity, every fact in every status), and the dossier rides the lifecycle
+// event and the checkpoint like every read output — etcd status bytes, not
+// a feed. 100 is the per-list ceiling; when a list is cut the matching
+// relationsTruncated/factsTruncated output says so explicitly — truncation
+// is never silent.
+const knowledgeReadEntityMax = 100
 
 // ---------------------------------------------------------------------------
 // Config types — every string field is template-resolved against
@@ -180,6 +190,7 @@ func (e *KnowledgeWriteExecutor) Execute(ctx context.Context, node v1alpha1.Node
 
 	cfg, err := parseConfigStrict[KnowledgeWriteConfig](node.Config)
 	if err != nil {
+		span.SetStatus(codes.Error, err.Error())
 		return NodeResult{Status: StatusFailed, Feedback: err.Error()}, err
 	}
 
@@ -198,6 +209,13 @@ func (e *KnowledgeWriteExecutor) Execute(ctx context.Context, node v1alpha1.Node
 		span.SetStatus(codes.Error, err.Error())
 		return NodeResult{Status: StatusFailed, Feedback: err.Error()}, err
 	}
+
+	// Scope/op name the work before it starts — same ordering as the dapr
+	// and deploy executors.
+	span.SetAttributes(
+		attribute.String("harmostes.knowledge.scope", req.Scope),
+		attribute.String("harmostes.knowledge.op", req.Op),
+	)
 
 	prov := model.Provenance{
 		Attempt:  env.Attempt,
@@ -233,11 +251,7 @@ func (e *KnowledgeWriteExecutor) Execute(ctx context.Context, node v1alpha1.Node
 		return NodeResult{Status: StatusFailed, Feedback: err.Error()}, err
 	}
 
-	span.SetAttributes(
-		attribute.String("harmostes.knowledge.scope", req.Scope),
-		attribute.String("harmostes.knowledge.op", req.Op),
-		attribute.Int("harmostes.knowledge.mutations", len(rows)),
-	)
+	span.SetAttributes(attribute.Int("harmostes.knowledge.mutations", len(rows)))
 
 	references := make([]v1alpha1.EvidenceReference, 0, len(rows))
 	identifiers := make([]string, 0, len(rows))
@@ -320,17 +334,21 @@ func (e *KnowledgeWriteExecutor) Execute(ctx context.Context, node v1alpha1.Node
 			span.SetStatus(codes.Error, err.Error())
 			result.Status = StatusFailed
 			result.Feedback = err.Error()
+			// The retained envelope must not sound green: Feedback does not
+			// survive into status.nodeResults, the Summary does.
+			result.Envelope.Summary = "knowledge-write: mutation committed but arming failed: no Kubernetes client"
 			return result, err
 		}
 		rev := v1alpha1.KnowledgeTriggerRevision(prov.Attempt, node.ID, prov.InputSHA)
 		for _, name := range req.Arm {
-			if err := e.kube.AnnotateResource(ctx, "harmostes.dev/v1alpha1", "Workflow", name, env.Namespace, map[string]string{
+			if aerr := e.kube.AnnotateResource(ctx, "harmostes.dev/v1alpha1", "Workflow", name, env.Namespace, map[string]string{
 				v1alpha1.TriggerRevisionAnnotation: rev,
-			}); err != nil {
-				err := fmt.Errorf("knowledge-write: mutation committed (scope=%s, ref=%s) but arming workflow %s failed: %v", req.Scope, ref, name, err)
+			}); aerr != nil {
+				err := fmt.Errorf("knowledge-write: mutation committed (scope=%s, ref=%s) but arming workflow %s failed: %w", req.Scope, ref, name, aerr)
 				span.SetStatus(codes.Error, err.Error())
 				result.Status = StatusFailed
 				result.Feedback = err.Error()
+				result.Envelope.Summary = fmt.Sprintf("knowledge-write: mutation committed but arming failed: workflow %s: %v", name, aerr)
 				return result, err
 			}
 		}
@@ -448,6 +466,19 @@ func resolveStringMap(m map[string]string, inputs map[string]NodeOutputs) map[st
 // the op's required fields. Every error carries the "knowledge-write:"
 // prefix — the node type is the failure's address.
 func validateKnowledgeWrite(cfg KnowledgeWriteConfig, r *resolvedWrite) error {
+	// Resolved-empty guards: a config string that is non-empty as written
+	// but template-resolves to "" must fail loudly. An inputSHA that
+	// vanished into the canonical-SHA default would break the evidence
+	// join's content address; an arm entry that resolved away would wake
+	// nothing while the mutation reports green.
+	if cfg.InputSHA != "" && r.inputSHA == "" {
+		return errors.New("knowledge-write: inputSHA resolved to an empty value")
+	}
+	for _, name := range r.Arm {
+		if name == "" {
+			return errors.New("knowledge-write: arm entry resolved to an empty value")
+		}
+	}
 	switch {
 	case r.Scope == "":
 		return errors.New("knowledge-write: scope is required")
@@ -499,7 +530,7 @@ func validateKnowledgeWrite(cfg KnowledgeWriteConfig, r *resolvedWrite) error {
 		if r.fact.EffectiveAt != "" {
 			at, err := time.Parse(time.RFC3339, r.fact.EffectiveAt)
 			if err != nil {
-				return fmt.Errorf("knowledge-write: fact effectiveAt %q: RFC3339 required: %v", r.fact.EffectiveAt, err)
+				return fmt.Errorf("knowledge-write: fact effectiveAt %q: RFC3339 required: %w", r.fact.EffectiveAt, err)
 			}
 			r.effectiveAt = at
 		}
@@ -618,6 +649,7 @@ func (e *KnowledgeReadExecutor) Execute(ctx context.Context, node v1alpha1.NodeS
 
 	cfg, err := parseConfigStrict[KnowledgeReadConfig](node.Config)
 	if err != nil {
+		span.SetStatus(codes.Error, err.Error())
 		return NodeResult{Status: StatusFailed, Feedback: err.Error()}, err
 	}
 
@@ -637,9 +669,10 @@ func (e *KnowledgeReadExecutor) Execute(ctx context.Context, node v1alpha1.NodeS
 	}
 	limit := knowledgeReadLimitDefault
 	if cfg.Limit != "" {
-		n, perr := strconv.Atoi(resolveTemplate(cfg.Limit, env.Inputs))
+		resolvedLimit := resolveTemplate(cfg.Limit, env.Inputs)
+		n, perr := strconv.Atoi(resolvedLimit)
 		if perr != nil {
-			err := fmt.Errorf("knowledge-read: limit %q: integer required", cfg.Limit)
+			err := fmt.Errorf("knowledge-read: limit %q: integer required", resolvedLimit)
 			span.SetStatus(codes.Error, err.Error())
 			return NodeResult{Status: StatusFailed, Feedback: err.Error()}, err
 		}
@@ -671,6 +704,13 @@ func (e *KnowledgeReadExecutor) Execute(ctx context.Context, node v1alpha1.NodeS
 		span.SetStatus(codes.Error, err.Error())
 		return NodeResult{Status: StatusFailed, Feedback: err.Error()}, err
 	}
+
+	// Scope/op name the work before it starts — same ordering as the dapr
+	// and deploy executors.
+	span.SetAttributes(
+		attribute.String("harmostes.knowledge.scope", scope),
+		attribute.String("harmostes.knowledge.op", op),
+	)
 
 	st, err := e.open(ctx, scope)
 	if err != nil {
@@ -717,17 +757,29 @@ func (e *KnowledgeReadExecutor) Execute(ctx context.Context, node v1alpha1.NodeS
 			span.SetStatus(codes.Error, serr.Error())
 			return NodeResult{Status: StatusFailed, Feedback: "knowledge-read: " + serr.Error()}, fmt.Errorf("knowledge-read: %w", serr)
 		}
+		relationsTruncated := len(relations) > knowledgeReadEntityMax
+		if relationsTruncated {
+			relations = relations[:knowledgeReadEntityMax]
+		}
 		facts, serr := st.FactsFor(ctx, id)
 		if serr != nil {
 			span.SetStatus(codes.Error, serr.Error())
 			return NodeResult{Status: StatusFailed, Feedback: "knowledge-read: " + serr.Error()}, fmt.Errorf("knowledge-read: %w", serr)
 		}
+		factsTruncated := len(facts) > knowledgeReadEntityMax
+		if factsTruncated {
+			facts = facts[:knowledgeReadEntityMax]
+		}
 		count = 1
+		// Facts stay ALL statuses (current, superseded, conflicting,
+		// retracted — ADR-0028: ambiguity must surface, not be filtered).
 		outputs = NodeOutputs{
-			"found":     true,
-			"entity":    entityToMap(en),
-			"relations": relationsToMaps(relations),
-			"facts":     factsToMaps(facts),
+			"found":              true,
+			"entity":             entityToMap(en),
+			"relations":          relationsToMaps(relations),
+			"facts":              factsToMaps(facts),
+			"relationsTruncated": relationsTruncated,
+			"factsTruncated":     factsTruncated,
 		}
 	case KnowledgeOpStats:
 		stats, serr := st.Stats(ctx)
@@ -748,11 +800,7 @@ func (e *KnowledgeReadExecutor) Execute(ctx context.Context, node v1alpha1.NodeS
 		}
 	}
 
-	span.SetAttributes(
-		attribute.String("harmostes.knowledge.scope", scope),
-		attribute.String("harmostes.knowledge.op", op),
-		attribute.Int("harmostes.knowledge.count", count),
-	)
+	span.SetAttributes(attribute.Int("harmostes.knowledge.count", count))
 
 	payload, err := json.Marshal(map[string]any{
 		"scope": scope,

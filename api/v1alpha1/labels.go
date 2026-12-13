@@ -147,9 +147,11 @@ const (
 // knowledge-write node arms a downstream Workflow with:
 // "knowledge-<attempt>-<node>-<inputSHA12>". The shape names WHO armed
 // (attempt), WHICH node (node), and WHAT input (first 12 hex chars of the
-// input SHA — content-addressed, so identical re-imports re-arm with the
-// identical value). The controller's dueReason reads the prefix; the
-// remainder is provenance for the operator reading kubectl.
+// input SHA — content-addressed, so identical re-imports map to the same
+// revision value within one Attempt; the attempt name is embedded, so the
+// same re-import armed by a different Attempt yields a different value).
+// The controller's dueReason reads the prefix; the remainder is provenance
+// for the operator reading kubectl.
 func KnowledgeTriggerRevision(attempt, node, inputSHA string) string {
 	sha := inputSHA
 	if len(sha) > 12 {
