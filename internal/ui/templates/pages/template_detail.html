@@ -220,6 +220,26 @@
 		</script>
 	</section>
 
+	<!-- Payload files drawer (#1077 slice 3b): the template repo's own
+	     task text and plugin scripts, read-only. The CR's spec is the
+	     small half of a template; the payload files are the big half —
+	     the console surfaces them instead of pretending otherwise.
+	     Content swaps in via htmx on first expand (nothing fetched
+	     until opened; no page-render latency tax). -->
+	<section class="tpl-section" data-testid="payload-section">
+		<h3 class="tpl-section-heading">Payload files</h3>
+		{{if $t.HasSource}}
+		<details class="payload-root" data-testid="payload-root" data-root="tasks">
+			<summary hx-get="/templates/{{$t.Name}}/source-files?dir=tasks" hx-trigger="click once" hx-target="this" hx-swap="outerHTML">tasks/</summary>
+		</details>
+		<details class="payload-root" data-testid="payload-root" data-root="plugins">
+			<summary hx-get="/templates/{{$t.Name}}/source-files?dir=plugins" hx-trigger="click once" hx-target="this" hx-swap="outerHTML">plugins/</summary>
+		</details>
+		{{else}}
+		<p class="ds-empty-text" data-testid="payload-absent">This template declares no source repository — payload files live in the repo the CR does not name.</p>
+		{{end}}
+	</section>
+
 	<!-- Feature panels -->
 	<div class="tpl-features-grid">
 		<!-- Agent capabilities -->

@@ -66,6 +66,19 @@ func (f *fakeForge) handler() http.Handler {
 		b64 := encodeB64(committedTemplateFile)
 		write(w, `{"sha":"`+f.blobSHA+`","content":"`+b64+`"}`)
 	})
+	// Payload drawer (#1077 slice 3b): dir listings + one payload file.
+	mux.HandleFunc("GET /repos/golden-owner/golden-repo/contents/tasks", func(w http.ResponseWriter, r *http.Request) {
+		f.assertAuth(r)
+		write(w, `[{"name":"pr-review.txt","path":"tasks/pr-review.txt","type":"file"}]`)
+	})
+	mux.HandleFunc("GET /repos/golden-owner/golden-repo/contents/plugins", func(w http.ResponseWriter, r *http.Request) {
+		f.assertAuth(r)
+		write(w, `[{"name":"pr-review","path":"plugins/pr-review","type":"directory"}]`)
+	})
+	mux.HandleFunc("GET /repos/golden-owner/golden-repo/contents/tasks/pr-review.txt", func(w http.ResponseWriter, r *http.Request) {
+		f.assertAuth(r)
+		write(w, `{"sha":"fileblob","content":"`+encodeB64("fetch the PR\nreview the diff\npost the verdict\n")+`"}`)
+	})
 	mux.HandleFunc("POST /repos/golden-owner/golden-repo/git/refs", func(w http.ResponseWriter, r *http.Request) {
 		f.assertAuth(r)
 		f.calls = append(f.calls, "create-branch")

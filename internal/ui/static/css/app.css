@@ -2563,3 +2563,45 @@ code, pre {
 .cn-card {
 	cursor: pointer;
 }
+
+/* ===== Payload files drawer (#1077 slice 3b) ===== */
+.payload-root,
+.payload-file {
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	margin-bottom: 0.375rem;
+	background: var(--bg-alt);
+}
+
+.payload-root > summary,
+.payload-file > summary {
+	cursor: pointer;
+	padding: 0.3rem 0.6rem;
+	font-family: var(--font-display);
+	font-size: 0.6875rem;
+	letter-spacing: 0.05em;
+	color: var(--fg-muted);
+}
+
+.payload-root > summary:hover,
+.payload-file > summary:hover {
+	color: var(--ink);
+	background: var(--bg-tertiary);
+}
+
+.payload-root[open] > summary,
+.payload-file[open] > summary {
+	border-bottom: 1px solid var(--border);
+	color: var(--ink);
+}
+
+.payload-content {
+	margin: 0;
+	padding: 0.6rem;
+	max-height: 20rem;
+	overflow: auto;
+	font-size: 0.6875rem;
+	line-height: 1.45;
+	color: var(--ink);
+	white-space: pre-wrap;
+}

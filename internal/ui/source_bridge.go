@@ -366,6 +366,7 @@ func templateSourceOf(env *TemplateSource, spec *v1alpha1.TemplateSourceSpec) (*
 type forgeClient interface {
 	branchHead(ctx context.Context, branch string) (string, error)
 	getFile(ctx context.Context, path, ref string) (blobSHA string, content []byte, err error)
+	listDir(ctx context.Context, dir, ref string) ([]sourceEntry, error)
 	createBranch(ctx context.Context, name, sha string) error
 	commitFile(ctx context.Context, path, branch, message string, content []byte, blobSHA string) error
 	openMR(ctx context.Context, branch, title, body string) (string, error)
@@ -451,6 +452,17 @@ func (g *githubClient) getFile(ctx context.Context, path, ref string) (string, [
 		return "", nil, fmt.Errorf("decode file content: %w", err)
 	}
 	return out.SHA, content, nil
+}
+
+// listDir reads one directory's entries (the contents API returns a JSON
+// array for dirs, an object for files — the shape discriminator).
+func (g *githubClient) listDir(ctx context.Context, dir, ref string) ([]sourceEntry, error) {
+	var out []sourceEntry
+	p := "/repos/" + g.ts.Owner + "/" + g.ts.Repo + "/contents/" + dir + "?ref=" + url.QueryEscape(ref)
+	if err := g.do(ctx, http.MethodGet, p, nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (g *githubClient) createBranch(ctx context.Context, name, sha string) error {
@@ -554,6 +566,17 @@ func (g *gitlabClient) getFile(ctx context.Context, path, ref string) (string, [
 		return "", nil, fmt.Errorf("decode file content: %w", err)
 	}
 	return "", content, nil // GitLab commits address the file by path, no blob sha
+}
+
+// listDir reads one directory's entries via the repository tree API.
+func (g *gitlabClient) listDir(ctx context.Context, dir, ref string) ([]sourceEntry, error) {
+	var out []sourceEntry
+	p := "/projects/" + g.project() + "/repository/tree?path=" + url.QueryEscape(dir) +
+		"&ref=" + url.QueryEscape(ref) + "&per_page=100"
+	if err := g.do(ctx, http.MethodGet, p, nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (g *gitlabClient) createBranch(ctx context.Context, name, sha string) error {
