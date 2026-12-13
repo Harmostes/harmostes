@@ -198,6 +198,38 @@ _Avoid_: Mere status check
 A reusable workflow archetype that projects a standard graph structure and policy onto a Workflow.
 _Avoid_: The workflow itself
 
+**Knowledge System**:
+The knowledge & context subsystem of the kernel (ADR-0028): a machine-domain Knowledge Store, a human Wiki layer, and a one-way mirror between them. Two sealed domains and one lever — a human corrects knowledge by editing the Wiki; the store adapts by import.
+_Avoid_: RAG pipeline, wiki replacement, secondary cache
+
+**Knowledge Store**:
+The authoritative substrate of the machine knowledge layer — typed entities, relations, facts, and the Code Graph, with provenance for every claim. **Sealed from human writes**: fully autonomous, observed read-only in the UI. Mirrors the Wiki one-way (import); the machine record for facts and structure. One SQLite file per Knowledge Scope.
+_Avoid_: Secondary cache of the wikis, human-operated store
+
+**Wiki**:
+The minimal, high-level, cross-project prose layer: the **system of record for the human layer**. Written by humans directly and maintained agent-direct (thin-page policy in the task text); the store never writes it. The one lever a human has on store knowledge: edit the page, and import adapts the store.
+_Avoid_: The full knowledge base, archive of operational detail, RAG corpus, store-written projection
+
+**Code Graph**:
+The per-SHA structural graph of a repository, produced deterministically by enola and stored as snapshots in the Knowledge Store. Symbol navigation queries it graph-first; the vector tier never covers symbols. It replaces the RIG standard's static artifacts (ADR-0009, amended).
+_Avoid_: Architecture.md, model.c4, rig.db file, LLM-generated call graphs
+
+**Knowledge Scope**:
+The named unit of knowledge permission (per domain, project, or person) in the Knowledge System: a CRD carrying storage ref and Authentik group ACLs (read, write, resolve, administer); agents act through granted Workflow attempts, never with human identity. One SQLite store file per scope.
+_Avoid_: One global graph, per-user isolation by default
+
+**Conflict**:
+Competing claims about the same subject, resolved **by machine policy** — trust classes (wiki-imported outranks enriched; newer provenance within a class), never deleted, always recorded (which sources, which rule, why). Ambiguity surfaces to the consuming agent with provenance; it never queues for a human. Human correction flows through the Wiki lever.
+_Avoid_: Silent last-writer-wins, deleted losing facts, human resolution queues
+
+**Decision Record**:
+The durable machine record of a Conflict adjudication: which claim was accepted, under which rule, citing which sources and provenance. Survives re-ingestion while its accepted fact stays live; retrieval honors it and surfaces it as history.
+_Avoid_: Ephemeral resolution, human-signed approval
+
+**Human Revision**:
+A human-originated knowledge change: a wiki edit, mirrored into the store by one-way import (provenance = page revision). The only lever a human has on the machine domain — the store adapts asynchronously; it is never operated directly.
+_Avoid_: Silent agent overwrite, direct store writes, unattributed edit
+
 ## Relationships
 
 - A **Workflow** contains one or more **Nodes** connected by edges
