@@ -87,7 +87,7 @@ func TestNewDefaultRegistry(t *testing.T) {
 
 	expected := []string{
 		"agent", "branch", "dapr-publish", "dapr-state-get", "dapr-state-set",
-		"flux-reconcile", "gate", "plugin", "vela-app",
+		"flux-reconcile", "gate", "knowledge-read", "knowledge-write", "plugin", "vela-app",
 	}
 	got := r.Types()
 	if len(got) != len(expected) {
@@ -117,6 +117,8 @@ func TestDeterministicFlags(t *testing.T) {
 		{NewAgentExecutor(&fakeAgentRunner{}, nil, nil, nil, ""), false, "agent"},
 		{NewVelaAppExecutor(nil), true, "vela-app"},
 		{NewFluxReconcileExecutor(nil), true, "flux-reconcile"},
+		{NewKnowledgeWriteExecutor(nil, nil), true, "knowledge-write"},
+		{NewKnowledgeReadExecutor(nil), true, "knowledge-read"},
 	}
 
 	for _, tt := range tests {
@@ -141,6 +143,8 @@ func TestTypeMethods(t *testing.T) {
 		{NewAgentExecutor(&fakeAgentRunner{}, nil, nil, nil, ""), "agent"},
 		{NewVelaAppExecutor(nil), "vela-app"},
 		{NewFluxReconcileExecutor(nil), "flux-reconcile"},
+		{NewKnowledgeWriteExecutor(nil, nil), "knowledge-write"},
+		{NewKnowledgeReadExecutor(nil), "knowledge-read"},
 	}
 
 	for _, tt := range tests {

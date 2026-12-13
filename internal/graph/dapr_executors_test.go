@@ -469,7 +469,7 @@ func TestNewDefaultRegistryIncludesDaprTypes(t *testing.T) {
 
 	expected := []string{
 		"agent", "branch", "dapr-publish", "dapr-state-get", "dapr-state-set",
-		"flux-reconcile", "gate", "plugin", "vela-app",
+		"flux-reconcile", "gate", "knowledge-read", "knowledge-write", "plugin", "vela-app",
 	}
 	got := r.Types()
 	if len(got) != len(expected) {
@@ -491,6 +491,8 @@ func TestDaprExecutorsDeterministic(t *testing.T) {
 		{NewStateGetExecutor(client), true},
 		{NewStateSetExecutor(client), true},
 		{NewPublishExecutor(client), true},
+		{NewKnowledgeWriteExecutor(nil, nil), true},
+		{NewKnowledgeReadExecutor(nil), true},
 	}
 	for _, tt := range tests {
 		if got := tt.exec.Deterministic(); got != tt.want {

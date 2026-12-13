@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
+	"github.com/Harmostes/harmostes/internal/knowledge/model"
+	"github.com/Harmostes/harmostes/internal/knowledge/store"
 )
 
 // ===========================================================================
@@ -362,5 +364,51 @@ echo '{"changed":true,"artifact":"fork-health-dapr","event":{"lag":{"identity_st
 	ls, _ := p["lockstep"].(map[string]any)
 	if lag == nil || lag["identity_state"] != "behind" || ls == nil || ls["status"] != "mismatch" {
 		t.Errorf("fork-health axes not readable from the persisted envelope: %v", p)
+	}
+}
+
+// TestExecute_KnowledgeReferencesReachEnvelopes (KS-2): through the real
+// GraphExecutor, the envelope's References equal the store's OWN audit
+// rows for the node's provenance — the executor reports what the store
+// logged, not what it intended.
+func TestExecute_KnowledgeReferencesReachEnvelopes(t *testing.T) {
+	dir := t.TempDir()
+	opener := KnowledgeDirOpener(dir)
+	reg := NewDefaultRegistry(Dependencies{KnowledgeStores: opener})
+	g := v1alpha1.GraphSpec{Nodes: []v1alpha1.NodeSpec{
+		knowledgeWriteNode("seed", entityWriteCfg("wiki/Home")),
+		knowledgeWriteNode("fact", factWriteCfg("wiki/Home", "reviewed")),
+	}}
+	e := NewGraphExecutor(reg, nil, WithRunID("run-ref"), WithAttemptName("att-1"))
+	result, err := e.Execute(context.Background(), g, "ref-join")
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+
+	// The store's own rows, read independently.
+	s, err := store.Open(context.Background(), dir, "wiki-harmostes")
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+
+	for _, nodeID := range []string{"seed", "fact"} {
+		env := result.NodeEnvelopes[nodeID]
+		sha := payloadField(t, env, "inputSHA")
+		rows, err := s.MutationsFor(context.Background(), model.Provenance{Attempt: "att-1", Node: nodeID, InputSHA: sha})
+		if err != nil {
+			t.Fatalf("mutations for %s: %v", nodeID, err)
+		}
+		if len(rows) != len(env.References) {
+			t.Fatalf("%s: %d store rows vs %d references — the join must be 1:1", nodeID, len(rows), len(env.References))
+		}
+		for i, r := range rows {
+			if env.References[i].Identifier != r.Kind+":"+r.Ref {
+				t.Errorf("%s: reference %d = %q, want store row %q", nodeID, i, env.References[i].Identifier, r.Kind+":"+r.Ref)
+			}
+			if env.References[i].Binding != "wiki-harmostes" || env.References[i].Kind != "knowledge-mutation" {
+				t.Errorf("%s: reference shape wrong: %+v", nodeID, env.References[i])
+			}
+		}
 	}
 }

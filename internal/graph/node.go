@@ -15,8 +15,10 @@ package graph
 import (
 	"context"
 	"fmt"
+	"os"
 	"sort"
 
+	"github.com/Harmostes/harmostes/internal/knowledge/store"
 	"github.com/Harmostes/harmostes/internal/timeline"
 
 	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
@@ -71,6 +73,7 @@ type NodeEnv struct {
 	Shadow         string                 // push target branch (parallel/dry-run)
 	State          string                 // Dapr state key prefix
 	ExtraEnv       []string               // extra env vars for plugin subprocesses
+	Attempt        string                 // Implementation Attempt CR name (HARMOSTES_ATTEMPT): store lineage is attempt-scoped (ADR-0028 §6)
 	Inputs         map[string]NodeOutputs // upstream node outputs: nodeID → outputs
 }
 
@@ -174,6 +177,11 @@ type Dependencies struct {
 	DaprClient     dapr.Client           // Dapr sidecar client (state + pub/sub). Optional — nil-safe.
 	StateStore     string                // Dapr state store component name (for agent usage persistence).
 	KubeClient     KubeClient            // k8s API client for deployment nodes (vela-app, flux-reconcile). Optional — nil-safe.
+	// KnowledgeStores opens a Knowledge Scope's store handle (ADR-0028).
+	// Per-call open/close — no cache: the executor closes the handle at
+	// node exit. Nil (HARMOSTES_KNOWLEDGE_DIR unset) means knowledge nodes
+	// are disabled in this process; executing one fails loudly.
+	KnowledgeStores KnowledgeStoreOpener // optional — nil-safe.
 
 	// Session capture (Phase 1): when non-nil, the agent executor injects these
 	// into agent.Task so the session transcript (prompts, tools, responses,
@@ -206,6 +214,28 @@ type TaskResolver interface {
 	Get(ctx context.Context, ref string) (string, error)
 }
 
+// KnowledgeStoreOpener opens the ScopeStore handle for one Knowledge Scope
+// (ADR-0028). The knowledge executors open at Execute start and close on
+// exit; the opener is the single seam tests substitute a real store with a
+// different root through.
+type KnowledgeStoreOpener func(ctx context.Context, scope string) (*store.ScopeStore, error)
+
+// KnowledgeDirOpener returns an opener that keeps every scope's SQLite
+// file under dir (the PVC mount, HARMOSTES_KNOWLEDGE_DIR). A nil opener
+// when dir is empty: knowledge nodes are disabled — executing one fails
+// with the operator instruction instead of scribbling into a temp dir.
+func KnowledgeDirOpener(dir string) KnowledgeStoreOpener {
+	if dir == "" {
+		return nil
+	}
+	return func(ctx context.Context, scope string) (*store.ScopeStore, error) {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, fmt.Errorf("knowledge dir %s: %w", dir, err)
+		}
+		return store.Open(ctx, dir, scope)
+	}
+}
+
 // NewDefaultRegistry returns a registry pre-loaded with the four core node
 // executors: plugin, gate, agent, branch. Additional node types (dapr-state,
 // vela-app, flux-reconcile, http-call, human-gate) are added incrementally
@@ -230,5 +260,9 @@ func NewDefaultRegistry(deps Dependencies) *Registry {
 	// Deployment node types (G6) — nil-safe: return error if executed without a client.
 	r.Register(NewVelaAppExecutor(deps.KubeClient))
 	r.Register(NewFluxReconcileExecutor(deps.KubeClient))
+	// Knowledge node types (KS-2, ADR-0028) — nil-safe: return error if
+	// executed without an opener (knowledge nodes disabled).
+	r.Register(NewKnowledgeWriteExecutor(deps.KnowledgeStores, deps.KubeClient))
+	r.Register(NewKnowledgeReadExecutor(deps.KnowledgeStores))
 	return r
 }

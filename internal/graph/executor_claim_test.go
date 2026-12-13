@@ -244,3 +244,53 @@ func TestExecute_ClaimValidatedLifecycleEvent(t *testing.T) {
 // Compile-time: confirm claim package is wired (guards against accidental
 // removal of the import).
 var _ = claim.HasValidated
+
+// TestExecute_KnowledgeWriteClaimTrusted (KS-2, ADR-0028 §5): the write
+// executor self-asserts its validated claim — and it HOLDS, because the
+// node is deterministic (claim.Enforce only demotes non-deterministic
+// self-validation) and the store row IS the deterministic validation.
+func TestExecute_KnowledgeWriteClaimTrusted(t *testing.T) {
+	reg := NewDefaultRegistry(Dependencies{KnowledgeStores: KnowledgeDirOpener(t.TempDir())})
+	g := v1alpha1.GraphSpec{Nodes: []v1alpha1.NodeSpec{
+		knowledgeWriteNode("import", entityWriteCfg("wiki/Home")),
+	}}
+	e := NewGraphExecutor(reg, nil, WithRunID("run-claim"), WithAttemptName("att-1"))
+	result, err := e.Execute(context.Background(), g, "claim-trust")
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	env := result.NodeEnvelopes["import"]
+	if len(env.Claims) != 1 {
+		t.Fatalf("claims = %+v, want the scope-mutated claim", env.Claims)
+	}
+	if env.Claims[0].Type != v1alpha1.ClaimKnowledgeScopeMutated {
+		t.Errorf("claim type = %q, want %q", env.Claims[0].Type, v1alpha1.ClaimKnowledgeScopeMutated)
+	}
+	if env.Claims[0].TrustClass != v1alpha1.ClaimTrustValidated {
+		t.Errorf("trust class = %q, want validated (deterministic node keeps its self-validation)", env.Claims[0].TrustClass)
+	}
+}
+
+// TestExecute_KnowledgeReadEmitsNoClaims: a read is not evidence — the
+// executor must not assert claims the kernel would then have to police.
+func TestExecute_KnowledgeReadEmitsNoClaims(t *testing.T) {
+	opener := KnowledgeDirOpener(t.TempDir())
+	writer := NewKnowledgeWriteExecutor(opener, nil)
+	if _, err := writer.Execute(context.Background(), knowledgeWriteNode("seed", entityWriteCfg("wiki/Home")), writeEnv("att-1")); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	reg := NewDefaultRegistry(Dependencies{KnowledgeStores: opener})
+	g := v1alpha1.GraphSpec{Nodes: []v1alpha1.NodeSpec{
+		knowledgeReadNode("lookup", KnowledgeReadConfig{Scope: "wiki-harmostes", Op: KnowledgeOpEntity, ID: "wiki/Home"}),
+	}}
+	e := NewGraphExecutor(reg, nil, WithRunID("run-read"))
+	result, err := e.Execute(context.Background(), g, "read-no-claims")
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	env := result.NodeEnvelopes["lookup"]
+	if len(env.Claims) != 0 || len(env.References) != 0 {
+		t.Errorf("read envelope must carry no claims/references, got claims=%d references=%d", len(env.Claims), len(env.References))
+	}
+}
