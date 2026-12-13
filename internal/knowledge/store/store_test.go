@@ -314,6 +314,8 @@ func TestSearchEntitiesMergesFTSAndSweep(t *testing.T) {
 	mustUpsertEntity(t, s, "wiki/Home", "page", "Home", "The wiki root envelope page.", testProv)
 	mustUpsertEntity(t, s, "repo/sym", "symbol", "NodeResultEnvelope", "The result wrapper type.", testProv)
 	mustUpsertEntity(t, s, "wiki/Unrelated", "page", "Unrelated", "Nothing to see.", testProv)
+	mustUpsertEntity(t, s, "wiki/WellKnown", "page", "Well-Known", "A well-known label with CI-CD history.", testProv)
+	mustUpsertEntity(t, s, "wiki/SnakeCase", "page", "Snake Case", "The well_known_values table.", testProv)
 
 	// FTS: exact tokens rank.
 	hits, err := s.SearchEntities(context.Background(), "envelope", 10)
@@ -343,6 +345,40 @@ func TestSearchEntitiesMergesFTSAndSweep(t *testing.T) {
 	if _, err := s.SearchEntities(context.Background(), `envelope" AND`, 10); err != nil {
 		t.Fatalf("non-matchable query must degrade, not fail: %v", err)
 	}
+	// The hyphen is FTS5 query syntax: a hyphenated query must degrade to
+	// the sweep and return the hyphenated description — never a SQL error
+	// (review finding: "e-mail" errored with "no such column: mail").
+	hits, err = s.SearchEntities(context.Background(), "well-known", 10)
+	if err != nil {
+		t.Fatalf("hyphenated query must degrade to the sweep: %v", err)
+	}
+	if len(hits) == 0 {
+		t.Fatal("hyphenated sweep must match the hyphenated description")
+	}
+	// An underscore token passes matchable (bareword char) and reaches
+	// FTS, which splits it into a two-token AND — that is legitimate
+	// token recall, not wildcard over-matching; assert it finds both
+	// pages and errors on nothing.
+	hits, err = s.SearchEntities(context.Background(), "well_known", 10)
+	if err != nil {
+		t.Fatalf("underscore query: %v", err)
+	}
+	if len(hits) < 2 {
+		t.Fatalf("underscore token must AND-match well+known on both pages: %+v", hits)
+	}
+
+	// LIKE wildcards inside a query token are escaped in the sweep: the
+	// '%' forces the sweep, and "100%" must match only the literal
+	// percent text, not "100x" (review finding: '%%' is not an escape).
+	mustUpsertEntity(t, s, "wiki/Pct", "page", "Percent", "spikes at 100% peak load", testProv)
+	mustUpsertEntity(t, s, "wiki/Times", "page", "Times", "spikes at 100x peak load", testProv)
+	hits, err = s.SearchEntities(context.Background(), "100%", 10)
+	if err != nil {
+		t.Fatalf("percent query: %v", err)
+	}
+	if len(hits) != 1 || hits[0].ID != "wiki/Pct" {
+		t.Fatalf("escaped %% must match only the literal percent text: %+v", hits)
+	}
 }
 
 func TestVectorTierScopesAndRanks(t *testing.T) {
@@ -354,6 +390,15 @@ func TestVectorTierScopesAndRanks(t *testing.T) {
 	}
 	if err := s.PutVector(ctx, "entity.description", "e1", []float32{1, 0}, testProv); err != nil {
 		t.Fatalf("put: %v", err)
+	}
+	// The put is a mutation: it must appear in the audit chain.
+	var mkind, mref string
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT kind, ref FROM mutations WHERE kind = 'vector.put'`).Scan(&mkind, &mref); err != nil {
+		t.Fatalf("vector put must log a mutation: %v", err)
+	}
+	if mref != "entity.description/e1" {
+		t.Fatalf("mutation ref mismatch: %s", mref)
 	}
 	if err := s.PutVector(ctx, "entity.description", "e2", []float32{0, 1}, testProv); err != nil {
 		t.Fatalf("put: %v", err)
@@ -377,6 +422,52 @@ func TestVectorTierScopesAndRanks(t *testing.T) {
 	// Dimension mismatch is an ingest bug: loud, not silently scored.
 	if _, err := s.SimilarVectors(ctx, "entity.description", []float32{1, 0, 0}, 2); err == nil {
 		t.Fatal("dimension mismatch must fail loudly")
+	}
+}
+
+func TestReplacementSettlesBesideListedFactsEndToEnd(t *testing.T) {
+	s := openTestScope(t)
+	ctx := context.Background()
+	mustUpsertEntity(t, s, "wiki/NAT", "page", "NAT", "", testProv)
+
+	// source X wins over enriched Y (record created)...
+	mustAddFact(t, s, model.FactWrite{SubjectID: "wiki/NAT", Predicate: "mode", Object: "X-source-value", Origin: model.OriginSource, SourceRef: "raw/x.md", EffectiveAt: ingestAt, Provenance: testProv})
+	mustAddFact(t, s, model.FactWrite{SubjectID: "wiki/NAT", Predicate: "mode", Object: "Y-enriched-value", Origin: model.OriginEnriched, SourceRef: "agent-enrich", EffectiveAt: ingestAt, Provenance: testProv})
+	// ...Z arrives and is listed beside the standing decision...
+	z := mustAddFact(t, s, model.FactWrite{SubjectID: "wiki/NAT", Predicate: "mode", Object: "Z-enriched-value", Origin: model.OriginEnriched, SourceRef: "agent-enrich-2", EffectiveAt: ingestAt, Provenance: testProv})
+	if z.Resolution.Rule != "beside-decision" {
+		t.Fatalf("want beside-decision for Z: %+v", z.Resolution)
+	}
+	// ...then the wiki replaces the decision entirely.
+	q := mustAddFact(t, s, model.FactWrite{SubjectID: "wiki/NAT", Predicate: "mode", Object: "Q-wiki-value", Origin: model.OriginWiki, SourceRef: "wiki/NAT.md", EffectiveAt: ingestAt, Provenance: testProv})
+	if !q.Resolution.IncomingIsWinner {
+		t.Fatalf("wiki must replace the decision: %+v", q.Resolution)
+	}
+
+	// No conflicting fact may survive outside the decision record.
+	rec, err := s.DecisionRecord(ctx, "wiki/NAT", "mode")
+	if err != nil || rec == nil {
+		t.Fatalf("record must exist: %+v err=%v", rec, err)
+	}
+	facts, _ := s.FactsFor(ctx, "wiki/NAT")
+	for _, f := range facts {
+		if f.Status == model.StatusConflicting {
+			t.Fatalf("orphaned conflicting fact %d (%s) outside the record: %+v", f.ID, f.Object, f)
+		}
+	}
+	inRecord := map[int64]bool{}
+	for _, id := range rec.CompetitorIDs {
+		inRecord[id] = true
+	}
+	if !inRecord[z.FactID] {
+		t.Fatalf("beside-listed fact must ride along into the new record: %+v", rec)
+	}
+	if rec.AcceptedFactID != q.FactID {
+		t.Fatalf("wiki fact must be accepted: %+v", rec)
+	}
+	zf, err := s.Fact(ctx, z.FactID)
+	if err != nil || zf.Status != model.StatusSuperseded || zf.SupersededBy != q.FactID {
+		t.Fatalf("beside-listed fact must be settled by the new winner: %+v err=%v", zf, err)
 	}
 }
 

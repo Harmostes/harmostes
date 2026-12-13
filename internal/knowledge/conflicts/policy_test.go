@@ -160,7 +160,7 @@ func TestDecisionReplacedByStrongerEvidence(t *testing.T) {
 	// enriched accepted decision.
 	accepted := fact(11, "s", "p", "agent guess", model.OriginEnriched, t0)
 	record := &model.DecisionRecord{
-		SubjectID: "s", Predicate: "p", AcceptedFactID: 11, Rule: RuleRecency,
+		ID: 2, SubjectID: "s", Predicate: "p", AcceptedFactID: 11, Rule: RuleRecency,
 	}
 	existing := []Candidate{{Fact: accepted}}
 	res := Evaluate(incoming("s", "p", "human page says otherwise", model.OriginWiki, t0), existing, record)
@@ -169,6 +169,76 @@ func TestDecisionReplacedByStrongerEvidence(t *testing.T) {
 	}
 	if res.Rule != RuleOriginRank {
 		t.Fatalf("want origin-rank: %+v", res)
+	}
+}
+
+func TestReplacementCarriesBesideListedFacts(t *testing.T) {
+	// A fact listed beside a standing decision (status conflicting) must
+	// be settled by the replacing winner — never orphaned outside a
+	// decision record (review finding: decision replacement dropped
+	// beside-listed competitors from the record while their status
+	// stayed conflicting forever).
+	accepted := fact(9, "s", "p", "page value", model.OriginWiki, t0)
+	beside := fact(12, "s", "p", "listed-beside enriched claim", model.OriginEnriched, t1)
+	beside.Status = model.StatusConflicting
+	record := &model.DecisionRecord{
+		ID: 3, SubjectID: "s", Predicate: "p", AcceptedFactID: 9,
+		Rule: RuleOriginRank, CompetitorIDs: []int64{8, 9, 12},
+	}
+	existing := []Candidate{{Fact: accepted}, {Fact: beside}}
+	res := Evaluate(incoming("s", "p", "newer human page value", model.OriginWiki, t1), existing, record)
+	if !res.IncomingIsWinner {
+		t.Fatalf("want the wiki claim to replace the decision: %+v", res)
+	}
+	if len(res.SupersededIDs) != 2 {
+		t.Fatalf("both live competitors must be settled: %+v", res)
+	}
+	settled := map[int64]bool{}
+	for _, id := range res.SupersededIDs {
+		settled[id] = true
+	}
+	if !settled[9] || !settled[12] {
+		t.Fatalf("beside-listed fact 12 must be superseded by the new winner: %+v", res)
+	}
+}
+
+func TestNoPhantomZeroInSupersededIDs(t *testing.T) {
+	// When an EXISTING fact wins, the incoming (ID 0, not yet persisted)
+	// must not appear as a phantom competitor ID.
+	existing := []Candidate{{Fact: fact(7, "s", "p", "human page says so", model.OriginWiki, t0)}}
+	res := Evaluate(incoming("s", "p", "another agent guess", model.OriginEnriched, t1), existing, nil)
+	if res.IncomingIsWinner || res.WinnerID != 7 {
+		t.Fatalf("want existing wiki fact to win: %+v", res)
+	}
+	for _, id := range res.SupersededIDs {
+		if id == 0 {
+			t.Fatalf("phantom ID 0 in SupersededIDs: %+v", res)
+		}
+	}
+}
+
+func TestSameClassNotNewerStaysBeside(t *testing.T) {
+	// Equal rank without newer provenance cannot displace a settled
+	// decision: undecidable recency conservatively lists beside.
+	accepted := fact(20, "s", "p", "accepted value", model.OriginWiki, t1)
+	record := &model.DecisionRecord{
+		ID: 4, SubjectID: "s", Predicate: "p", AcceptedFactID: 20, Rule: RuleRecency,
+	}
+	existing := []Candidate{{Fact: accepted}}
+	// Same class, same effective time: beside.
+	res := Evaluate(incoming("s", "p", "different value", model.OriginWiki, t1), existing, record)
+	if res.Rule != RuleBesideDecision || res.IncomingStatus != model.StatusConflicting {
+		t.Fatalf("equal-rank equal-time must stay beside: %+v", res)
+	}
+	// Same class, older: beside.
+	res = Evaluate(incoming("s", "p", "older value", model.OriginWiki, t0), existing, record)
+	if res.Rule != RuleBesideDecision {
+		t.Fatalf("older same-class claim must stay beside: %+v", res)
+	}
+	// Same class, newer: replaces (recency decides within class).
+	res = Evaluate(incoming("s", "p", "newer value", model.OriginWiki, t1.Add(time.Hour)), existing, record)
+	if !res.IncomingIsWinner || res.Rule != RuleRecency {
+		t.Fatalf("newer same-class claim must replace the decision: %+v", res)
 	}
 }
 

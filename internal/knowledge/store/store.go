@@ -934,11 +934,14 @@ func (s *ScopeStore) SearchEntities(ctx context.Context, query string, limit int
 	}
 
 	// The LIKE sweep: every token as a substring, case-insensitive.
+	// LIKE has no default escape character — '%' and '_' are wildcards —
+	// so tokens are escaped and ESCAPE '\' declared; otherwise a query
+	// token like "well_known" over-matches ("wellXknown thing").
 	for _, tok := range strings.Fields(query) {
-		pat := "%" + strings.ReplaceAll(tok, `%`, `%%`) + "%"
+		pat := "%" + escapeLike(tok) + "%"
 		rows, err := s.db.QueryContext(ctx,
 			`SELECT id, kind, name, description, attributes_json, created_at, updated_at
-			 FROM entities WHERE name LIKE ? OR description LIKE ? ORDER BY name LIMIT ?`,
+			 FROM entities WHERE name LIKE ? ESCAPE '\' OR description LIKE ? ESCAPE '\' ORDER BY name LIMIT ?`,
 			pat, pat, limit)
 		if err != nil {
 			return nil, fmt.Errorf("knowledge/store: search entities (sweep): %w", err)
@@ -959,13 +962,23 @@ func (s *ScopeStore) SearchEntities(ctx context.Context, query string, limit int
 	return out, nil
 }
 
+// escapeLike escapes the LIKE wildcards and the escape character
+// itself for use with `ESCAPE '\'`.
+func escapeLike(tok string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(tok)
+}
+
 // matchable reports whether a query is safe to hand to FTS5 MATCH as-is
-// (plain words and spaces). Anything with FTS syntax characters goes
-// straight to the LIKE sweep — honest degradation, not an error.
+// (plain barewords and spaces). Anything with FTS query syntax goes
+// straight to the LIKE sweep — honest degradation, not an error. Note
+// the hyphen is deliberately absent: `-` is FTS5 query syntax (a
+// bareword followed by `-other` parses as a column filter and fails
+// the match with a SQL error), so "e-mail" must degrade to the sweep.
 func matchable(q string) bool {
 	for _, r := range q {
 		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == ' ', r == '-', r == '_':
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == ' ', r == '_':
 		default:
 			return false
 		}
@@ -1017,11 +1030,24 @@ func (s *ScopeStore) PutVector(ctx context.Context, refKind, refID string, vec [
 		return err
 	}
 	blob := encodeVector(vec)
-	_, err := s.db.ExecContext(ctx,
+	// The upsert and its audit row share one transaction, like every
+	// other mutator — a vector overwrite with no mutation log entry is a
+	// blind spot in the scope's audit chain.
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("knowledge/store: put vector %s/%s: %w", refKind, refID, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO vectors (ref_kind, ref_id, dim, embedding) VALUES (?, ?, ?, ?)
 		 ON CONFLICT(ref_kind, ref_id) DO UPDATE SET dim = excluded.dim, embedding = excluded.embedding`,
-		refKind, refID, len(vec), blob)
-	if err != nil {
+		refKind, refID, len(vec), blob); err != nil {
+		return fmt.Errorf("knowledge/store: put vector %s/%s: %w", refKind, refID, err)
+	}
+	if err := logMutation(ctx, tx, "vector.put", refKind+"/"+refID, prov); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("knowledge/store: put vector %s/%s: %w", refKind, refID, err)
 	}
 	return nil

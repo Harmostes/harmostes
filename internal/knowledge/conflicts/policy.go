@@ -145,7 +145,7 @@ func Evaluate(incoming model.Fact, candidates []Candidate, record *model.Decisio
 	// re-adjudication over what remains, incoming included.
 	if record != nil && record.AcceptedFactID != 0 {
 		if accepted, ok := byID(live, record.AcceptedFactID); ok {
-			return besideOrReplace(incoming, accepted, record)
+			return besideOrReplace(incoming, accepted, record, live)
 		}
 	}
 	// An ambiguity decision re-evaluates over the whole tied set: a
@@ -242,7 +242,9 @@ func adjudicate(pool []Candidate, withIncoming bool, subjectID, predicate string
 		res.IncomingStatus = model.StatusSuperseded
 	}
 	for _, c := range pool {
-		if c == best {
+		if c == best || c.Fresh {
+			// Fresh candidates have no ID yet — they lose or win as the
+			// incoming row itself, never as a (phantom 0) competitor ID.
 			continue
 		}
 		res.SupersededIDs = append(res.SupersededIDs, c.Fact.ID)
@@ -258,19 +260,40 @@ func adjudicate(pool []Candidate, withIncoming bool, subjectID, predicate string
 }
 
 // besideOrReplace judges the incoming fact against a surviving decision:
-// strictly higher origin rank replaces the decision (revision with new
-// evidence — cognee's resolve semantics); anything else is listed beside
-// it, never pre-rejected (ADR-0028 §5.2). Identical re-imports never
-// reach here (Evaluate short-circuits them first).
-func besideOrReplace(incoming model.Fact, accepted Candidate, record *model.DecisionRecord) Resolution {
-	if incoming.Origin.Rank() > accepted.Fact.Origin.Rank() {
+// strictly higher origin rank replaces the decision, and so does the SAME
+// rank with strictly newer provenance (§5.1 recency decides within a
+// class — "revision with new evidence", cognee's resolve semantics);
+// anything else is listed beside it, never pre-rejected (ADR-0028 §5.2).
+// Identical re-imports never reach here (Evaluate short-circuits them
+// first). On replacement, the decision's other live competitors come
+// along: beside-listed facts are settled by the new winner too (they
+// rank at or below the accepted fact it just outranked), so no
+// conflicting fact is ever orphaned outside a decision record.
+func besideOrReplace(incoming model.Fact, accepted Candidate, record *model.DecisionRecord, live []Candidate) Resolution {
+	higherRank := incoming.Origin.Rank() > accepted.Fact.Origin.Rank()
+	newerSameClass := incoming.Origin.Rank() == accepted.Fact.Origin.Rank() &&
+		effectiveKey(incoming.EffectiveAt) > effectiveKey(accepted.Fact.EffectiveAt)
+	if higherRank || newerSameClass {
+		superseded := []int64{accepted.Fact.ID}
+		for _, c := range live {
+			if c.Fresh || c.Fact.ID == accepted.Fact.ID {
+				continue
+			}
+			if containsInt64(record.CompetitorIDs, c.Fact.ID) {
+				superseded = append(superseded, c.Fact.ID)
+			}
+		}
+		rule, why := RuleOriginRank, fmt.Sprintf("class %q outranks the accepted decision's class %q", incoming.Origin, accepted.Fact.Origin)
+		if newerSameClass {
+			rule, why = RuleRecency, fmt.Sprintf("newer provenance (%s) within class %q", displayTime(incoming.EffectiveAt), incoming.Origin)
+		}
 		return Resolution{
-			Rule:             RuleOriginRank,
-			Reason:           fmt.Sprintf("class %q outranks the accepted decision's class %q — decision replaced", incoming.Origin, accepted.Fact.Origin),
+			Rule:             rule,
+			Reason:           why + " — decision replaced",
 			IncomingIsWinner: true,
 			IncomingStatus:   model.StatusCurrent,
 			HasIncoming:      true,
-			SupersededIDs:    []int64{accepted.Fact.ID},
+			SupersededIDs:    superseded,
 		}
 	}
 	return Resolution{
