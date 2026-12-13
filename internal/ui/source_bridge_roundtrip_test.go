@@ -321,3 +321,94 @@ func TestTemplateSourceOf(t *testing.T) {
 		t.Fatal("no source at all did not refuse")
 	}
 }
+
+// The document-mode twin of the values-mode guard above (#1073 residual
+// train): every leaf the schema declares must also survive the DOCUMENT
+// splice — templateDocument parse → spliceTemplateDocument — the path a
+// proposal against a template's own spec.source takes. The monorepo made
+// this the PRIMARY mode (all four templates declare spec.source), and the
+// block it must never lose includes spec.source itself: a proposal that
+// stripped the repo pointer would decouple the MR bridge, the landing
+// webhooks, and the revision machinery in one merge.
+//
+// Known shape, pinned here so it stays deliberate: the spliced spec emits
+// in STRUCT order (the canonical form), so the first accepted proposal
+// against a hand-authored file reorders blocks — the diff is noisy once,
+// then byte-stable. Content is what this guard pins, not order.
+func TestTemplateDocumentRoundTripPreservesEverySchemaLeafDocumentMode(t *testing.T) {
+	schema, err := crdwalk.LoadSchema("../../chart/crds/", v1alpha1.WorkflowTemplateCRDFile)
+	if err != nil {
+		t.Fatalf("load schema: %v", err)
+	}
+	specNode := schema["properties"].(map[string]interface{})["spec"].(map[string]interface{})
+	leaves := crdwalk.SchemaLeaves(reflect.TypeOf(v1alpha1.WorkflowTemplateSpec{}), specNode)
+
+	probe := map[string]interface{}{}
+	expected := map[string]string{}
+	for _, l := range leaves {
+		setPath(probe, l.Path, l.Value, l.Type)
+		expected[string(l.Path)] = l.Value
+	}
+	// The source block from a REAL monorepo file, not probe noise — this
+	// is the exact block the splice must carry through. Its expected
+	// values move with it.
+	real := map[string]interface{}{
+		"forge":  "github",
+		"repo":   "Harmostes/templates",
+		"path":   "templates/pr-review/template.yaml",
+		"branch": "main",
+		"secretRef": map[string]interface{}{
+			"name": "harmostes-template-webhook",
+			"key":  "secret",
+		},
+	}
+	probe["source"] = real
+	expected["source.forge"] = "github"
+	expected["source.repo"] = "Harmostes/templates"
+	expected["source.path"] = "templates/pr-review/template.yaml"
+	expected["source.branch"] = "main"
+	expected["source.secretRef.name"] = "harmostes-template-webhook"
+	expected["source.secretRef.key"] = "secret"
+	specYAML, err := yaml.Marshal(probe)
+	if err != nil {
+		t.Fatalf("marshal probe spec: %v", err)
+	}
+	doc := fmt.Sprintf("apiVersion: %s\nkind: WorkflowTemplate\nmetadata:\n  name: pr-review\nspec:\n%s",
+		v1alpha1.SchemeGroupVersion.Identifier(), indent(string(specYAML), "  "))
+
+	var parsed templateDocument
+	if err := sigsyaml.Unmarshal([]byte(doc), &parsed); err != nil {
+		t.Fatalf("the probe document must decode through the typed shape: %v", err)
+	}
+	if parsed.Spec.Source == nil || parsed.Spec.Source.Repo != "Harmostes/templates" {
+		t.Fatalf("the typed parse dropped or mangled spec.source (%v) — the propose path would strip the monorepo pointer", parsed.Spec.Source)
+	}
+
+	// A realistic document-mode raw file: the splice target's current bytes.
+	raw := fmt.Sprintf("---\n# the template CR, hand-authored order\napiVersion: %s\nkind: WorkflowTemplate\nmetadata:\n  name: pr-review\nspec:\n  description: probe\n%s",
+		v1alpha1.SchemeGroupVersion.Identifier(), indent(string(specYAML), "  "))
+
+	updated, _, newSpecYAML, err := spliceTemplateDocument(raw, parsed.Spec)
+	if err != nil {
+		t.Fatalf("splice: %v", err)
+	}
+
+	// The committed file keeps everything, source included — count the
+	// repo pointer keys exactly (the #810 exactness rule: Contains passes
+	// on duplicates; a doubling would corrupt the document silently).
+	if got := strings.Count(updated, "repo: Harmostes/templates"); got != 1 {
+		t.Fatalf("the committed document carries %d source.repo pointers, want exactly 1", got)
+	}
+	var stored map[string]interface{}
+	if err := yaml.Unmarshal([]byte(newSpecYAML), &stored); err != nil {
+		t.Fatalf("spliced spec is not valid YAML: %v", err)
+	}
+	for _, l := range leaves {
+		want := expected[string(l.Path)]
+		if got, ok := lookupPath(stored, l.Path); !ok {
+			t.Errorf("schema leaf %s was DROPPED by the document-mode splice (the #704 class, now in the MR bridge)", l.Path)
+		} else if fmt.Sprintf("%v", got) != want {
+			t.Errorf("schema leaf %s = %v, want %q (value mangled by the round-trip)", l.Path, got, want)
+		}
+	}
+}
