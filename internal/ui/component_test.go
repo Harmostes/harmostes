@@ -737,6 +737,15 @@ func TestComponent_TemplateDetail_CanvasScaffold(t *testing.T) {
 	if n := doc.Find("link[href*='vendor/canvas-island']").Length(); n != 1 {
 		t.Errorf("canvas stylesheet links = %d, want 1", n)
 	}
+
+	// Slice 4 wires the schema verdict into the page: the propose gate and
+	// the canvas diagnostics chip both read the island's markers(). The
+	// gate ships with the page's inline script (the chip's rendering lives
+	// in canvas-glue.js); Chromium proves the behavior (canvas spec).
+	inline := doc.Find("script:not([src])").Text()
+	if !strings.Contains(inline, "markers") {
+		t.Error("inline scripts must mention markers (propose schema-gate wiring)")
+	}
 }
 
 // #538: the template library is a table (principle 1) with the instance

@@ -115,6 +115,57 @@
 
 	function mountEl() { return document.getElementById('canvas-island') }
 
+	// ---- Schema diagnostics chip (slice 4) ----
+	// The canvas is a projection, so its schema verdict is the code island's
+	// markers() re-read — one verdict, two surfaces, never an opinion of its
+	// own. markers() LAGS setText (Monaco validates asynchronously), so each
+	// refresh arms a short poll (~1.5s: an immediate read plus 300ms ticks);
+	// a newer refresh restarts the poll and its newest read wins. No handle
+	// (schema still fetching) reads as zero markers — degraded, silent, the
+	// island's own contract.
+	var DIAG_TICK_MS = 300
+	var DIAG_TICKS = 5 // ~1.5s of reads after a setText-driven refresh
+	var diagEpoch = 0
+
+	function renderDiagnostics(el) {
+		var island = window.harmostesCodeIsland
+		var markers = island && island.markers ? island.markers() : []
+		var chip = el.querySelector('[data-testid="canvas-diagnostics"]')
+		if (!markers || markers.length === 0) {
+			if (chip) chip.remove()
+			return
+		}
+		if (!chip) {
+			chip = document.createElement('div')
+			chip.className = 'canvas-diagnostics'
+			chip.setAttribute('data-testid', 'canvas-diagnostics')
+			el.appendChild(chip)
+		}
+		chip.textContent = 'schema: ' + markers.length + ' issue' + (markers.length === 1 ? '' : 's')
+		chip.title = markers[0].message ? String(markers[0].message) : 'schema violation'
+	}
+
+	function pollDiagnostics() {
+		diagEpoch++
+		var epoch = diagEpoch
+		var ticks = 0
+		var timer = null
+		function stop() { if (timer !== null) { clearInterval(timer); timer = null } }
+		function tick() {
+			// A newer poll supersedes this one — stop OUR interval only:
+			// the id lives in this poll's closure, never in a shared cell a
+			// stale tick could mis-read as the newer poll's (live-learned:
+			// a shared diagTimer let poll N's leftover tick clear poll N+1).
+			if (epoch !== diagEpoch || ticks >= DIAG_TICKS) { stop(); return }
+			var el = mountEl()
+			if (!el || !state.mounted) { stop(); return }
+			renderDiagnostics(el)
+			ticks++
+		}
+		tick()
+		timer = setInterval(tick, DIAG_TICK_MS)
+	}
+
 	function renderInto(el, model) {
 		if (model.nodes.length === 0) {
 			el.setAttribute('data-island-state', 'ready')
@@ -140,6 +191,7 @@
 		if (!el || !state.mounted) return
 		var model = currentProjection()
 		if (model) renderInto(el, model)
+		pollDiagnostics()
 	}
 
 	// Card click = inspector focus: the same node-selection path the

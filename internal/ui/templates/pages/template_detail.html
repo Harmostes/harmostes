@@ -157,6 +157,16 @@
 				var link = document.querySelector('[data-testid="propose-link"]');
 				function say(msg) { if (status) status.textContent = msg; }
 				if (!island || !island.getText) { say('editor not ready'); return; }
+				// Schema gate (slice 4): the server compiles the spec itself
+				// (graph.CompileTemplate is the authority), so an invalid
+				// document can only waste a round-trip — refuse it here with
+				// the island's own verdict. No disable dance: the button stays
+				// live, the user fixes the document and clicks again.
+				var markers = island.markers ? island.markers() : [];
+				if (markers.length > 0) {
+					say('refused: schema invalid — ' + markers.length + ' issue' + (markers.length === 1 ? '' : 's') + ' in the Workflow Code; fix the document, then propose again');
+					return;
+				}
 				button.disabled = true;
 				say('proposing…');
 				fetch(window.location.pathname.replace(/\/$/, '') + '/propose', {

@@ -125,3 +125,72 @@ test('card click focuses the node inspector (identity on card, config behind cli
   await page.waitForURL(/node=deploy/);
   await expect(page.getByTestId('inspector-form')).toHaveAttribute('data-node', 'deploy');
 });
+
+// Schema diagnostics chip (slice 4): the canvas re-reads the code island's
+// markers() and shows the verdict as a chip — the same truth, a second
+// surface. markers() lags setText (Monaco validates async), so appearance
+// AND disappearance are polled.
+test('schema violations surface as a diagnostics chip on the canvas', async ({ page }) => {
+  await page.goto('/templates/pr-review');
+  await islandReady(page);
+
+  await page.getByTestId('view-toggle-canvas').click();
+  const canvas = await islandReady(page, 'canvas-island');
+  await expect(canvas.locator('.react-flow__node')).toHaveCount(3);
+
+  // The fixture document is valid — no chip ships on a clean projection.
+  await expect(page.getByTestId('canvas-diagnostics')).toHaveCount(0);
+
+  // Break the document the way the code-island spec does; the chip is
+  // polled into existence by the glue's marker re-reads.
+  await page.evaluate(() => window.harmostesCodeIsland.setText('spec: 42\n'));
+  await expect(page.getByTestId('canvas-diagnostics')).toBeVisible({ timeout: 10000 });
+  const chip = page.getByTestId('canvas-diagnostics');
+  await expect(chip).toContainText('schema:');
+  await expect(chip).toContainText('issue');
+  // Chip + honest empty state coexist: spec 42 projects no cards.
+  await expect(page.getByTestId('canvas-empty')).toBeVisible();
+
+  // Restore the known-valid document (code-island.spec.ts's) — the chip
+  // clears with the markers; the verdict is live, not a one-shot lint.
+  await page.evaluate(() =>
+    window.harmostesCodeIsland.setText(
+      'apiVersion: harmostes.dev/v1alpha1\nkind: WorkflowTemplate\nspec:\n  description: ok\n  prepare:\n    plugin:\n      name: workspace\n  agent:\n    model: any\n  deploy:\n    plugin:\n      name: post-review\n',
+    ),
+  );
+  await expect(page.getByTestId('canvas-diagnostics')).toHaveCount(0, { timeout: 10000 });
+  await expect(canvas.locator('.react-flow__node')).toHaveCount(3);
+});
+
+// Propose save gate (slice 4): with schema markers up, the propose button
+// refuses client-side — the server compiles the spec itself
+// (graph.CompileTemplate), so an invalid document is only a wasted
+// round-trip. The button stays enabled; no navigation, no fetch.
+test('propose refuses a schema-invalid document without a round-trip', async ({ page }) => {
+  page.setExtraHTTPHeaders({ 'X-Harmostes-Dev-User': 'fixture-user' });
+  await page.goto('/templates/pr-review');
+  await islandReady(page);
+
+  await page.evaluate(() => window.harmostesCodeIsland.setText('spec: 42\n'));
+  await expect
+    .poll(() => page.evaluate(() => window.harmostesCodeIsland.markers().length), { timeout: 10000 })
+    .toBeGreaterThan(0);
+  const count = await page.evaluate(() => window.harmostesCodeIsland.markers().length);
+
+  let proposals = 0;
+  await page.route('**/templates/pr-review/propose', async (route) => {
+    proposals++;
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ url: 'https://git.example/mr/1', branch: 'harmostes-ui/x' }),
+    });
+  });
+
+  await page.getByTestId('propose-button').click();
+  await expect(page.getByTestId('propose-status')).toContainText('schema invalid');
+  await expect(page.getByTestId('propose-status')).toContainText(String(count));
+  expect(proposals).toBe(0); // refused BEFORE the fetch — the bridge never saw it
+  expect(new URL(page.url()).pathname).toBe('/templates/pr-review'); // no navigation
+  await expect(page.getByTestId('propose-button')).toBeEnabled();
+});

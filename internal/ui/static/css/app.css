@@ -2546,6 +2546,29 @@ code, pre {
 	font-size: 0.8125rem;
 }
 
+/* Schema diagnostics chip (#1077 slice 4): the canvas's re-read of the
+   code island's markers() — one verdict, two surfaces. Top-right so it
+   reads as a status chip, not a card; danger tone from the tokens, bg-alt
+   keeps it legible over the dot grid. Coexists with .canvas-empty. */
+.canvas-diagnostics {
+	position: absolute;
+	top: 0.5rem;
+	right: 0.5rem;
+	z-index: 5;
+	max-width: calc(100% - 1rem);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	padding: 0.15rem 0.55rem;
+	border: 1px solid var(--danger);
+	border-radius: var(--radius);
+	background: var(--bg-alt);
+	color: var(--danger);
+	font-family: var(--font-body);
+	font-size: var(--fs-xs);
+	line-height: 1.4;
+}
+
 /* Canvas handles: connection points must exist for xyflow to draw edges,
    but they stay visually quiet — the smoothstep path terminates at the
    card edge. */
