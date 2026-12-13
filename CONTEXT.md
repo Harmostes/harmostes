@@ -8,6 +8,20 @@ Harmostes is a Kubernetes-native orchestration platform for workflows that combi
 A graph-native orchestration definition composed of typed nodes and edges.
 _Avoid_: Pipeline, fixed loop
 
+**Canvas**:
+The authoring projection of a Template — a visual editor whose state is always
+derived from the Template Document and never authoritative. Every edit writes
+through to the Document; the Canvas persists nothing of its own (no sidecar,
+no layout positions).
+_Avoid_: Diagram editor, flow designer, drawing tool
+
+**Ownership Boundary**:
+The rule that each field of a Template Document is writable through exactly
+one authoring surface; surfaces preserve verbatim every field they do not own.
+The Canvas, the inspector forms, and the raw YAML view are all Ownership
+Boundary participants over one Document.
+_Avoid_: Two-way sync, merge of views
+
 **Node**:
 A typed unit of work in a Workflow whose execution contract is defined by the orchestration kernel.
 _Avoid_: Phase, step container
