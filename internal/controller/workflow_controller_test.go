@@ -595,3 +595,61 @@ func TestNextCronActivationClamp(t *testing.T) {
 		t.Errorf("requeue = %v, want >= minScheduleRequeue", requeue)
 	}
 }
+
+// TestReconcile_KnowledgeWakePublishesKnowledgeTrigger (KS-2): a
+// knowledge-write node's arming rides the ordinary trigger-revision rail —
+// the wake publishes exactly once and the recorded TriggerType is honest
+// ("knowledge", the store change asked — not "webhook"), carrying the
+// annotation as the revision, and the annotation clears after the publish.
+func TestReconcile_KnowledgeWakePublishesKnowledgeTrigger(t *testing.T) {
+	var bodies []TriggerEvent
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		buf := make([]byte, r.ContentLength)
+		_, _ = r.Body.Read(buf)
+		var ev TriggerEvent
+		if err := json.Unmarshal(buf, &ev); err == nil {
+			bodies = append(bodies, ev)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	rev := "knowledge-att-9-import-0123456789ab"
+	wf := reconcileSlotWorkflow("knowledge-wake", time.Time{})
+	// The knowledge arming is DUE BY ITSELF (any unprocessed annotation
+	// value wakes) — the spec-change leg stays untouched here.
+	wf.Status.ObservedGeneration = wf.Generation
+	wf.Annotations = map[string]string{v1alpha1.TriggerRevisionAnnotation: rev}
+	cl := fake.NewClientBuilder().
+		WithScheme(k8s.Scheme()).
+		WithStatusSubresource(&v1alpha1.Workflow{}).
+		WithObjects(wf).
+		Build()
+	r := &WorkflowReconciler{
+		Client: cl, Scheme: k8s.Scheme(), PollInterval: 5 * time.Minute,
+		DaprClient: dapr.New(srv.URL), TriggerTopic: "harmostes-triggers",
+	}
+	req := ctrl.Request{NamespacedName: types.NamespacedName{Name: wf.Name, Namespace: wf.Namespace}}
+
+	for i := 1; i <= 2; i++ {
+		if _, err := r.Reconcile(context.Background(), req); err != nil {
+			t.Fatalf("reconcile %d: %v", i, err)
+		}
+	}
+	if len(bodies) != 1 {
+		t.Fatalf("knowledge wake must publish exactly one trigger, got %d", len(bodies))
+	}
+	if bodies[0].TriggerType != "knowledge" {
+		t.Errorf("TriggerType = %q, want knowledge (the store change asked)", bodies[0].TriggerType)
+	}
+	if bodies[0].Revision != rev {
+		t.Errorf("Revision = %q, want the arming annotation %q", bodies[0].Revision, rev)
+	}
+	var fresh v1alpha1.Workflow
+	if err := cl.Get(context.Background(), req.NamespacedName, &fresh); err != nil {
+		t.Fatalf("get workflow: %v", err)
+	}
+	if fresh.Annotations[v1alpha1.TriggerRevisionAnnotation] != "" {
+		t.Errorf("annotation must clear after the publish, got %q", fresh.Annotations[v1alpha1.TriggerRevisionAnnotation])
+	}
+}

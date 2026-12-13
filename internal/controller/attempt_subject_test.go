@@ -144,3 +144,59 @@ func TestResolveAttempt_TemplateMissingDerivesOnRawInstance(t *testing.T) {
 		t.Errorf("kind = %q, want fork-sync derived from the raw instance", att.Spec.Objective.Kind)
 	}
 }
+
+// TestResolveAttemptKnowledgeLabel (KS-2): the Attempt's knowledge label
+// derives from the RESOLVED graph — the same copy ApplyTemplateDefaults
+// builds for objective derivation. WorkflowTemplateSpec carries no Graph
+// today (templates cannot encode a graph yet), so the resolved copy is the
+// instance's own graph surviving the merge; the controller reading the
+// copy means a future template-level graph merge labels automatically.
+func TestResolveAttemptKnowledgeLabel(t *testing.T) {
+	knowledgeGraph := func() *v1alpha1.GraphSpec {
+		return &v1alpha1.GraphSpec{Nodes: []v1alpha1.NodeSpec{
+			{ID: "import", Type: v1alpha1.NodeTypeKnowledgeWrite},
+		}}
+	}
+
+	t.Run("graph with knowledge node", func(t *testing.T) {
+		wf := &v1alpha1.Workflow{}
+		wf.Name = "wiki-import"
+		wf.Namespace = "harmostes"
+		wf.Spec.Graph = knowledgeGraph()
+		r, name := attemptSubjectFixture(t, wf, nil)
+		att := mintedAttempt(t, r, wf, name)
+		if att.Labels[v1alpha1.KnowledgeLabel] != "true" {
+			t.Errorf("labels = %v, want knowledge=true", att.Labels)
+		}
+	})
+
+	t.Run("graph without knowledge node", func(t *testing.T) {
+		wf := &v1alpha1.Workflow{}
+		wf.Name = "plain-wf"
+		wf.Namespace = "harmostes"
+		wf.Spec.Graph = &v1alpha1.GraphSpec{Nodes: []v1alpha1.NodeSpec{{ID: "go", Type: "plugin"}}}
+		r, name := attemptSubjectFixture(t, wf, nil)
+		att := mintedAttempt(t, r, wf, name)
+		if _, ok := att.Labels[v1alpha1.KnowledgeLabel]; ok {
+			t.Errorf("labels = %v, want no knowledge label", att.Labels)
+		}
+	})
+
+	t.Run("graph survives the template merge (resolved copy decides)", func(t *testing.T) {
+		wf := &v1alpha1.Workflow{}
+		wf.Name = "thin-with-graph"
+		wf.Namespace = "harmostes"
+		wf.Spec.TemplateRef = "wiki-import"
+		wf.Spec.Graph = knowledgeGraph()
+
+		tmpl := &v1alpha1.WorkflowTemplate{}
+		tmpl.Name = "wiki-import"
+		tmpl.Namespace = "harmostes"
+
+		r, name := attemptSubjectFixture(t, wf, tmpl)
+		att := mintedAttempt(t, r, wf, name)
+		if att.Labels[v1alpha1.KnowledgeLabel] != "true" {
+			t.Errorf("labels = %v, want knowledge=true via the RESOLVED copy", att.Labels)
+		}
+	})
+}
