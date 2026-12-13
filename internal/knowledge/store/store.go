@@ -108,13 +108,13 @@ func Open(ctx context.Context, dir, scope string) (*ScopeStore, error) {
 		"PRAGMA synchronous = NORMAL",
 	} {
 		if _, err := db.ExecContext(ctx, pragma); err != nil {
-			db.Close()
+			_ = db.Close()
 			return nil, fmt.Errorf("knowledge/store: %s on %s: %w", pragma, path, err)
 		}
 	}
 	s := &ScopeStore{db: db, now: time.Now, path: path}
 	if err := s.migrate(ctx); err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, err
 	}
 	return s, nil
@@ -134,14 +134,14 @@ func (s *ScopeStore) migrate(ctx context.Context) error {
 		}
 		for _, stmt := range migrations[v] {
 			if _, err := tx.ExecContext(ctx, stmt); err != nil {
-				tx.Rollback()
+				_ = tx.Rollback()
 				return fmt.Errorf("knowledge/store: migration %d: %w", v+1, err)
 			}
 		}
 		// PRAGMA stands outside parameter binding; the value is a
 		// compile-time constant, never user input.
 		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", v+1)); err != nil {
-			tx.Rollback()
+			_ = tx.Rollback()
 			return fmt.Errorf("knowledge/store: migration %d: %w", v+1, err)
 		}
 		if err := tx.Commit(); err != nil {
@@ -235,7 +235,7 @@ func (s *ScopeStore) UpsertEntity(ctx context.Context, w model.EntityWrite) erro
 	if err != nil {
 		return fmt.Errorf("knowledge/store: upsert entity %s: %w", w.ID, err)
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	_, err = tx.ExecContext(ctx,
 		`INSERT INTO entities (id, kind, name, description, attributes_json, created_at, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -310,7 +310,7 @@ func (s *ScopeStore) UpsertRelation(ctx context.Context, w model.RelationWrite) 
 	if err != nil {
 		return fmt.Errorf("knowledge/store: upsert relation %s->%s %s: %w", w.FromID, w.ToID, w.Kind, err)
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	_, err = tx.ExecContext(ctx,
 		`INSERT INTO relations (from_id, to_id, kind, description, attributes_json, provenance_json)
 		 VALUES (?, ?, ?, ?, ?, ?)
@@ -377,7 +377,7 @@ func (s *ScopeStore) AddFact(ctx context.Context, w model.FactWrite) (AddFactRes
 	if err != nil {
 		return AddFactResult{}, fmt.Errorf("knowledge/store: add fact: %w", err)
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
 	// The subject must exist — import order is entities first.
 	var n int
@@ -748,7 +748,7 @@ func (s *ScopeStore) RetractBySource(ctx context.Context, sourceRef string, prov
 	if err != nil {
 		return 0, fmt.Errorf("knowledge/store: retract by source %s: %w", sourceRef, err)
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	res, err := tx.ExecContext(ctx,
 		`UPDATE facts SET status = ? WHERE source_ref = ? AND status IN (?, ?)`,
 		string(model.StatusRetracted), sourceRef, string(model.StatusCurrent), string(model.StatusConflicting))
@@ -823,7 +823,7 @@ func (s *ScopeStore) ReconcileSurvivors(ctx context.Context, prov model.Provenan
 			if err != nil {
 				return fmt.Errorf("knowledge/store: reconcile replace %s/%s: %w", rec.SubjectID, rec.Predicate, err)
 			}
-			defer tx.Rollback()
+			defer func() { _ = tx.Rollback() }()
 			newRec := model.DecisionRecord{
 				SubjectID:      rec.SubjectID,
 				Predicate:      rec.Predicate,
