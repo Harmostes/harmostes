@@ -73,7 +73,7 @@ func TestComponent_PayloadSourceFilesEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("source-files?dir=tasks = %d, want 200", resp.StatusCode)
 	}
@@ -94,7 +94,7 @@ func TestComponent_PayloadSourceFileContent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("source-file = %d, want 200", resp.StatusCode)
 	}
@@ -148,7 +148,7 @@ func TestComponent_PayloadAbsentSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusNotImplemented {
 		t.Errorf("source-files without a declared source = %d, want 501 (absent surface, not an error)", resp.StatusCode)
 	}
