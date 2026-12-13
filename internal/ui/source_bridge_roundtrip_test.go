@@ -353,9 +353,9 @@ func TestTemplateDocumentRoundTripPreservesEverySchemaLeafDocumentMode(t *testin
 	// is the exact block the splice must carry through. Its expected
 	// values move with it.
 	real := map[string]interface{}{
-		"forge": "github",
-		"repo":  "Harmostes/templates",
-		"path":  "templates/pr-review/template.yaml",
+		"forge":  "github",
+		"repo":   "Harmostes/templates",
+		"path":   "templates/pr-review/template.yaml",
 		"branch": "main",
 		"secretRef": map[string]interface{}{
 			"name": "harmostes-template-webhook",
