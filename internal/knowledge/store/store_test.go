@@ -1,0 +1,491 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/Harmostes/harmostes/internal/knowledge/model"
+)
+
+// KS-1 acceptance criteria, exercised against the real engine (house
+// rule: don't mock what you own): a scope round-trips; conflicts are
+// adjudicated with recorded why; decisions survive re-ingestion;
+// provenance lands on every mutation.
+
+var (
+	ingestAt = time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	testProv = model.Provenance{
+		Attempt:  "wiki-maintenance/abc123",
+		Node:     "wiki-import",
+		InputSHA: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+		At:       ingestAt,
+	}
+)
+
+func openTestScope(t *testing.T) *ScopeStore {
+	t.Helper()
+	s, err := Open(context.Background(), t.TempDir(), "wiki-harmostes")
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	// Deterministic clock: no reliance on wall time inside assertions.
+	s.now = func() time.Time { return ingestAt }
+	return s
+}
+
+func mustUpsertEntity(t *testing.T, s *ScopeStore, id, kind, name, description string, prov model.Provenance) {
+	t.Helper()
+	err := s.UpsertEntity(context.Background(), model.EntityWrite{
+		ID: id, Kind: kind, Name: name, Description: description,
+		Attributes: map[string]string{"source": "wiki"}, Provenance: prov,
+	})
+	if err != nil {
+		t.Fatalf("upsert entity %s: %v", id, err)
+	}
+}
+
+func mustAddFact(t *testing.T, s *ScopeStore, w model.FactWrite) AddFactResult {
+	t.Helper()
+	res, err := s.AddFact(context.Background(), w)
+	if err != nil {
+		t.Fatalf("add fact %s/%s=%s: %v", w.SubjectID, w.Predicate, w.Object, err)
+	}
+	return res
+}
+
+func pageProv(ref string, at time.Time) model.Provenance {
+	p := testProv
+	p.InputSHA = "sha-" + ref
+	p.At = at
+	return p
+}
+
+func TestScopeRoundTrip(t *testing.T) {
+	s := openTestScope(t)
+	ctx := context.Background()
+
+	mustUpsertEntity(t, s, "wiki/Home", "page", "Home", "The wiki root page.", testProv)
+	mustUpsertEntity(t, s, "wiki/Architecture", "page", "Architecture", "How the kernel fits together.", testProv)
+	mustUpsertEntity(t, s, "concept/attempt", "concept", "Attempt", "One run of a workflow.", testProv)
+
+	err := s.UpsertRelation(ctx, model.RelationWrite{
+		FromID: "wiki/Home", ToID: "concept/attempt", Kind: "explains",
+		Description: "Home introduces attempts.", Provenance: testProv,
+	})
+	if err != nil {
+		t.Fatalf("upsert relation: %v", err)
+	}
+
+	mustAddFact(t, s, model.FactWrite{
+		SubjectID: "wiki/Home", Predicate: "deployed-on", Object: "talos",
+		Origin: model.OriginWiki, SourceRef: "wiki/Home.md", EffectiveAt: ingestAt, Provenance: testProv,
+	})
+
+	// Read back: entity with attributes.
+	e, err := s.Entity(ctx, "wiki/Home")
+	if err != nil {
+		t.Fatalf("entity: %v", err)
+	}
+	if e.Kind != "page" || e.Name != "Home" || e.Attributes["source"] != "wiki" {
+		t.Fatalf("entity round-trip mismatch: %+v", e)
+	}
+
+	// Read back: relation.
+	rels, err := s.RelationsFrom(ctx, "wiki/Home")
+	if err != nil {
+		t.Fatalf("relations: %v", err)
+	}
+	if len(rels) != 1 || rels[0].ToID != "concept/attempt" || rels[0].Kind != "explains" {
+		t.Fatalf("relation round-trip mismatch: %+v", rels)
+	}
+	if rels[0].Provenance.Attempt != testProv.Attempt {
+		t.Fatalf("relation provenance lost: %+v", rels[0].Provenance)
+	}
+
+	// Read back: fact with status and provenance.
+	facts, err := s.FactsFor(ctx, "wiki/Home")
+	if err != nil {
+		t.Fatalf("facts: %v", err)
+	}
+	if len(facts) != 1 || facts[0].Object != "talos" || facts[0].Status != model.StatusCurrent {
+		t.Fatalf("fact round-trip mismatch: %+v", facts)
+	}
+	if facts[0].Provenance.Node != testProv.Node || facts[0].Provenance.InputSHA != testProv.InputSHA {
+		t.Fatalf("fact provenance lost: %+v", facts[0].Provenance)
+	}
+
+	// Re-open the same file: the migration is idempotent, data persists.
+	path := s.path
+	if err := s.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	s2, err := Open(ctx, dirOf(path), "wiki-harmostes")
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer func() { _ = s2.Close() }()
+	e2, err := s2.Entity(ctx, "wiki/Architecture")
+	if err != nil {
+		t.Fatalf("reopen entity: %v", err)
+	}
+	if e2.Name != "Architecture" {
+		t.Fatalf("data lost across reopen: %+v", e2)
+	}
+}
+
+func dirOf(path string) string {
+	for i := len(path) - 1; i >= 0; i-- {
+		if path[i] == '/' {
+			return path[:i]
+		}
+	}
+	return "."
+}
+
+func TestOpenRejectsBadScopeNames(t *testing.T) {
+	for _, name := range []string{"", "Wiki", "has space", "../escape", "a/b"} {
+		if s, err := Open(context.Background(), t.TempDir(), name); err == nil {
+			_ = s.Close()
+			t.Fatalf("scope %q must be rejected", name)
+		}
+	}
+}
+
+func TestProvenanceIsRequiredPerMutation(t *testing.T) {
+	s := openTestScope(t)
+	ctx := context.Background()
+
+	// No provenance: every write path refuses.
+	if err := s.UpsertEntity(ctx, model.EntityWrite{ID: "x", Kind: "page", Name: "X"}); err == nil {
+		t.Fatal("entity without provenance must fail")
+	}
+	if _, err := s.AddFact(ctx, model.FactWrite{
+		SubjectID: "x", Predicate: "p", Object: "o", Origin: model.OriginWiki, Provenance: model.Provenance{Attempt: "a", Node: "n", At: ingestAt},
+	}); err == nil {
+		t.Fatal("fact without inputSHA must fail")
+	}
+	// Facts require an existing subject.
+	mustUpsertEntity(t, s, "wiki/A", "page", "A", "", testProv)
+	if _, err := s.AddFact(ctx, model.FactWrite{
+		SubjectID: "wiki/missing", Predicate: "p", Object: "o", Origin: model.OriginWiki, Provenance: testProv,
+	}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("fact on missing subject: want ErrNotFound, got %v", err)
+	}
+
+	// Provenance present: every mutation is logged with attempt/node/sha.
+	mustAddFact(t, s, model.FactWrite{
+		SubjectID: "wiki/A", Predicate: "runs-on", Object: "talos",
+		Origin: model.OriginWiki, SourceRef: "wiki/A.md", EffectiveAt: ingestAt, Provenance: testProv,
+	})
+	var attempt, node, sha string
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT attempt, node, input_sha FROM mutations WHERE kind = 'fact.add'`).
+		Scan(&attempt, &node, &sha); err != nil {
+		t.Fatalf("mutation log: %v", err)
+	}
+	if attempt != testProv.Attempt || node != testProv.Node || sha != testProv.InputSHA {
+		t.Fatalf("mutation log missing provenance: %s/%s/%s", attempt, node, sha)
+	}
+}
+
+func TestConflictSurvivalEndToEnd(t *testing.T) {
+	s := openTestScope(t)
+	ctx := context.Background()
+	mustUpsertEntity(t, s, "wiki/Cilium", "page", "Cilium", "CNI.", testProv)
+
+	// 1. An enriched claim lands, then the wiki (human authority) says
+	//    otherwise: wiki wins by origin-rank, loser annotated, decision
+	//    recorded.
+	mustAddFact(t, s, model.FactWrite{
+		SubjectID: "wiki/Cilium", Predicate: "default-NAT-mode", Object: "always",
+		Origin: model.OriginEnriched, SourceRef: "agent-enrich", EffectiveAt: ingestAt, Provenance: testProv,
+	})
+	wiki := mustAddFact(t, s, model.FactWrite{
+		SubjectID: "wiki/Cilium", Predicate: "default-NAT-mode", Object: "never",
+		Origin: model.OriginWiki, SourceRef: "wiki/Cilium.md", EffectiveAt: ingestAt, Provenance: testProv,
+	})
+	if wiki.Resolution.Rule != "origin-rank" || !wiki.Resolution.IncomingIsWinner {
+		t.Fatalf("wiki must win by origin-rank: %+v", wiki.Resolution)
+	}
+	facts, _ := s.FactsFor(ctx, "wiki/Cilium")
+	if len(facts) != 2 {
+		t.Fatalf("both facts stay (never delete): %d", len(facts))
+	}
+	for _, f := range facts {
+		if f.Object == "always" && (f.Status != model.StatusSuperseded || f.SupersededBy != wiki.FactID) {
+			t.Fatalf("loser must point at winner: %+v", f)
+		}
+		if f.Object == "never" && f.Status != model.StatusCurrent {
+			t.Fatalf("winner must be current: %+v", f)
+		}
+	}
+	rec, err := s.DecisionRecord(ctx, "wiki/Cilium", "default-NAT-mode")
+	if err != nil || rec == nil || rec.AcceptedFactID != wiki.FactID || rec.Rule != "origin-rank" {
+		t.Fatalf("decision record: %+v err=%v", rec, err)
+	}
+
+	// 2. The same wiki fact re-imports (identical): refresh, no new row,
+	//    decision untouched.
+	refresh := mustAddFact(t, s, model.FactWrite{
+		SubjectID: "wiki/Cilium", Predicate: "default-NAT-mode", Object: "never",
+		Origin: model.OriginWiki, SourceRef: "wiki/Cilium.md", EffectiveAt: ingestAt, Provenance: pageProv("Cilium-r2", ingestAt),
+	})
+	if refresh.Action != "refreshed" || refresh.FactID != wiki.FactID {
+		t.Fatalf("identical re-import must refresh: %+v", refresh)
+	}
+	rec2, _ := s.DecisionRecord(ctx, "wiki/Cilium", "default-NAT-mode")
+	if rec2.AcceptedFactID != rec.AcceptedFactID {
+		t.Fatalf("decision must survive re-ingestion: %+v -> %+v", rec, rec2)
+	}
+
+	// 3. A new enriched claim competes: listed beside the standing
+	//    decision, never pre-rejected (AC port).
+	beside := mustAddFact(t, s, model.FactWrite{
+		SubjectID: "wiki/Cilium", Predicate: "default-NAT-mode", Object: "strict",
+		Origin: model.OriginEnriched, SourceRef: "agent-enrich-2", EffectiveAt: ingestAt, Provenance: testProv,
+	})
+	if beside.Resolution.Rule != "beside-decision" || beside.Resolution.IncomingStatus != model.StatusConflicting {
+		t.Fatalf("want beside-decision: %+v", beside.Resolution)
+	}
+	rec3, _ := s.DecisionRecord(ctx, "wiki/Cilium", "default-NAT-mode")
+	if rec3.AcceptedFactID != wiki.FactID {
+		t.Fatalf("standing decision must survive the beside claim: %+v", rec3)
+	}
+	foundBeside := false
+	for _, id := range rec3.CompetitorIDs {
+		if id == beside.FactID {
+			foundBeside = true
+		}
+	}
+	if !foundBeside {
+		t.Fatalf("beside claim must be listed on the record: %+v", rec3)
+	}
+
+	// 4. Retraction: the wiki page changes and no longer carries the
+	//    accepted claim. Survival: the decision is replaced by
+	//    re-adjudication over survivors.
+	n, err := s.RetractBySource(ctx, "wiki/Cilium.md", pageProv("Cilium-r3", ingestAt))
+	if err != nil || n != 1 {
+		t.Fatalf("retract: n=%d err=%v", n, err)
+	}
+	if err := s.ReconcileSurvivors(ctx, pageProv("Cilium-r3", ingestAt)); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	rec4, _ := s.DecisionRecord(ctx, "wiki/Cilium", "default-NAT-mode")
+	if rec4 == nil || rec4.AcceptedFactID != beside.FactID || rec4.Rule != "rejudged" {
+		t.Fatalf("decision must be replaced over survivors: %+v", rec4)
+	}
+	winner, err := s.Fact(ctx, beside.FactID)
+	if err != nil || winner.Status != model.StatusCurrent {
+		t.Fatalf("survivor must be the new current: %+v err=%v", winner, err)
+	}
+}
+
+func TestConflictDroppedWhenNothingRemains(t *testing.T) {
+	s := openTestScope(t)
+	ctx := context.Background()
+	mustUpsertEntity(t, s, "wiki/Solo", "page", "Solo", "", testProv)
+	mustAddFact(t, s, model.FactWrite{
+		SubjectID: "wiki/Solo", Predicate: "owner", Object: "team-a",
+		Origin: model.OriginWiki, SourceRef: "wiki/Solo.md", EffectiveAt: ingestAt, Provenance: testProv,
+	})
+	mustAddFact(t, s, model.FactWrite{
+		SubjectID: "wiki/Solo", Predicate: "owner", Object: "team-b",
+		Origin: model.OriginWiki, SourceRef: "wiki/Solo.md", EffectiveAt: ingestAt, Provenance: testProv,
+	})
+	// Both facts came from the same source; a page rewrite retracts both.
+	if _, err := s.RetractBySource(ctx, "wiki/Solo.md", pageProv("Solo-r2", ingestAt)); err != nil {
+		t.Fatalf("retract: %v", err)
+	}
+	if err := s.ReconcileSurvivors(ctx, pageProv("Solo-r2", ingestAt)); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	rec, err := s.DecisionRecord(ctx, "wiki/Solo", "owner")
+	if err != nil || rec != nil {
+		t.Fatalf("decision must be dropped when nothing remains: %+v err=%v", rec, err)
+	}
+}
+
+func TestSearchEntitiesMergesFTSAndSweep(t *testing.T) {
+	s := openTestScope(t)
+	mustUpsertEntity(t, s, "wiki/Home", "page", "Home", "The wiki root envelope page.", testProv)
+	mustUpsertEntity(t, s, "repo/sym", "symbol", "NodeResultEnvelope", "The result wrapper type.", testProv)
+	mustUpsertEntity(t, s, "wiki/Unrelated", "page", "Unrelated", "Nothing to see.", testProv)
+	mustUpsertEntity(t, s, "wiki/WellKnown", "page", "Well-Known", "A well-known label with CI-CD history.", testProv)
+	mustUpsertEntity(t, s, "wiki/SnakeCase", "page", "Snake Case", "The well_known_values table.", testProv)
+
+	// FTS: exact tokens rank.
+	hits, err := s.SearchEntities(context.Background(), "envelope", 10)
+	if err != nil {
+		t.Fatalf("search: %v", err)
+	}
+	if len(hits) != 2 {
+		t.Fatalf("want both envelope matches, got %+v", hits)
+	}
+	// LIKE sweep: camelCase substring found by a lowercase token even
+	// though FTS tokenizes it as one word ("NodeResultEnvelope" tokens
+	// differ from "result").
+	hits, err = s.SearchEntities(context.Background(), "result", 10)
+	if err != nil {
+		t.Fatalf("search sweep: %v", err)
+	}
+	found := false
+	for _, h := range hits {
+		if h.ID == "repo/sym" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("sweep must find camelCase substring: %+v", hits)
+	}
+	// FTS syntax characters degrade to the sweep, not an error.
+	if _, err := s.SearchEntities(context.Background(), `envelope" AND`, 10); err != nil {
+		t.Fatalf("non-matchable query must degrade, not fail: %v", err)
+	}
+	// The hyphen is FTS5 query syntax: a hyphenated query must degrade to
+	// the sweep and return the hyphenated description — never a SQL error
+	// (review finding: "e-mail" errored with "no such column: mail").
+	hits, err = s.SearchEntities(context.Background(), "well-known", 10)
+	if err != nil {
+		t.Fatalf("hyphenated query must degrade to the sweep: %v", err)
+	}
+	if len(hits) == 0 {
+		t.Fatal("hyphenated sweep must match the hyphenated description")
+	}
+	// An underscore token passes matchable (bareword char) and reaches
+	// FTS, which splits it into a two-token AND — that is legitimate
+	// token recall, not wildcard over-matching; assert it finds both
+	// pages and errors on nothing.
+	hits, err = s.SearchEntities(context.Background(), "well_known", 10)
+	if err != nil {
+		t.Fatalf("underscore query: %v", err)
+	}
+	if len(hits) < 2 {
+		t.Fatalf("underscore token must AND-match well+known on both pages: %+v", hits)
+	}
+
+	// LIKE wildcards inside a query token are escaped in the sweep: the
+	// '%' forces the sweep, and "100%" must match only the literal
+	// percent text, not "100x" (review finding: '%%' is not an escape).
+	mustUpsertEntity(t, s, "wiki/Pct", "page", "Percent", "spikes at 100% peak load", testProv)
+	mustUpsertEntity(t, s, "wiki/Times", "page", "Times", "spikes at 100x peak load", testProv)
+	hits, err = s.SearchEntities(context.Background(), "100%", 10)
+	if err != nil {
+		t.Fatalf("percent query: %v", err)
+	}
+	if len(hits) != 1 || hits[0].ID != "wiki/Pct" {
+		t.Fatalf("escaped %% must match only the literal percent text: %+v", hits)
+	}
+}
+
+func TestVectorTierScopesAndRanks(t *testing.T) {
+	s := openTestScope(t)
+	ctx := context.Background()
+	// Symbols are refused: the tier serves prose and descriptions only.
+	if err := s.PutVector(ctx, "symbol", "x", []float32{1}, testProv); err == nil {
+		t.Fatal("symbol vectors must be rejected")
+	}
+	if err := s.PutVector(ctx, "entity.description", "e1", []float32{1, 0}, testProv); err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	// The put is a mutation: it must appear in the audit chain.
+	var mkind, mref string
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT kind, ref FROM mutations WHERE kind = 'vector.put'`).Scan(&mkind, &mref); err != nil {
+		t.Fatalf("vector put must log a mutation: %v", err)
+	}
+	if mref != "entity.description/e1" {
+		t.Fatalf("mutation ref mismatch: %s", mref)
+	}
+	if err := s.PutVector(ctx, "entity.description", "e2", []float32{0, 1}, testProv); err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	if err := s.PutVector(ctx, "entity.description", "e3", []float32{0.9, 0.1}, testProv); err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	hits, err := s.SimilarVectors(ctx, "entity.description", []float32{1, 0}, 2)
+	if err != nil {
+		t.Fatalf("similarity: %v", err)
+	}
+	if len(hits) != 2 {
+		t.Fatalf("want 2 hits, got %+v", hits)
+	}
+	if hits[0].RefID != "e1" || hits[0].Similarity < 0.999 {
+		t.Fatalf("identical vector must rank first: %+v", hits)
+	}
+	if hits[1].RefID != "e3" {
+		t.Fatalf("near-parallel vector must rank second: %+v", hits)
+	}
+	// Dimension mismatch is an ingest bug: loud, not silently scored.
+	if _, err := s.SimilarVectors(ctx, "entity.description", []float32{1, 0, 0}, 2); err == nil {
+		t.Fatal("dimension mismatch must fail loudly")
+	}
+}
+
+func TestReplacementSettlesBesideListedFactsEndToEnd(t *testing.T) {
+	s := openTestScope(t)
+	ctx := context.Background()
+	mustUpsertEntity(t, s, "wiki/NAT", "page", "NAT", "", testProv)
+
+	// source X wins over enriched Y (record created)...
+	mustAddFact(t, s, model.FactWrite{SubjectID: "wiki/NAT", Predicate: "mode", Object: "X-source-value", Origin: model.OriginSource, SourceRef: "raw/x.md", EffectiveAt: ingestAt, Provenance: testProv})
+	mustAddFact(t, s, model.FactWrite{SubjectID: "wiki/NAT", Predicate: "mode", Object: "Y-enriched-value", Origin: model.OriginEnriched, SourceRef: "agent-enrich", EffectiveAt: ingestAt, Provenance: testProv})
+	// ...Z arrives and is listed beside the standing decision...
+	z := mustAddFact(t, s, model.FactWrite{SubjectID: "wiki/NAT", Predicate: "mode", Object: "Z-enriched-value", Origin: model.OriginEnriched, SourceRef: "agent-enrich-2", EffectiveAt: ingestAt, Provenance: testProv})
+	if z.Resolution.Rule != "beside-decision" {
+		t.Fatalf("want beside-decision for Z: %+v", z.Resolution)
+	}
+	// ...then the wiki replaces the decision entirely.
+	q := mustAddFact(t, s, model.FactWrite{SubjectID: "wiki/NAT", Predicate: "mode", Object: "Q-wiki-value", Origin: model.OriginWiki, SourceRef: "wiki/NAT.md", EffectiveAt: ingestAt, Provenance: testProv})
+	if !q.Resolution.IncomingIsWinner {
+		t.Fatalf("wiki must replace the decision: %+v", q.Resolution)
+	}
+
+	// No conflicting fact may survive outside the decision record.
+	rec, err := s.DecisionRecord(ctx, "wiki/NAT", "mode")
+	if err != nil || rec == nil {
+		t.Fatalf("record must exist: %+v err=%v", rec, err)
+	}
+	facts, _ := s.FactsFor(ctx, "wiki/NAT")
+	for _, f := range facts {
+		if f.Status == model.StatusConflicting {
+			t.Fatalf("orphaned conflicting fact %d (%s) outside the record: %+v", f.ID, f.Object, f)
+		}
+	}
+	inRecord := map[int64]bool{}
+	for _, id := range rec.CompetitorIDs {
+		inRecord[id] = true
+	}
+	if !inRecord[z.FactID] {
+		t.Fatalf("beside-listed fact must ride along into the new record: %+v", rec)
+	}
+	if rec.AcceptedFactID != q.FactID {
+		t.Fatalf("wiki fact must be accepted: %+v", rec)
+	}
+	zf, err := s.Fact(ctx, z.FactID)
+	if err != nil || zf.Status != model.StatusSuperseded || zf.SupersededBy != q.FactID {
+		t.Fatalf("beside-listed fact must be settled by the new winner: %+v err=%v", zf, err)
+	}
+}
+
+func TestStatsReflectsTheScope(t *testing.T) {
+	s := openTestScope(t)
+	ctx := context.Background()
+	mustUpsertEntity(t, s, "wiki/A", "page", "A", "", testProv)
+	mustAddFact(t, s, model.FactWrite{SubjectID: "wiki/A", Predicate: "p", Object: "v1", Origin: model.OriginWiki, EffectiveAt: ingestAt, Provenance: testProv})
+	mustAddFact(t, s, model.FactWrite{SubjectID: "wiki/A", Predicate: "p", Object: "v2", Origin: model.OriginEnriched, EffectiveAt: ingestAt, Provenance: testProv})
+
+	st, err := s.Stats(ctx)
+	if err != nil {
+		t.Fatalf("stats: %v", err)
+	}
+	if st.Entities != 1 || st.FactsCurrent != 1 || st.FactsSuperseded != 1 || st.DecisionRecords != 1 {
+		t.Fatalf("stats mismatch: %+v", st)
+	}
+	if st.Mutations == 0 {
+		t.Fatal("mutations must be counted")
+	}
+}
