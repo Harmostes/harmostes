@@ -50,17 +50,22 @@ func TestTemplateDocumentRoundTripPreservesEverySchemaLeaf(t *testing.T) {
 		t.Fatalf("the probe document must decode through the typed shape: %v", err)
 	}
 
-	// The splice: spec → canonical YAML inside the values file.
-	_, _, newSpecYAML, err := spliceTemplateIntoValues(fixtureValuesFile, "workflowTemplates", "pr-review", parsed.Spec)
+	// The patch path (#1077): zero-spec → probe-spec patches applied to
+	// the shared values fixture's pr-review entry; the patched FILE is
+	// read back through the same extraction the propose flow uses.
+	fixtureEntry, err := currentValuesSpec(fixtureValuesFile, "workflowTemplates", "pr-review")
 	if err != nil {
-		t.Fatalf("splice: %v", err)
+		t.Fatalf("extract fixture entry: %v", err)
 	}
-
-	// Every declared leaf must be present with its probe value.
-	var stored map[string]interface{}
-	if err := yaml.Unmarshal([]byte(newSpecYAML), &stored); err != nil {
-		t.Fatalf("spliced spec is not valid YAML: %v", err)
+	updated, err := applySpecPatches(fixtureValuesFile, []string{"workflowTemplates", "pr-review"}, specDiff(fixtureEntry, parsed.Spec))
+	if err != nil {
+		t.Fatalf("apply: %v", err)
 	}
+	entrySpec, err := currentValuesSpec(updated, "workflowTemplates", "pr-review")
+	if err != nil {
+		t.Fatalf("re-extract the patched entry: %v\n%s", err, updated)
+	}
+	stored := normalizeSpecMap(entrySpec)
 	for _, l := range leaves {
 		if got, ok := lookupPath(stored, l.Path); !ok {
 			t.Errorf("schema leaf %s was DROPPED by the typed round-trip (the #704 class, live in the UI write path)", l.Path)
@@ -220,17 +225,23 @@ spec:
 
 	// The proposal: same template, deploy dropped, model changed, the
 	// prepare comment's key kept.
-	var doc templateDocument
-	if err := sigsyaml.Unmarshal([]byte(raw), &doc); err != nil {
+	var current, doc templateDocument
+	if err := sigsyaml.Unmarshal([]byte(raw), &current); err != nil {
 		t.Fatalf("decode fixture: %v", err)
 	}
+	doc = current
 	doc.Spec.Agent.Model = "litellm/mtplx/anthropic/qwen38-27b"
 	doc.Spec.Deploy = v1alpha1.DeploySpec{}
 
-	updated, oldSpecYAML, newSpecYAML, err := spliceTemplateDocument(raw, doc.Spec)
-	if err != nil {
-		t.Fatalf("splice: %v", err)
+	patches := specDiff(current.Spec, doc.Spec)
+	if len(patches) == 0 {
+		t.Fatal("the proposal produced no patches — the test proves nothing")
 	}
+	updated, err := applySpecPatches(raw, []string{"spec"}, patches)
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	oldSpecYAML, newSpecYAML := canonicalSpecYAML(current.Spec), canonicalSpecYAML(doc.Spec)
 
 	// Non-spec sections byte-identical.
 	for _, want := range []string{
@@ -384,13 +395,22 @@ func TestTemplateDocumentRoundTripPreservesEverySchemaLeafDocumentMode(t *testin
 		t.Fatalf("the typed parse dropped or mangled spec.source (%v) — the propose path would strip the monorepo pointer", parsed.Spec.Source)
 	}
 
-	// A realistic document-mode raw file: the splice target's current bytes.
-	raw := fmt.Sprintf("---\n# the template CR, hand-authored order\napiVersion: %s\nkind: WorkflowTemplate\nmetadata:\n  name: pr-review\nspec:\n  description: probe\n%s",
-		v1alpha1.SchemeGroupVersion.Identifier(), indent(string(specYAML), "  "))
+	// A minimal hand-authored file: the patch base carries ONE field; the
+	// probe spec arrives entirely through set patches.
+	raw := fmt.Sprintf("---\n# the template CR, hand-authored order\napiVersion: %s\nkind: WorkflowTemplate\nmetadata:\n  name: pr-review\nspec:\n  description: probe\n",
+		v1alpha1.SchemeGroupVersion.Identifier())
+	var base templateDocument
+	if err := sigsyaml.Unmarshal([]byte(raw), &base); err != nil {
+		t.Fatalf("decode base: %v", err)
+	}
 
-	updated, _, newSpecYAML, err := spliceTemplateDocument(raw, parsed.Spec)
+	updated, err := applySpecPatches(raw, []string{"spec"}, specDiff(base.Spec, parsed.Spec))
 	if err != nil {
-		t.Fatalf("splice: %v", err)
+		t.Fatalf("apply: %v", err)
+	}
+	var storedDoc templateDocument
+	if err := sigsyaml.Unmarshal([]byte(updated), &storedDoc); err != nil {
+		t.Fatalf("patched file no longer decodes: %v\n%s", err, updated)
 	}
 
 	// The committed file keeps everything, source included — count the
@@ -399,10 +419,7 @@ func TestTemplateDocumentRoundTripPreservesEverySchemaLeafDocumentMode(t *testin
 	if got := strings.Count(updated, "repo: Harmostes/templates"); got != 1 {
 		t.Fatalf("the committed document carries %d source.repo pointers, want exactly 1", got)
 	}
-	var stored map[string]interface{}
-	if err := yaml.Unmarshal([]byte(newSpecYAML), &stored); err != nil {
-		t.Fatalf("spliced spec is not valid YAML: %v", err)
-	}
+	stored := normalizeSpecMap(storedDoc.Spec)
 	for _, l := range leaves {
 		want := expected[string(l.Path)]
 		if got, ok := lookupPath(stored, l.Path); !ok {
