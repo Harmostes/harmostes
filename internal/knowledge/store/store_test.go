@@ -30,7 +30,7 @@ func openTestScope(t *testing.T) *ScopeStore {
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	t.Cleanup(func() { s.Close() })
+	t.Cleanup(func() { _ = s.Close() })
 	// Deterministic clock: no reliance on wall time inside assertions.
 	s.now = func() time.Time { return ingestAt }
 	return s
@@ -148,7 +148,7 @@ func dirOf(path string) string {
 func TestOpenRejectsBadScopeNames(t *testing.T) {
 	for _, name := range []string{"", "Wiki", "has space", "../escape", "a/b"} {
 		if s, err := Open(context.Background(), t.TempDir(), name); err == nil {
-			s.Close()
+			_ = s.Close()
 			t.Fatalf("scope %q must be rejected", name)
 		}
 	}

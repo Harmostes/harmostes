@@ -783,16 +783,16 @@ func (s *ScopeStore) ReconcileSurvivors(ctx context.Context, prov model.Provenan
 	for rows.Next() {
 		rec, err := scanRecord(rows)
 		if err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return fmt.Errorf("knowledge/store: reconcile: %w", err)
 		}
 		records = append(records, rec)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return fmt.Errorf("knowledge/store: reconcile: %w", err)
 	}
-	rows.Close()
+	_ = rows.Close()
 
 	for _, rec := range records {
 		live, err := s.factsQuery(ctx,
@@ -926,7 +926,7 @@ func (s *ScopeStore) SearchEntities(ctx context.Context, query string, limit int
 			return nil, fmt.Errorf("knowledge/store: search entities: %w", err)
 		}
 		got, err := collectEntities(rows, seen)
-		rows.Close()
+		_ = rows.Close()
 		if err != nil {
 			return nil, fmt.Errorf("knowledge/store: search entities: %w", err)
 		}
@@ -944,7 +944,7 @@ func (s *ScopeStore) SearchEntities(ctx context.Context, query string, limit int
 			return nil, fmt.Errorf("knowledge/store: search entities (sweep): %w", err)
 		}
 		got, err := collectEntities(rows, seen)
-		rows.Close()
+		_ = rows.Close()
 		if err != nil {
 			return nil, fmt.Errorf("knowledge/store: search entities (sweep): %w", err)
 		}

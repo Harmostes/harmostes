@@ -15,9 +15,8 @@ import (
 // pre-rejected beside a standing decision (ADR-0028 §5).
 
 var (
-	t0  = time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
-	t1  = time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
-	now = time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
+	t0 = time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	t1 = time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 )
 
 func fact(id int64, subject, predicate, object string, origin model.Origin, effective time.Time) model.Fact {
