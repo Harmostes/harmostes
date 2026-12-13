@@ -1182,3 +1182,81 @@ func TestListLiveAgentSessionJobs(t *testing.T) {
 		t.Fatalf("only the live, labeled session Job in the namespace counts: got %v", got)
 	}
 }
+
+// TestBuildJobKnowledgeMount (KS-2, ADR-0028): the Knowledge store root is
+// INERT by default — a nil/empty Knowledge param renders a byte-identical
+// Job — and when armed, exactly one PVC volume at /knowledge on the RUN
+// container (no SubPath: the store is cross-workflow) with
+// HARMOSTES_KNOWLEDGE_DIR pointing at it. Init containers never see it.
+func TestBuildJobKnowledgeMount(t *testing.T) {
+	envMap := func(job *batchv1.Job) map[string]string {
+		m := map[string]string{}
+		for _, e := range job.Spec.Template.Spec.Containers[0].Env {
+			m[e.Name] = e.Value
+		}
+		return m
+	}
+	mountOn := func(c corev1.Container, name string) *corev1.VolumeMount {
+		for i := range c.VolumeMounts {
+			if c.VolumeMounts[i].Name == name {
+				return &c.VolumeMounts[i]
+			}
+		}
+		return nil
+	}
+	hasVol := func(job *batchv1.Job, name string) bool {
+		for _, v := range job.Spec.Template.Spec.Volumes {
+			if v.Name == name {
+				return true
+			}
+		}
+		return false
+	}
+
+	// Armed: volume + mount + env on the run container.
+	job := BuildJob(AttemptJobParams{
+		Attempt: jobTestAttempt(), WorkflowName: "wiki-import", Namespace: "harmostes",
+		Knowledge: &KnowledgeMount{PVC: "harmostes-knowledge"},
+	})
+	if !hasVol(job, "knowledge") {
+		t.Fatal("knowledge volume missing")
+	}
+	run := job.Spec.Template.Spec.Containers[0]
+	if m := mountOn(run, "knowledge"); m == nil {
+		t.Fatal("knowledge mount missing on the run container")
+	} else {
+		if m.MountPath != KnowledgeMountPath {
+			t.Fatalf("mount path = %q, want %s", m.MountPath, KnowledgeMountPath)
+		}
+		if m.SubPath != "" {
+			t.Fatalf("SubPath = %q, want none (the store is cross-workflow)", m.SubPath)
+		}
+	}
+	if got := envMap(job)["HARMOSTES_KNOWLEDGE_DIR"]; got != KnowledgeMountPath {
+		t.Fatalf("HARMOSTES_KNOWLEDGE_DIR = %q, want %s", got, KnowledgeMountPath)
+	}
+
+	// Init containers never mount the store (the run container only).
+	for _, init := range job.Spec.Template.Spec.InitContainers {
+		if m := mountOn(init, "knowledge"); m != nil {
+			t.Fatalf("init container %s must not mount the knowledge store", init.Name)
+		}
+	}
+
+	// Inert: nil param and PVC-less param render no volume, no mount, no env.
+	for name, k := range map[string]*KnowledgeMount{"nil": nil, "pvc-less": {}} {
+		job := BuildJob(AttemptJobParams{
+			Attempt: jobTestAttempt(), WorkflowName: "wiki-import", Namespace: "harmostes",
+			Knowledge: k,
+		})
+		if hasVol(job, "knowledge") {
+			t.Fatalf("%s: knowledge volume must not render", name)
+		}
+		if mountOn(job.Spec.Template.Spec.Containers[0], "knowledge") != nil {
+			t.Fatalf("%s: knowledge mount must not render", name)
+		}
+		if _, ok := envMap(job)["HARMOSTES_KNOWLEDGE_DIR"]; ok {
+			t.Fatalf("%s: knowledge env must not render (byte-identical Job)", name)
+		}
+	}
+}

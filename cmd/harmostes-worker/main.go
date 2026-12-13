@@ -795,10 +795,15 @@ func runOneShot() {
 		DaprClient:     deps.Dapr,
 		StateStore:     deps.DaprStateStore,
 		KubeClient:     graph.NewKubeClient(cl),
-		SessionWriter:  sessionWriter,
-		ToolPublisher:  toolPublisher,
-		TurnPublisher:  turnPublisher,
-		SessionMeta:    sessionMeta,
+		// Knowledge nodes (ADR-0028): the store root comes from the Job env
+		// (HARMOSTES_KNOWLEDGE_DIR — the dispatcher stamps it when the
+		// fleet's HARMOSTES_KNOWLEDGE_PVC is set). Unset = nil opener:
+		// knowledge nodes are disabled here and fail loudly when executed.
+		KnowledgeStores: graph.KnowledgeDirOpener(envOr("HARMOSTES_KNOWLEDGE_DIR", "")),
+		SessionWriter:   sessionWriter,
+		ToolPublisher:   toolPublisher,
+		TurnPublisher:   turnPublisher,
+		SessionMeta:     sessionMeta,
 	}
 	graphDeps.Timeline = runTL
 	result, gErr := graph.ExecuteGraph(graphCtx, execGraph, wf.Name, graphDeps,

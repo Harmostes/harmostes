@@ -116,6 +116,11 @@ type DispatchConfig struct {
 	RunUID  int64
 	RunGID  int64
 	FSGroup int64
+	// KnowledgePVC (ADR-0028, KS-3 ships the claim): the Knowledge Scope
+	// store root, mounted at /knowledge in every Attempt Job with
+	// HARMOSTES_KNOWLEDGE_DIR pointing at it. Empty (unset env) = inert —
+	// byte-identical Jobs, knowledge nodes fail loudly when executed.
+	KnowledgePVC string
 }
 
 // DispatchConfigFromEnv resolves the fleet-level dispatch configuration
@@ -198,6 +203,12 @@ func DispatchConfigFromEnv(logf func(string, ...any)) (DispatchConfig, error) {
 	if cfg.PluginLabelValue = os.Getenv("HARMOSTES_PLUGIN_LABEL_VALUE"); cfg.PluginLabelValue == "" {
 		cfg.PluginLabelValue = "true"
 	}
+	// Knowledge store root (ADR-0028): a name only — the claim itself is
+	// KS-3's chart decision; unset stays byte-identical (the inert
+	// default). No validation beyond non-emptiness: a claim name is
+	// verified by the API server at mount time, and inventing a grammar
+	// here would drift from it.
+	cfg.KnowledgePVC = os.Getenv("HARMOSTES_KNOWLEDGE_PVC")
 	if v := os.Getenv("HARMOSTES_RUN_UID"); v != "" {
 		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil || n < 0 {
@@ -253,10 +264,10 @@ func DispatchConfigFromEnv(logf func(string, ...any)) (DispatchConfig, error) {
 	}
 	// Startup config visibility: mount wiring problems (pool-vs-Job drift,
 	// #311) previously surfaced only as silent 12ms prepare failures.
-	logf("dispatch config: image=%s serviceAccount=%s maxConcurrent=%d agentSessionCap=%d jobTTLSeconds=%d pluginConfigMaps=%v extraConfigMapMounts=%s runUID=%d runGID=%d fsGroup=%d otlpEndpoint=%s otlpInsecure=%v",
+	logf("dispatch config: image=%s serviceAccount=%s maxConcurrent=%d agentSessionCap=%d jobTTLSeconds=%d pluginConfigMaps=%v extraConfigMapMounts=%s runUID=%d runGID=%d fsGroup=%d otlpEndpoint=%s otlpInsecure=%v knowledgePVC=%s",
 		cfg.JobImage, cfg.ServiceAccount, cfg.FleetMaxConcurrent, cfg.FleetAgentSessionCap, *cfg.JobTTLSeconds,
 		cfg.PluginConfigMaps, formatConfigMapMounts(cfg.ExtraConfigMapMounts),
-		cfg.RunUID, cfg.RunGID, cfg.FSGroup, cfg.OTLPEndpoint, cfg.OTLPInsecure)
+		cfg.RunUID, cfg.RunGID, cfg.FSGroup, cfg.OTLPEndpoint, cfg.OTLPInsecure, cfg.KnowledgePVC)
 	return cfg, nil
 }
 
@@ -315,7 +326,17 @@ func (c DispatchConfig) JobParams(at *v1alpha1.Attempt, workflow, namespace stri
 		RunUID:                  c.RunUID,
 		RunGID:                  c.RunGID,
 		FSGroup:                 c.FSGroup,
+		Knowledge:               knowledgeMount(c.KnowledgePVC),
 	}
+}
+
+// knowledgeMount maps the fleet config's claim name to the Job param: nil
+// (inert) when unset — one mapping so the mount decision has one address.
+func knowledgeMount(pvc string) *k8s.KnowledgeMount {
+	if pvc == "" {
+		return nil
+	}
+	return &k8s.KnowledgeMount{PVC: pvc}
 }
 
 // composeRuntime resolves the per-attempt runtime materialization facts
@@ -705,6 +726,10 @@ func (d *Dispatcher) Dispatch(ctx context.Context, req RunRequest) error {
 			WorkflowRef: req.Namespace + "/" + req.Workflow,
 			Owner:       wf,
 			Scheme:      d.scheme,
+			// Non-gated classes derive from the instance graph directly
+			// (no template merge on this path — the gate owns the merged
+			// view): the raw spec decides the knowledge label.
+			Knowledge: v1alpha1.GraphHasKnowledgeNodes(wf.Spec.Graph),
 		})
 		if err != nil {
 			return fmt.Errorf("resolve attempt: %w", err)

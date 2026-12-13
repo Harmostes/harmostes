@@ -151,6 +151,19 @@ func skillsTokenVolumes() []corev1.Volume {
 	}}
 }
 
+// KnowledgeMount is the Knowledge System's store mount (ADR-0028): the
+// claim is fleet-level (one env knob, HARMOSTES_KNOWLEDGE_PVC — the
+// dispatcher is the single writer of the dir env), the path fixed.
+type KnowledgeMount struct {
+	// PVC is the claim holding every scope's store file.
+	PVC string
+}
+
+// KnowledgeMountPath is the fixed in-pod path of the Knowledge store root;
+// HARMOSTES_KNOWLEDGE_DIR is stamped to the same constant, so the worker's
+// opener and the mount can never disagree.
+const KnowledgeMountPath = "/knowledge"
+
 // AttemptJobParams parameterize BuildJob — the per-Attempt Job pod shape
 // (ADR-0007): one `harmostes-worker run` process per Attempt, isolated by
 // construction (own pod, own /workspace, own Dapr sidecar).
@@ -211,6 +224,11 @@ type AttemptJobParams struct {
 	// /cache (SubPath per workflow — isolation on one RWX claim) and the
 	// flag-gated tool env. Nil or PVC-less = no cache, byte-identical Job.
 	Cache *v1alpha1.CacheSpec
+	// Knowledge mounts the Knowledge Scope store root (ADR-0028, KS-2
+	// ships the seam; KS-3 ships the claim): one PVC at /knowledge, NO
+	// SubPath — the store is CROSS-workflow (every scope's SQLite file
+	// lives beside its siblings). Nil = inert, byte-identical Job.
+	Knowledge *KnowledgeMount
 	// Sessions mounts the persistent pi-session lineage claim (ADR-0010
 	// follow-up): an RWX PVC at /sessions, SubPath per workflow. Nil or
 	// PVC-less = ephemeral /tmp sessions, byte-identical Job.
@@ -538,6 +556,20 @@ func BuildJob(p AttemptJobParams) *batchv1.Job {
 			// mount, harmless when idle.
 			env = append(env, corev1.EnvVar{Name: "XDG_CACHE_HOME", Value: "/cache/xdg"})
 		}
+	}
+	// Knowledge store root (ADR-0028): one claim, NO SubPath — scopes are
+	// cross-workflow, siblings on one filesystem. Mount on the RUN
+	// container only (the pool's own executors never read it; the init
+	// containers have no use for scope files), with the dir env pointing
+	// at the fixed path. Unset = inert: byte-identical Job, knowledge
+	// nodes fail loudly when executed (HARMOSTES_KNOWLEDGE_DIR unset).
+	if p.Knowledge != nil && p.Knowledge.PVC != "" {
+		volumes = append(volumes, corev1.Volume{
+			Name:         "knowledge",
+			VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: p.Knowledge.PVC}},
+		})
+		mounts = append(mounts, corev1.VolumeMount{Name: "knowledge", MountPath: KnowledgeMountPath})
+		env = append(env, corev1.EnvVar{Name: "HARMOSTES_KNOWLEDGE_DIR", Value: KnowledgeMountPath})
 	}
 	var ownershipInit *corev1.Container
 	// Persistent session lineages (ADR-0010): one RWX PVC, SubPath per
