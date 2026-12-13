@@ -90,7 +90,7 @@ export function layoutGraph(nodes, edges, opts) {
   })
 }
 
-function FlowInner({ nodes, edges }) {
+function FlowInner({ nodes, edges, onNodeClick }) {
   const laid = layoutGraph(nodes, edges)
   const flowEdges = edges.map(function (e) {
     return {
@@ -106,6 +106,9 @@ function FlowInner({ nodes, edges }) {
       nodeTypes={nodeTypes}
       fitView
       fitViewOptions={{ padding: 0.2 }}
+      onNodeClick={function (event, node) {
+        if (onNodeClick) onNodeClick(node.id)
+      }}
       proOptions={{ hideAttribution: true }}
       nodesDraggable={false}
       nodesConnectable={false}
@@ -120,10 +123,10 @@ function FlowInner({ nodes, edges }) {
   )
 }
 
-function Flow({ nodes, edges }) {
+function Flow({ nodes, edges, onNodeClick }) {
   return (
     <ReactFlowProvider>
-      <FlowInner nodes={nodes} edges={edges} />
+      <FlowInner nodes={nodes} edges={edges} onNodeClick={onNodeClick} />
     </ReactFlowProvider>
   )
 }
@@ -135,20 +138,23 @@ const instances = new Map()
 // helpers.islandReady). Re-mounts with updateCanvas(el, model) keep the
 // same React root — the DOM node is never replaced, so scroll/focus and
 // the e2e locator survive re-projections (inspector applies).
-export function mountCanvas(el, model) {
+export function mountCanvas(el, model, opts) {
   let inst = instances.get(el)
   if (!inst) {
     inst = { root: createRoot(el), model: { nodes: [], edges: [] } }
     instances.set(el, inst)
   }
   inst.model = model
-  inst.root.render(<Flow nodes={model.nodes || []} edges={model.edges || []} />)
+  inst.opts = opts || {}
+  inst.root.render(
+    <Flow nodes={model.nodes || []} edges={model.edges || []} onNodeClick={inst.opts.onNodeClick} />,
+  )
   el.setAttribute('data-island-state', 'ready')
   return inst
 }
 
-export function updateCanvas(el, model) {
-  return mountCanvas(el, model)
+export function updateCanvas(el, model, opts) {
+  return mountCanvas(el, model, opts)
 }
 
 export function disposeCanvas(el) {

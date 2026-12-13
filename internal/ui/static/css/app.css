@@ -2557,3 +2557,9 @@ code, pre {
 	opacity: 0;
 	pointer-events: none;
 }
+
+/* Canvas cards are click targets: identity on the card, config behind
+   the click — the card navigates to the node's inspector panel. */
+.cn-card {
+	cursor: pointer;
+}

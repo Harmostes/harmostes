@@ -130,7 +130,9 @@
 		}
 		var empty = el.querySelector('[data-testid="canvas-empty"]')
 		if (empty) empty.remove()
-		window.HarmostesCanvasIsland.updateCanvas(el, model)
+		window.HarmostesCanvasIsland.updateCanvas(el, model, {
+			onNodeClick: focusInspector,
+		})
 	}
 
 	function refreshCanvas() {
@@ -138,6 +140,16 @@
 		if (!el || !state.mounted) return
 		var model = currentProjection()
 		if (model) renderInto(el, model)
+	}
+
+	// Card click = inspector focus: the same node-selection path the
+	// topology SVG uses (?node= drives the server-rendered panel; rev
+	// carried so the version switcher's selection survives). identity on
+	// the card, config behind the click (arc-4 rule).
+	function focusInspector(nodeId) {
+		var url = new URL(window.location.href)
+		url.searchParams.set('node', nodeId)
+		window.location.href = url.toString()
 	}
 
 	function showView(view) {

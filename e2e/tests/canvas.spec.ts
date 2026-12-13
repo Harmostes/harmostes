@@ -100,3 +100,28 @@ test('a shapeless document renders the honest empty state', async ({ page }) => 
   await expect(page.getByTestId('canvas-empty')).toBeVisible();
   await expect(page.getByTestId('canvas-empty')).toContainText('no pipeline shape');
 });
+
+test('card click focuses the node inspector (identity on card, config behind click)', async ({ page }) => {
+  await page.goto('/templates/pr-review');
+  await islandReady(page);
+
+  await page.getByTestId('view-toggle-canvas').click();
+  const canvas = await islandReady(page, 'canvas-island');
+  await expect(canvas.locator('.react-flow__node')).toHaveCount(3);
+
+  // The agent card navigates to the inspector's agent panel — the same
+  // ?node= path the topology SVG links use; the inspector form re-renders
+  // server-side for the selected node.
+  await canvas.locator('.react-flow__node[data-id="agent"] .cn-card').click();
+  await page.waitForURL(/node=agent/);
+  const form = page.getByTestId('inspector-form');
+  await expect(form).toHaveAttribute('data-node', 'agent');
+
+  // The deploy card targets its own panel: back on the canvas (the page
+  // reloaded for node=agent — the toggle remounts it), one click through.
+  await page.getByTestId('view-toggle-canvas').click();
+  await islandReady(page, 'canvas-island');
+  await page.locator('.react-flow__node[data-id="deploy"] .cn-card').click();
+  await page.waitForURL(/node=deploy/);
+  await expect(page.getByTestId('inspector-form')).toHaveAttribute('data-node', 'deploy');
+});
