@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.14](https://github.com/Harmostes/harmostes/compare/v1.12.13...v1.12.14) (2026-12-13)
+
+
+### Features
+
+* knowledge store core — model, conflicts policy, scope store ([#1080](https://github.com/Harmostes/harmostes/issues/1080)) ([62b91c4](https://github.com/Harmostes/harmostes/commit/62b91c4e7246450918c14fa1b2b25f44be2fba6c))
+
 ## [1.12.13](https://github.com/Harmostes/harmostes/compare/v1.12.12...v1.12.13) (2026-12-12)
 
 
