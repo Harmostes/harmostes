@@ -272,8 +272,8 @@ spec:
 	proposed := current.Spec
 	proposed.Description = "new"
 	proposed.Prepare = v1alpha1.PrepareSpec{Plugin: v1alpha1.PluginRef{Name: "workspace"}} // append
-	proposed.Deploy = v1alpha1.DeploySpec{}                                                 // remove
-	proposed.Agent.Model = ""                                                               // remove (inline comment goes with it)
+	proposed.Deploy = v1alpha1.DeploySpec{}                                                // remove
+	proposed.Agent.Model = ""                                                              // remove (inline comment goes with it)
 	updated, err := applySpecPatches(raw, []string{"spec"}, specDiff(current.Spec, proposed))
 	if err != nil {
 		t.Fatalf("apply: %v", err)
