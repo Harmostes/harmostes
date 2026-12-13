@@ -126,7 +126,7 @@ func TestScopeRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
 	}
-	defer s2.Close()
+	defer func() { _ = s2.Close() }()
 	e2, err := s2.Entity(ctx, "wiki/Architecture")
 	if err != nil {
 		t.Fatalf("reopen entity: %v", err)

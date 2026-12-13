@@ -336,7 +336,7 @@ func (s *ScopeStore) RelationsFrom(ctx context.Context, id string) ([]model.Rela
 	if err != nil {
 		return nil, fmt.Errorf("knowledge/store: relations from %s: %w", id, err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []model.Relation
 	for rows.Next() {
 		var r model.Relation
@@ -611,7 +611,7 @@ func liveFactsTx(ctx context.Context, tx *sql.Tx, subjectID, predicate string) (
 	if err != nil {
 		return nil, fmt.Errorf("knowledge/store: live facts %s/%s: %w", subjectID, predicate, err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []model.Fact
 	for rows.Next() {
 		f, err := scanFact(rows)
@@ -628,7 +628,7 @@ func (s *ScopeStore) factsQuery(ctx context.Context, query string, args ...any) 
 	if err != nil {
 		return nil, fmt.Errorf("knowledge/store: facts query: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []model.Fact
 	for rows.Next() {
 		f, err := scanFact(rows)
@@ -1042,7 +1042,7 @@ func (s *ScopeStore) SimilarVectors(ctx context.Context, refKind string, query [
 	if err != nil {
 		return nil, fmt.Errorf("knowledge/store: similarity scan: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	qn := norm(query)
 	if qn == 0 {
 		return nil, errors.New("knowledge/store: similarity query vector is zero-norm")
