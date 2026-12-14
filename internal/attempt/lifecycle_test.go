@@ -736,3 +736,65 @@ func TestReapStuckAttemptsReleaseFailureStillLandsPhase(t *testing.T) {
 		t.Fatalf("wedge must land failed with a reap message, got phase=%s msg=%q", after.Status.Phase, after.Status.Message)
 	}
 }
+
+// TestResolveOrCreateKnowledgeLabel (KS-2, ADR-0028): the
+// harmostes.dev/knowledge label is stamped ONLY at create, ONLY when the
+// resolved graph declares knowledge nodes — and an existing Attempt is
+// never re-labelled (the create-time invariant: the label never lies
+// retroactively about a graph that changed after mint).
+func TestResolveOrCreateKnowledgeLabel(t *testing.T) {
+	ctx := context.Background()
+
+	knowledgeWF := wikiWorkflow()
+	knowledgeWF.Spec.Graph = &v1alpha1.GraphSpec{Nodes: []v1alpha1.NodeSpec{
+		{ID: "import", Type: v1alpha1.NodeTypeKnowledgeWrite},
+	}}
+	obj := DeriveObjective(knowledgeWF, TriggerContext{Revision: "abc"})
+
+	t.Run("knowledge graph stamps the label", func(t *testing.T) {
+		c := newFakeClient(t)
+		a, created, err := ResolveOrCreate(ctx, c, obj, ResolveOptions{
+			Namespace: "harmostes", WorkflowRef: "harmostes/harmostes", Knowledge: true,
+		})
+		if err != nil || !created {
+			t.Fatalf("ResolveOrCreate: created=%v err=%v", created, err)
+		}
+		if a.Labels[v1alpha1.KnowledgeLabel] != "true" {
+			t.Errorf("labels = %v, want %s=true", a.Labels, v1alpha1.KnowledgeLabel)
+		}
+	})
+
+	t.Run("non-knowledge graph labels nothing", func(t *testing.T) {
+		c := newFakeClient(t)
+		a, _, err := ResolveOrCreate(ctx, c, obj, ResolveOptions{
+			Namespace: "harmostes", WorkflowRef: "harmostes/harmostes", Knowledge: false,
+		})
+		if err != nil {
+			t.Fatalf("ResolveOrCreate: %v", err)
+		}
+		if _, ok := a.Labels[v1alpha1.KnowledgeLabel]; ok {
+			t.Errorf("labels = %v, want no knowledge label", a.Labels)
+		}
+	})
+
+	t.Run("existing attempt is not re-labelled", func(t *testing.T) {
+		c := newFakeClient(t)
+		// Created WITHOUT the flag (a graph that predated the knowledge node).
+		if _, _, err := ResolveOrCreate(ctx, c, obj, ResolveOptions{
+			Namespace: "harmostes", WorkflowRef: "harmostes/harmostes",
+		}); err != nil {
+			t.Fatalf("create: %v", err)
+		}
+		// Same identity resolves the SAME attempt; now the graph HAS
+		// knowledge nodes — the flag must stay inert on resolution.
+		a, created, err := ResolveOrCreate(ctx, c, obj, ResolveOptions{
+			Namespace: "harmostes", WorkflowRef: "harmostes/harmostes", Knowledge: true,
+		})
+		if err != nil || created {
+			t.Fatalf("resolve: created=%v err=%v", created, err)
+		}
+		if _, ok := a.Labels[v1alpha1.KnowledgeLabel]; ok {
+			t.Errorf("existing attempt must not be re-labelled, labels = %v", a.Labels)
+		}
+	})
+}

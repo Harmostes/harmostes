@@ -99,19 +99,21 @@ func TestPublishTrigger_NilDaprClient(t *testing.T) {
 	}
 }
 
-func TestTriggerReason(t *testing.T) {
+// TestDueReason pins the honest-why mapping (the single copy — the dead
+// triggerReason was deleted, drift hazard): the wake annotation's prefix
+// names the asker (knowledge = a knowledge-write node armed it, manual = a
+// human asked, else webhook), then spec change, then schedule.
+func TestDueReason(t *testing.T) {
 	tests := []struct {
 		name        string
 		annotations map[string]string
 		genObs      int64
 		genCur      int64
-		lastProc    string
 		want        string
 	}{
 		{
 			name:        "webhook trigger",
-			annotations: map[string]string{"harmostes.dev/trigger-revision": "new-rev"},
-			lastProc:    "old-rev",
+			annotations: map[string]string{v1alpha1.TriggerRevisionAnnotation: "new-rev"},
 			want:        "webhook",
 		},
 		{
@@ -119,15 +121,21 @@ func TestTriggerReason(t *testing.T) {
 			// regardless of whether the revision was already processed — the
 			// type is a property of the ASK, not of the dedupe state.
 			name:        "manual UI trigger",
-			annotations: map[string]string{"harmostes.dev/trigger-revision": "manual-1700000000000000000"},
-			lastProc:    "manual-1700000000000000000",
+			annotations: map[string]string{v1alpha1.TriggerRevisionAnnotation: "manual-1700000000000000000"},
 			want:        "manual",
 		},
 		{
-			name:   "spec change",
+			// The knowledge write's arming (ADR-0028): the store change woke
+			// the workflow — the timeline says so, not "webhook".
+			name:        "knowledge arming trigger",
+			annotations: map[string]string{v1alpha1.TriggerRevisionAnnotation: "knowledge-att-9-import-0123456789ab"},
+			want:        "knowledge",
+		},
+		{
+			name:   "spec changed",
 			genObs: 1,
 			genCur: 2,
-			want:   "spec-change",
+			want:   "spec changed",
 		},
 		{
 			name: "schedule",
@@ -143,11 +151,10 @@ func TestTriggerReason(t *testing.T) {
 			}
 			wf.Generation = tt.genCur
 			wf.Status.ObservedGeneration = tt.genObs
-			wf.Status.LastProcessedRevision = tt.lastProc
 
-			got := triggerReason(wf)
+			got := dueReason(wf)
 			if got != tt.want {
-				t.Errorf("triggerReason() = %q, want %q", got, tt.want)
+				t.Errorf("dueReason() = %q, want %q", got, tt.want)
 			}
 		})
 	}

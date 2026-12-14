@@ -424,9 +424,14 @@ func (r *WorkflowReconciler) isDue(wf *v1alpha1.Workflow) (bool, time.Duration) 
 }
 
 func dueReason(wf *v1alpha1.Workflow) string {
-	// Wake annotation — manual prefix means a human asked from the UI
-	// (#418); anything else is a webhook push.
+	// Wake annotation — the value's prefix names the asker honestly: a
+	// knowledge- prefix is a knowledge-write node's arming (ADR-0028, the
+	// store change woke the workflow), a manual- prefix is a human asking
+	// from the UI (#418), anything else is a webhook push.
 	if triggerRev := wf.Annotations[v1alpha1.TriggerRevisionAnnotation]; triggerRev != "" {
+		if strings.HasPrefix(triggerRev, v1alpha1.KnowledgeTriggerPrefix) {
+			return "knowledge"
+		}
 		if strings.HasPrefix(triggerRev, v1alpha1.ManualTriggerPrefix) {
 			return "manual"
 		}
@@ -536,6 +541,10 @@ func (r *WorkflowReconciler) resolveAttempt(ctx context.Context, wf *v1alpha1.Wo
 		WorkflowRef: wf.Namespace + "/" + wf.Name,
 		Owner:       wf,
 		Scheme:      r.Scheme,
+		// The RESOLVED copy decides (ADR-0028): a template-carried knowledge
+		// node must label the Attempt even though the instance CR never
+		// mentions knowledge.
+		Knowledge: v1alpha1.GraphHasKnowledgeNodes(resolved.Spec.Graph),
 	})
 	if err != nil {
 		log.FromContext(ctx).Error(err, "resolve attempt (canonical history disabled for this run)")

@@ -1443,3 +1443,72 @@ func TestNonGatedAgentSessionCapRefusesAtSpawn(t *testing.T) {
 		t.Fatalf("non-gated over-cap must spawn nothing (got %d Jobs)", len(jobs.Items))
 	}
 }
+
+// TestDispatchConfigKnowledgePVC (KS-2, ADR-0028): the Knowledge store
+// claim is a fleet-level env knob — parsed once at boot, logged in the
+// hermetic config line, carried into JobParams. Unset = empty = inert.
+func TestDispatchConfigKnowledgePVC(t *testing.T) {
+	t.Setenv("HARMOSTES_WORKER_IMAGE", "harmostes-worker:test")
+	logf := func(string, ...any) {}
+
+	t.Run("from env", func(t *testing.T) {
+		t.Setenv("HARMOSTES_KNOWLEDGE_PVC", "harmostes-knowledge")
+		cfg, err := DispatchConfigFromEnv(logf)
+		if err != nil {
+			t.Fatalf("DispatchConfigFromEnv: %v", err)
+		}
+		if cfg.KnowledgePVC != "harmostes-knowledge" {
+			t.Errorf("KnowledgePVC = %q, want the env value", cfg.KnowledgePVC)
+		}
+		p := cfg.JobParams(&v1alpha1.Attempt{ObjectMeta: metav1.ObjectMeta{Name: "att"}}, "wf", "ns", 0, nil, nil, nil, "", nil, nil, nil, nil, false)
+		if p.Knowledge == nil || p.Knowledge.PVC != "harmostes-knowledge" {
+			t.Errorf("JobParams.Knowledge = %+v, want the claim carried through", p.Knowledge)
+		}
+	})
+
+	t.Run("unset is empty and inert", func(t *testing.T) {
+		t.Setenv("HARMOSTES_KNOWLEDGE_PVC", "")
+		cfg, err := DispatchConfigFromEnv(logf)
+		if err != nil {
+			t.Fatalf("DispatchConfigFromEnv: %v", err)
+		}
+		if cfg.KnowledgePVC != "" {
+			t.Errorf("KnowledgePVC = %q, want empty", cfg.KnowledgePVC)
+		}
+		p := cfg.JobParams(&v1alpha1.Attempt{ObjectMeta: metav1.ObjectMeta{Name: "att"}}, "wf", "ns", 0, nil, nil, nil, "", nil, nil, nil, nil, false)
+		if p.Knowledge != nil {
+			t.Errorf("JobParams.Knowledge = %+v, want nil (byte-identical Job)", p.Knowledge)
+		}
+	})
+}
+
+// TestDispatchNonGatedKnowledgeWorkflowLabelsAttempt (KS-2, probe 7's
+// catch): the dispatcher's non-gated ResolveOrCreate must stamp the
+// knowledge label from the INSTANCE graph — this is the only dispatcher-
+// level guard of that flag (the controller's resolveAttempt has its own).
+func TestDispatchNonGatedKnowledgeWorkflowLabelsAttempt(t *testing.T) {
+	clearTriggerEnv(t)
+	wf := gatedDispatchWorkflow()
+	wf.Spec.ReviewReady = nil
+	wf.Spec.Graph = &v1alpha1.GraphSpec{Nodes: []v1alpha1.NodeSpec{
+		{ID: "import", Type: v1alpha1.NodeTypeKnowledgeWrite},
+	}}
+	d, ctx := newTestDispatcher(t, wf)
+
+	req := dispatchRequest()
+	req.Action = ""
+	req.Pr = ""
+	if err := d.Dispatch(ctx, req); err != nil {
+		t.Fatalf("knowledge dispatch: %v", err)
+	}
+	var attempts v1alpha1.AttemptList
+	if err := d.cl.List(ctx, &attempts); err != nil {
+		t.Fatalf("list attempts: %v", err)
+	}
+	if len(attempts.Items) != 1 {
+		t.Fatalf("one attempt expected, got %d", len(attempts.Items))
+	}
+	if attempts.Items[0].Labels[v1alpha1.KnowledgeLabel] != "true" {
+		t.Errorf("dispatcher must stamp the knowledge label from the instance graph, labels = %v", attempts.Items[0].Labels)
+	}
+}

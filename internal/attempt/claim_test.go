@@ -664,6 +664,46 @@ func TestLiveReviewClaims_ExcludesWrongKindAndLabelless(t *testing.T) {
 	}
 }
 
+// TestArmClaim_KnowledgeLabelMirrorsGraph (review fix 3): ArmClaim is the
+// third ResolveOrCreate call site — the knowledge label must ride it like
+// the controller's resolve site and the dispatcher's dispatch site. An
+// arm for a workflow whose graph declares a knowledge node mints the
+// Attempt with harmostes.dev/knowledge=true; a plain graph does not
+// (the label marks attempts whose runs touch the machine knowledge
+// layer, ADR-0028).
+func TestArmClaim_KnowledgeLabelMirrorsGraph(t *testing.T) {
+	ctx := context.Background()
+	const pr = "git.rezus.cloud/tibrez/rhesadox#1800"
+	const sha = "b41fb712deadbeef"
+
+	knowledgeWF := wikiWorkflow()
+	knowledgeWF.Name = "wiki-import"
+	knowledgeWF.Spec.Graph = &v1alpha1.GraphSpec{Nodes: []v1alpha1.NodeSpec{
+		{ID: "import", Type: v1alpha1.NodeTypeKnowledgeWrite},
+	}}
+	c := newFakeClient(t)
+	at, err := ArmClaim(ctx, c, wfScheme(t), knowledgeWF, pr, sha, "needs-review", false)
+	if err != nil {
+		t.Fatalf("arm knowledge workflow: %v", err)
+	}
+	got := getAttempt(t, ctx, c, at)
+	if got.Labels[v1alpha1.KnowledgeLabel] != "true" {
+		t.Errorf("knowledge graph: labels = %v, want %s=true", got.Labels, v1alpha1.KnowledgeLabel)
+	}
+
+	plainWF := wikiWorkflow()
+	plainWF.Name = "plain-wf" // no graph, no knowledge nodes
+	c2 := newFakeClient(t)
+	at2, err := ArmClaim(ctx, c2, wfScheme(t), plainWF, pr, sha, "needs-review", false)
+	if err != nil {
+		t.Fatalf("arm plain workflow: %v", err)
+	}
+	got2 := getAttempt(t, ctx, c2, at2)
+	if _, ok := got2.Labels[v1alpha1.KnowledgeLabel]; ok {
+		t.Errorf("plain graph must not carry the knowledge label, labels = %v", got2.Labels)
+	}
+}
+
 // TestArmClaim_LabelFailureAbortsBeforeStatusCommit pins the arm's write
 // order (r8 P1): the live-marker removal is RV-preconditioned and runs
 // BEFORE the status patch, so a failing label write aborts the arm

@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 
@@ -114,6 +115,25 @@ func parseConfig[T any](raw json.RawMessage) (T, error) {
 		return cfg, nil
 	}
 	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return cfg, fmt.Errorf("parse config: %w", err)
+	}
+	return cfg, nil
+}
+
+// parseConfigStrict is parseConfig with Decoder.DisallowUnknownFields; the
+// empty raw renders the zero value. Knowledge executors only: a knowledge
+// write is DURABLE — a typo'd field ("entityi" beside "entity") silently
+// no-op'ing is silent knowledge loss, the one failure the store cannot
+// later distinguish from absence. The lenient parseConfig stays for the
+// in-memory/volatile node types whose miss is observable in the run.
+func parseConfigStrict[T any](raw json.RawMessage) (T, error) {
+	var cfg T
+	if len(raw) == 0 {
+		return cfg, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&cfg); err != nil {
 		return cfg, fmt.Errorf("parse config: %w", err)
 	}
 	return cfg, nil

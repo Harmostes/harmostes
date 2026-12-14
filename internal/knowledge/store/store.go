@@ -1169,6 +1169,53 @@ func (s *ScopeStore) Stats(ctx context.Context) (Stats, error) {
 	return st, nil
 }
 
+// Mutation is one row of the store's audit log as the Attempt evidence
+// join reads it (ADR-0028 §2): every logged mutation carries the
+// Provenance of the graph node that made it, so an Implementation
+// Attempt's Node Result Envelope References join 1:1 to these rows on
+// (attempt, node, input_sha). Until KS-2 this table had no reader.
+type Mutation struct {
+	ID       int64
+	Kind     string // entity.upsert | relation.upsert | fact.add | fact.refresh | fact.retract | adjudicate.<rule> | adjudicate.drop
+	Ref      string // the kind's subject (entity ID, fact ID, sourceRef, subject/predicate)
+	Attempt  string
+	Node     string
+	InputSHA string
+	At       time.Time
+}
+
+// MutationsFor returns the audit rows one node execution produced,
+// ordered by id (commit order) — the store-side half of the Attempt
+// evidence join. The knowledge-write executor reads this after its
+// mutation so the References it reports are the rows the store ACTUALLY
+// logged (adjudication rows included), never the executor's intent.
+func (s *ScopeStore) MutationsFor(ctx context.Context, prov model.Provenance) ([]Mutation, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, kind, ref, attempt, node, input_sha, at FROM mutations
+		 WHERE attempt = ? AND node = ? AND input_sha = ? ORDER BY id`,
+		prov.Attempt, prov.Node, prov.InputSHA)
+	if err != nil {
+		return nil, fmt.Errorf("knowledge/store: mutations for %s/%s: %w", prov.Attempt, prov.Node, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []Mutation
+	for rows.Next() {
+		var m Mutation
+		var at string
+		if err := rows.Scan(&m.ID, &m.Kind, &m.Ref, &m.Attempt, &m.Node, &m.InputSHA, &at); err != nil {
+			return nil, fmt.Errorf("knowledge/store: scan mutation: %w", err)
+		}
+		if m.At, err = parseTime(at); err != nil {
+			return nil, fmt.Errorf("knowledge/store: mutation %d at: %w", m.ID, err)
+		}
+		out = append(out, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("knowledge/store: mutations: %w", err)
+	}
+	return out, nil
+}
+
 // containsInt64 reports whether ids holds id.
 func containsInt64(ids []int64, id int64) bool {
 	for _, v := range ids {

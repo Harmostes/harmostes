@@ -31,6 +31,12 @@ type ResolveOptions struct {
 	Owner *v1alpha1.Workflow
 	// Scheme is the runtime scheme used to set the controller owner reference.
 	Scheme *runtime.Scheme
+	// Knowledge stamps the harmostes.dev/knowledge label at create: the
+	// RESOLVED graph declares at least one knowledge node
+	// (v1alpha1.GraphHasKnowledgeNodes). Set only at create — the existing
+	// invariant: resolution returns existing Attempts untouched, so the
+	// label never lies retroactively about a graph that changed after mint.
+	Knowledge bool
 }
 
 // ResolveOrCreate returns the Attempt realizing the given Objective, creating
@@ -63,6 +69,9 @@ func ResolveOrCreate(ctx context.Context, c client.Client, obj v1alpha1.Objectiv
 		Status: v1alpha1.AttemptStatus{
 			Phase: v1alpha1.AttemptPhaseReconciling,
 		},
+	}
+	if opts.Knowledge {
+		a.Labels[v1alpha1.KnowledgeLabel] = "true"
 	}
 	if opts.Owner != nil && opts.Scheme != nil {
 		if err := controllerutil.SetControllerReference(opts.Owner, a, opts.Scheme); err != nil {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 
 	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
 )
@@ -33,7 +32,7 @@ type TriggerEvent struct {
 	Namespace   string `json:"namespace"`
 	Revision    string `json:"revision,omitempty"`
 	Source      string `json:"source,omitempty"`
-	TriggerType string `json:"triggerType"` // webhook | schedule | revision | manual | spec-change
+	TriggerType string `json:"triggerType"` // webhook | schedule | revision | manual | spec-change | knowledge
 	Traceparent string `json:"traceparent,omitempty"`
 	AttemptName string `json:"attemptName,omitempty"`
 	// PR + Action carry the pull_request wake (ADR-0006) to the worker: the
@@ -87,24 +86,4 @@ func (r *WorkflowReconciler) publishTrigger(ctx context.Context, wf *v1alpha1.Wo
 	}
 
 	return nil
-}
-
-// triggerReason maps the isDue logic to a human-readable trigger type for
-// the CloudEvent. This helps the worker and observability layer understand
-// WHY a run was triggered.
-func triggerReason(wf *v1alpha1.Workflow) string {
-	if triggerRev := wf.Annotations[v1alpha1.TriggerRevisionAnnotation]; triggerRev != "" {
-		// A UI-triggered wake (manual-<unixnano>, #418) is a human asking,
-		// not a webhook push — the timeline records the honest type.
-		if strings.HasPrefix(triggerRev, v1alpha1.ManualTriggerPrefix) {
-			return "manual"
-		}
-		if triggerRev != wf.Status.LastProcessedRevision {
-			return "webhook"
-		}
-	}
-	if wf.Status.ObservedGeneration != wf.Generation {
-		return "spec-change"
-	}
-	return "schedule"
 }

@@ -432,6 +432,7 @@ func (e *GraphExecutor) Execute(ctx context.Context, graph v1alpha1.GraphSpec, p
 			Shadow:         e.wfCtx.Shadow,
 			State:          e.wfCtx.State,
 			ExtraEnv:       e.wfCtx.extraEnvFor(node),
+			Attempt:        e.attemptName, // store lineage is attempt-scoped (ADR-0028 §6): knowledge executors stamp Provenance from this
 		}
 
 		// Capability Policy enforcement (ADR-0003, ADR-0001): the deterministic

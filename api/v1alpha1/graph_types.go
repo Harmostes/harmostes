@@ -27,7 +27,7 @@ type NodeSpec struct {
 	// Type is the node type (determines the executor):
 	// plugin | agent | gate | branch | dapr-state-get | dapr-state-set |
 	// dapr-publish | vela-app | flux-reconcile | http-call | human-gate |
-	// external
+	// knowledge-write | knowledge-read | external
 	//
 	// "external" nodes are NEVER executed: they declare out-of-band systems
 	// that participate in the workflow outside the kernel (async agents,
@@ -90,6 +90,40 @@ type NodeSpec struct {
 	// straight into the graph's when:failed routing.
 	//+optional
 	Retry *RetryPolicy `json:"retry,omitempty"`
+}
+
+// Node types added by KS-2 (ADR-0028): the Knowledge System's graph
+// vocabulary. One mutation per knowledge-write node (the op enum lives in
+// its config, following vela-app's action pattern); knowledge-read is the
+// scope's read surface. Both execute inside internal/knowledge/store —
+// the kernel-embedded, attempt-scoped machine knowledge layer.
+const (
+	// NodeTypeKnowledgeWrite mutates one Knowledge Scope: upsert-entity,
+	// upsert-relation, add-fact, or retract-by-source. Every mutation
+	// carries Provenance (attempt+node+input SHA) and lands in the
+	// Implementation Attempt's evidence chain as Knowledge References.
+	NodeTypeKnowledgeWrite = "knowledge-write"
+	// NodeTypeKnowledgeRead queries one Knowledge Scope: search, entity,
+	// or stats. A read produces no evidence — it is not a mutation.
+	NodeTypeKnowledgeRead = "knowledge-read"
+)
+
+// GraphHasKnowledgeNodes reports whether the graph declares at least one
+// knowledge node. The Attempt labeler consumes it: the
+// harmostes.dev/knowledge label is stamped once at Attempt create when the
+// resolved graph touches the machine knowledge layer. Nil-safe — a nil
+// graph declares nothing.
+func GraphHasKnowledgeNodes(g *GraphSpec) bool {
+	if g == nil {
+		return false
+	}
+	for i := range g.Nodes {
+		switch g.Nodes[i].Type {
+		case NodeTypeKnowledgeWrite, NodeTypeKnowledgeRead:
+			return true
+		}
+	}
+	return false
 }
 
 // IsBackground reports whether this node is side work (#668): its

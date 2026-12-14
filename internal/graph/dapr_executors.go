@@ -214,6 +214,16 @@ func errNoDaprClient(span trace.Span) (NodeResult, error) {
 	return NodeResult{Status: StatusFailed, Feedback: err.Error()}, err
 }
 
+// errKnowledgeUnavailable is errNoDaprClient's knowledge sibling (ADR-0028):
+// a knowledge node executed where knowledge nodes are disabled
+// (HARMOSTES_KNOWLEDGE_DIR unset — no store root, no writes). The message
+// names the knob, because the fix is deployment configuration, not code.
+func errKnowledgeUnavailable(span trace.Span) (NodeResult, error) {
+	err := fmt.Errorf("knowledge node executed without a Knowledge Store opener — set HARMOSTES_KNOWLEDGE_DIR (the knowledge PVC mount) on the worker")
+	span.SetStatus(codes.Error, err.Error())
+	return NodeResult{Status: StatusFailed, Feedback: err.Error()}, err
+}
+
 // resolveTemplate renders a Go text/template against node inputs. If the string
 // contains no template delimiters ({{), it is returned as-is. Parse or
 // execution errors return the original string unchanged.
