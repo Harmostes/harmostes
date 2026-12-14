@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.15](https://github.com/Harmostes/harmostes/compare/v1.12.14...v1.12.15) (2026-12-14)
+
+
+### Features
+
+* knowledge nodes — store write/read executors, attempt evidence chain, arming (KS-2) ([#1084](https://github.com/Harmostes/harmostes/issues/1084)) ([f7fb5d6](https://github.com/Harmostes/harmostes/commit/f7fb5d6b99a9cfde7bef0cb5b59fb3acbfead7c1))
+
 ## [1.12.14](https://github.com/Harmostes/harmostes/compare/v1.12.13...v1.12.14) (2026-12-13)
 
 
