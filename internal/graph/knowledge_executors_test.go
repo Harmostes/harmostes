@@ -592,6 +592,159 @@ func TestKnowledgeWriteResolvedEmptyArmEntryFails(t *testing.T) {
 	}
 }
 
+// --- unresolved template output: refuse before the store is touched ---
+//
+// resolveTemplate has three failure outcomes beyond a clean resolve, and
+// all three previously reached the durable store on a GREEN node: a parse
+// or execution failure passes the ORIGINAL raw string through (raw "{{"
+// remnant), and a reference to a missing node or output renders the
+// literal "<no value>". The sweep in validateKnowledgeWrite (via
+// checkResolved) refuses both, before the store is opened. The documented
+// grammar {{ nodes.<id>.outputs.<name> }} itself does not resolve —
+// kernel-wide grammar drift, harmostes#1083 — and passes through raw
+// exactly like a parse failure.
+
+// TestKnowledgeWriteUnresolvedTemplateDocumentedGrammarFails: the
+// DOCUMENTED grammar passes through raw (parse error — resolveTemplate's
+// data root is .Nodes), even though the named node and output EXIST. The
+// grammar is the fault; previously the entity committed with the literal
+// template text as its name.
+func TestKnowledgeWriteUnresolvedTemplateDocumentedGrammarFails(t *testing.T) {
+	count, opener := newCountingOpener(t)
+	exec := NewKnowledgeWriteExecutor(opener, nil)
+	cfg := entityWriteCfg("wiki/Home")
+	cfg.Entity.Name = "{{ nodes.seed.outputs.ref }}"
+	node := knowledgeWriteNode("w", cfg)
+	env := writeEnv("att-1")
+	env.Inputs = map[string]NodeOutputs{"seed": {"ref": "wiki/Real"}}
+	_, err := exec.Execute(context.Background(), node, env)
+	if err == nil || !strings.Contains(err.Error(), "did not resolve to a concrete value") {
+		t.Fatalf("unresolved documented-grammar template must fail, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "{{") {
+		t.Errorf("the raw template remnant must be named in the error, got %q", err)
+	}
+	if count.calls != 0 {
+		t.Fatalf("unresolved template must not open the store, opens=%d", count.calls)
+	}
+}
+
+// TestKnowledgeWriteUnresolvedTemplateNoValueFails: a missing node renders
+// the literal "<no value>" — non-empty, so it passed every earlier guard
+// and committed garbage. Now refused before the store opens.
+func TestKnowledgeWriteUnresolvedTemplateNoValueFails(t *testing.T) {
+	count, opener := newCountingOpener(t)
+	exec := NewKnowledgeWriteExecutor(opener, nil)
+	cfg := entityWriteCfg("wiki/Home")
+	cfg.Entity.Name = "{{ .Nodes.missing.outputs.ref }}"
+	node := knowledgeWriteNode("w", cfg)
+	env := writeEnv("att-1")
+	env.Inputs = map[string]NodeOutputs{"seed": {"ref": "wiki/Real"}}
+	_, err := exec.Execute(context.Background(), node, env)
+	if err == nil || !strings.Contains(err.Error(), "did not resolve to a concrete value") {
+		t.Fatalf("rendered <no value> must fail, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "<no value>") {
+		t.Errorf("the <no value> render must be named in the error, got %q", err)
+	}
+	if count.calls != 0 {
+		t.Fatalf("unresolved template must not open the store, opens=%d", count.calls)
+	}
+}
+
+// TestKnowledgeWriteUnresolvedTemplateParseErrorFails: a malformed
+// template fails to parse and passes through raw — the sweep catches the
+// "{{" remnant the required-field checks let through.
+func TestKnowledgeWriteUnresolvedTemplateParseErrorFails(t *testing.T) {
+	count, opener := newCountingOpener(t)
+	exec := NewKnowledgeWriteExecutor(opener, nil)
+	cfg := entityWriteCfg("wiki/Home")
+	cfg.Entity.Name = "{{ if .Broken"
+	node := knowledgeWriteNode("w", cfg)
+	_, err := exec.Execute(context.Background(), node, writeEnv("att-1"))
+	if err == nil || !strings.Contains(err.Error(), "did not resolve to a concrete value") {
+		t.Fatalf("parse-error template passthrough must fail, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "{{") {
+		t.Errorf("the raw template remnant must be named in the error, got %q", err)
+	}
+	if count.calls != 0 {
+		t.Fatalf("unresolved template must not open the store, opens=%d", count.calls)
+	}
+}
+
+// TestKnowledgeWriteFactPredicateUnresolvedTemplateFails: the sweep is not
+// entity-only — a fact field carrying a rendered "<no value>" (an upstream
+// output renamed → the key is gone) must fail before the store opens too.
+func TestKnowledgeWriteFactPredicateUnresolvedTemplateFails(t *testing.T) {
+	count, opener := newCountingOpener(t)
+	exec := NewKnowledgeWriteExecutor(opener, nil)
+	cfg := factWriteCfg("wiki/Home", "v1")
+	cfg.Fact.Predicate = "{{ .Nodes.x.y }}"
+	node := knowledgeWriteNode("w", cfg)
+	env := writeEnv("att-1")
+	env.Inputs = map[string]NodeOutputs{"x": {"renamed": "v"}}
+	_, err := exec.Execute(context.Background(), node, env)
+	if err == nil || !strings.Contains(err.Error(), "did not resolve to a concrete value") {
+		t.Fatalf("unresolved fact predicate must fail, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "<no value>") {
+		t.Errorf("the <no value> render must be named in the error, got %q", err)
+	}
+	if count.calls != 0 {
+		t.Fatalf("unresolved template must not open the store, opens=%d", count.calls)
+	}
+}
+
+// TestKnowledgeWriteArmEntryUnresolvedTemplateFails: arming happens AFTER
+// the mutation commits, so an unresolved arm entry must be refused in
+// validation — reaching arming time would mean the store was already
+// opened and the mutation committed.
+func TestKnowledgeWriteArmEntryUnresolvedTemplateFails(t *testing.T) {
+	count, opener := newCountingOpener(t)
+	exec := NewKnowledgeWriteExecutor(opener, nil)
+	cfg := entityWriteCfg("wiki/Home")
+	cfg.Arm = []string{"{{ .Nodes.gone.outputs.name }}"}
+	node := knowledgeWriteNode("w", cfg)
+	env := writeEnv("att-1")
+	env.Inputs = map[string]NodeOutputs{"seed": {"name": "Real"}}
+	_, err := exec.Execute(context.Background(), node, env)
+	if err == nil || !strings.Contains(err.Error(), "did not resolve to a concrete value") {
+		t.Fatalf("unresolved arm entry must fail, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "<no value>") {
+		t.Errorf("the <no value> render must be named in the error, got %q", err)
+	}
+	if count.calls != 0 {
+		t.Fatalf("unresolved arm entry must not open the store, opens=%d", count.calls)
+	}
+}
+
+// TestKnowledgeReadUnresolvedTemplateQueryFails: read symmetry — an
+// unresolved query must fail before the store opens. Previously the search
+// ran against the literal remnant and reported GREEN with wrong results.
+func TestKnowledgeReadUnresolvedTemplateQueryFails(t *testing.T) {
+	count, opener := newCountingOpener(t)
+	exec := NewKnowledgeReadExecutor(opener)
+	node := knowledgeReadNode("lookup", KnowledgeReadConfig{
+		Scope: "wiki-harmostes",
+		Op:    KnowledgeOpSearch,
+		Query: "{{ nodes.x.outputs.q }}",
+	})
+	env := writeEnv("att-1")
+	env.Inputs = map[string]NodeOutputs{"x": {"q": "Alpha"}}
+	_, err := exec.Execute(context.Background(), node, env)
+	if err == nil || !strings.Contains(err.Error(), "did not resolve to a concrete value") {
+		t.Fatalf("unresolved read query must fail, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "{{") {
+		t.Errorf("the raw template remnant must be named in the error, got %q", err)
+	}
+	if count.calls != 0 {
+		t.Fatalf("unresolved query must not open the store, opens=%d", count.calls)
+	}
+}
+
 // --- the read executor ---
 
 func seedScopeViaWrites(t *testing.T, exec *KnowledgeWriteExecutor) {

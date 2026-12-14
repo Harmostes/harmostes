@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -74,8 +75,10 @@ const knowledgeReadEntityMax = 100
 
 // ---------------------------------------------------------------------------
 // Config types — every string field is template-resolved against
-// env.Inputs ({{ nodes.<id>.outputs.<name> }}), including Attributes values
-// and Arm entries.
+// env.Inputs ({{ .Nodes.<id>.<output> }} — the kernel-wide template
+// grammar; the drift from the documented {{ nodes.<id>.outputs.<name> }}
+// form is tracked in harmostes#1083), including Attributes values and Arm
+// entries.
 // ---------------------------------------------------------------------------
 
 // KnowledgeWriteConfig configures a "knowledge-write" node: one store
@@ -466,17 +469,40 @@ func resolveStringMap(m map[string]string, inputs map[string]NodeOutputs) map[st
 // the op's required fields. Every error carries the "knowledge-write:"
 // prefix — the node type is the failure's address.
 func validateKnowledgeWrite(cfg KnowledgeWriteConfig, r *resolvedWrite) error {
-	// Resolved-empty guards: a config string that is non-empty as written
-	// but template-resolves to "" must fail loudly. An inputSHA that
-	// vanished into the canonical-SHA default would break the evidence
-	// join's content address; an arm entry that resolved away would wake
-	// nothing while the mutation reports green.
-	if cfg.InputSHA != "" && r.inputSHA == "" {
-		return errors.New("knowledge-write: inputSHA resolved to an empty value")
+	// Unresolved-template sweep, one pass with the resolved-empty guards,
+	// before the store opens: the store is durable, so a resolved value
+	// still carrying template output must never reach it — "<no value>"
+	// is what text/template renders when the referenced node or output is
+	// missing (e.g. after an upstream rename), and a raw "{{" remnant
+	// means the template failed to parse or execute and the ORIGINAL
+	// string passed through. Either committed on a green node is silent
+	// knowledge loss. The resolved-empty guards ride the same pass: an
+	// inputSHA that vanished into the canonical-SHA default would break
+	// the evidence join's content address; an arm entry that resolved
+	// away would wake nothing while the mutation reports green.
+	check := func(what, value string) error {
+		return checkResolved("knowledge-write", what, value)
+	}
+	if err := check("scope", r.Scope); err != nil {
+		return err
+	}
+	if err := check("op", r.Op); err != nil {
+		return err
 	}
 	for _, name := range r.Arm {
+		if err := check("arm entry", name); err != nil {
+			return err
+		}
 		if name == "" {
 			return errors.New("knowledge-write: arm entry resolved to an empty value")
+		}
+	}
+	if cfg.InputSHA != "" {
+		if err := check("inputSHA", r.inputSHA); err != nil {
+			return err
+		}
+		if r.inputSHA == "" {
+			return errors.New("knowledge-write: inputSHA resolved to an empty value")
 		}
 	}
 	switch {
@@ -493,6 +519,9 @@ func validateKnowledgeWrite(cfg KnowledgeWriteConfig, r *resolvedWrite) error {
 		if stray := straySubConfig(cfg, KnowledgeOpUpsertEntity); stray != "" {
 			return fmt.Errorf("knowledge-write: op upsert-entity allows only the entity config (stray %s set)", stray)
 		}
+		if err := checkResolvedEntity("knowledge-write", r.entity); err != nil {
+			return err
+		}
 		switch {
 		case r.entity.ID == "":
 			return errors.New("knowledge-write: entity id is required")
@@ -508,6 +537,9 @@ func validateKnowledgeWrite(cfg KnowledgeWriteConfig, r *resolvedWrite) error {
 		if stray := straySubConfig(cfg, KnowledgeOpUpsertRelation); stray != "" {
 			return fmt.Errorf("knowledge-write: op upsert-relation allows only the relation config (stray %s set)", stray)
 		}
+		if err := checkResolvedRelation("knowledge-write", r.relation); err != nil {
+			return err
+		}
 		switch {
 		case r.relation.From == "" || r.relation.To == "":
 			return errors.New("knowledge-write: relation from and to are required")
@@ -520,6 +552,9 @@ func validateKnowledgeWrite(cfg KnowledgeWriteConfig, r *resolvedWrite) error {
 		}
 		if stray := straySubConfig(cfg, KnowledgeOpAddFact); stray != "" {
 			return fmt.Errorf("knowledge-write: op add-fact allows only the fact config (stray %s set)", stray)
+		}
+		if err := checkResolvedFact("knowledge-write", r.fact); err != nil {
+			return err
 		}
 		switch {
 		case r.fact.Subject == "" || r.fact.Predicate == "" || r.fact.Object == "":
@@ -538,11 +573,92 @@ func validateKnowledgeWrite(cfg KnowledgeWriteConfig, r *resolvedWrite) error {
 		if stray := straySubConfig(cfg, KnowledgeOpRetractBySource); stray != "" {
 			return fmt.Errorf("knowledge-write: op retract-by-source allows only sourceRef (stray %s set)", stray)
 		}
+		if err := check("sourceRef", r.sourceRef); err != nil {
+			return err
+		}
 		if r.sourceRef == "" {
 			return errors.New("knowledge-write: retract requires sourceRef")
 		}
 	default:
 		return fmt.Errorf("knowledge-write: unknown op %q (want upsert-entity | upsert-relation | add-fact | retract-by-source)", r.Op)
+	}
+	return nil
+}
+
+// checkResolved refuses a resolved config string that still carries
+// unresolved template output. "<no value>" is what text/template renders
+// when the referenced node or output does not exist (e.g. after an
+// upstream rename); a raw "{{" remnant means the template failed to parse
+// or execute outright and the original string passed through. The
+// Knowledge Store is durable — committing either is silent knowledge loss
+// on a green node, so both are refused before the store is opened.
+func checkResolved(prefix, what, value string) error {
+	if strings.Contains(value, "<no value>") || strings.Contains(value, "{{") {
+		return fmt.Errorf("%s: %s did not resolve to a concrete value (refusing to write unresolved template output to the durable store): %s", prefix, what, value)
+	}
+	return nil
+}
+
+// checkResolvedAttributes sweeps an attributes map — keys and values (the
+// resolver resolves values only, so a templated key never resolves at all).
+func checkResolvedAttributes(prefix, owner string, attrs map[string]string) error {
+	for k, v := range attrs {
+		if err := checkResolved(prefix, owner+" attribute key", k); err != nil {
+			return err
+		}
+		if err := checkResolved(prefix, owner+" attribute "+k, v); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkResolvedEntity sweeps an entity sub-config for unresolved template
+// output (see checkResolved).
+func checkResolvedEntity(prefix string, e *KnowledgeEntity) error {
+	for _, f := range []struct{ what, value string }{
+		{"entity id", e.ID},
+		{"entity kind", e.Kind},
+		{"entity name", e.Name},
+		{"entity description", e.Description},
+	} {
+		if err := checkResolved(prefix, f.what, f.value); err != nil {
+			return err
+		}
+	}
+	return checkResolvedAttributes(prefix, "entity", e.Attributes)
+}
+
+// checkResolvedRelation sweeps a relation sub-config for unresolved
+// template output (see checkResolved).
+func checkResolvedRelation(prefix string, rel *KnowledgeRelation) error {
+	for _, f := range []struct{ what, value string }{
+		{"relation from", rel.From},
+		{"relation to", rel.To},
+		{"relation kind", rel.Kind},
+		{"relation description", rel.Description},
+	} {
+		if err := checkResolved(prefix, f.what, f.value); err != nil {
+			return err
+		}
+	}
+	return checkResolvedAttributes(prefix, "relation", rel.Attributes)
+}
+
+// checkResolvedFact sweeps a fact sub-config for unresolved template
+// output (see checkResolved).
+func checkResolvedFact(prefix string, f *KnowledgeFact) error {
+	for _, field := range []struct{ what, value string }{
+		{"fact subject", f.Subject},
+		{"fact predicate", f.Predicate},
+		{"fact object", f.Object},
+		{"fact origin", f.Origin},
+		{"fact sourceRef", f.SourceRef},
+		{"fact effectiveAt", f.EffectiveAt},
+	} {
+		if err := checkResolved(prefix, field.what, field.value); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -687,6 +803,20 @@ func (e *KnowledgeReadExecutor) Execute(ctx context.Context, node v1alpha1.NodeS
 	}
 	query := resolveTemplate(cfg.Query, env.Inputs)
 	id := resolveTemplate(cfg.ID, env.Inputs)
+	// Unresolved-template sweep (see checkResolved): a scope or operand
+	// still carrying template output must not reach the store — the search
+	// would run against the literal remnant (green, wrong results) and the
+	// entity dossier would report a green found=false for a typo'd path.
+	for _, field := range []struct{ what, value string }{
+		{"scope", scope},
+		{"query", query},
+		{"id", id},
+	} {
+		if err := checkResolved("knowledge-read", field.what, field.value); err != nil {
+			span.SetStatus(codes.Error, err.Error())
+			return NodeResult{Status: StatusFailed, Feedback: err.Error()}, err
+		}
+	}
 	switch op {
 	case KnowledgeOpSearch:
 		if query == "" {
