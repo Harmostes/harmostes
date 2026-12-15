@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.17](https://github.com/Harmostes/harmostes/compare/v1.12.16...v1.12.17) (2026-12-15)
+
+
+### Bug Fixes
+
+* **ui:** per-path template proposals — the minimal-diff splice ([#1077](https://github.com/Harmostes/harmostes/issues/1077) slice 1) ([#1078](https://github.com/Harmostes/harmostes/issues/1078)) ([00b2312](https://github.com/Harmostes/harmostes/commit/00b2312498f74e1331753470e84539a62b64d800))
+
 ## [1.12.16](https://github.com/Harmostes/harmostes/compare/v1.12.15...v1.12.16) (2026-12-15)
 
 
