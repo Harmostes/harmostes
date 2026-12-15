@@ -493,6 +493,15 @@ spec:
                 secretKeyRef:
                   name: golden-ui-source-token
                   key: token
+            # The knowledge store read view (ADR-0028, KS-4): the UI reads
+            # the sealed scopes read-only (store.OpenReadOnly — mode=ro DSN;
+            # sqlite rejects writes at the DB layer, the UI never unseals
+            # the store). The mount itself stays writable: sqlite locking
+            # needs it even for readers. The value is coupled to the
+            # worker-knowledge PVC name — the knowledge-storage render test
+            # asserts the two together.
+            - name: HARMOSTES_KNOWLEDGE_DIR
+              value: /knowledge
           ports:
             - name: http
               containerPort: 8083
@@ -520,10 +529,18 @@ spec:
             - name: platforms-config
               mountPath: /etc/harmostes-platforms
               readOnly: true
+            # Same claim the dispatcher hands Attempt Jobs (worker-pool env
+            # HARMOSTES_KNOWLEDGE_PVC → worker-knowledge.yaml): read-only at
+            # the DB layer, not the mount layer.
+            - name: knowledge
+              mountPath: /knowledge
       volumes:
         - name: platforms-config
           configMap:
             name: harmostes-ui-platforms
+        - name: knowledge
+          persistentVolumeClaim:
+            claimName: harmostes-knowledge
 
 ---
 # Source: harmostes/templates/worker-pool.yaml

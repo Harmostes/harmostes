@@ -453,7 +453,9 @@ jobs:
       # neither (the inert default — byte-identical Attempt Jobs). The two
       # literals live in different templates, so the probe asserts the
       # COUPLING — the env value must equal the rendered claim's name —
-      # not just each half's presence.
+      # not just each half's presence. KS-4 extends the enabled path: the
+      # UI deployment mounts the same claim at /knowledge and carries
+      # HARMOSTES_KNOWLEDGE_DIR (the read view's constructor argument).
       - name: helm template (knowledge volume knob paths)
         run: |
           set -e
@@ -462,9 +464,14 @@ jobs:
           [ "$pvc" = "harmostes-knowledge" ] || { echo "knowledge enabled: claim harmostes-knowledge must render, got '$pvc'"; exit 1; }
           env=$(echo "$render_on" | grep -A1 'name: HARMOSTES_KNOWLEDGE_PVC' | grep -o 'value: "[a-z-]*"' | head -1 | awk -F'"' '{print $2}')
           [ "$env" = "$pvc" ] || { echo "knowledge coupling broken: worker-pool env '$env' must name the rendered claim '$pvc'"; exit 1; }
-          off=$(helm template harmostes chart/ -f chart/ci/golden-values.yaml --set namespace=harmostes --set worker.knowledge.enabled=false | grep -c 'harmostes-knowledge' || true)
-          [ "$off" = "0" ] || { echo "knowledge disabled: neither claim nor env may render (got $off occurrences)"; exit 1; }
-          echo "knowledge volume knob: enabled renders claim+env coupled; disabled renders neither"
+          uimounts=$(echo "$render_on" | grep -c 'mountPath: /knowledge$' || true)
+          [ "$uimounts" = "1" ] || { echo "knowledge enabled: the ui deployment must mount the claim at /knowledge exactly once (got $uimounts)"; exit 1; }
+          echo "$render_on" | grep -q 'claimName: harmostes-knowledge' || { echo "knowledge enabled: the ui deployment must reference the claim (claimName)"; exit 1; }
+          uienv=$(echo "$render_on" | grep -A1 'name: HARMOSTES_KNOWLEDGE_DIR' | grep -o 'value: /knowledge' | head -1)
+          [ "$uienv" = "value: /knowledge" ] || { echo "knowledge enabled: the ui deployment must carry HARMOSTES_KNOWLEDGE_DIR=/knowledge (got '$uienv')"; exit 1; }
+          off=$(helm template harmostes chart/ -f chart/ci/golden-values.yaml --set namespace=harmostes --set worker.knowledge.enabled=false | grep -Ec 'harmostes-knowledge|HARMOSTES_KNOWLEDGE_DIR|mountPath: /knowledge' || true)
+          [ "$off" = "0" ] || { echo "knowledge disabled: neither claim, worker env, ui mount nor ui env may render (got $off occurrences)"; exit 1; }
+          echo "knowledge volume knob: enabled renders claim+env coupled (+ui mount+env); disabled renders neither"
 
       # Declarative-layer render assertions (ADR-0011; r1 review P8 — the
       # default render exercises NONE of the new templates, which is how four

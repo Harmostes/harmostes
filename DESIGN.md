@@ -118,4 +118,8 @@ headers change in one place; `data-island-state="ready"` plus the
 | `runlogs-drawer`, `runlogs-lines` | `pages/frag_run_logs.html` + `_lines` | log-drawer specs (#551: full-width below the runs table, NEWEST FIRST, poll swaps only the lines element) |
 | `wall-section`, `wall-workflow-cell`, `wall-workflow-link`, `wall-steps`, `wall-more` | `pages/frag_wall.html` | wall specs (#554: template → workflow → subject sections; strips reuse `rg-state-*` paint) |
 | `wf-new-{link,form,name,cadence,template,templates,submit}` | `pages/workflow_new.html`, `pages/workflows.html` | workflows spec |
+| `knowledge-scope-table`, `knowledge-scope-row-{name}`, `knowledge-scope-name` | `pages/knowledge.html` | knowledge specs (KS-4: scopes table, name cell links the dossier list) |
+| `knowledge-entity-table`, `knowledge-entity-id` | `pages/knowledge_scope.html` | knowledge specs (KS-4: entity list; the id cell links the dossier) |
+| `knowledge-dossier`, `knowledge-record-banner`, `knowledge-fact-table`, `knowledge-relation-out-table`, `knowledge-relation-in-table` | `pages/knowledge_entity.html` | knowledge specs (KS-4: dossier — banner per adjudicated predicate, facts with every lifecycle status, relations both ways) |
+| `knowledge-conflict-table` | `pages/knowledge_conflicts.html` | knowledge specs (KS-4: the queue — exactly the store's unresolved ties, read-only, KS-8 resolves) |
 | `data-island-state` (attribute), `window.harmostesCodeIsland` (JS handle) | island glue | code-island, inspector, propose specs |
