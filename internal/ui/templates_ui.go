@@ -422,7 +422,7 @@ func (s *Server) handleTemplateNew(w http.ResponseWriter, r *http.Request) {
 	}
 	s.render(w, r, "pages/template_new.html", templateNewView{
 		Document:     s.skeletonTemplateDocument(""),
-		PluginsJSON:  pluginsJSON(s.templatePluginVocabulary(r.Context())),
+		PluginsJSON:  pluginsJSON(s.templatePluginVocabulary(r)),
 		ProposeLabel: label,
 	})
 }
@@ -448,34 +448,47 @@ func pluginsJSON(names []string) template.JS {
 // (with free-text inputs) even when the forge hangs.
 const pluginVocabularyTimeout = 2 * time.Second
 
-// templatePluginVocabulary enumerates the plugin names the environment's
-// template source offers: the plugins/ root of its repo — the same root the
-// payload drawer whitelists (#1077 slice 3b), listed with the same forge
-// client. File names minus extension ARE the plugin names (the repo layout
-// is the author's call, not the console's). Every failure mode — no env
-// source, unreachable forge, empty dir — degrades to nil: the palette
-// renders free-text inputs and says so, never an error page.
-func (s *Server) templatePluginVocabulary(ctx context.Context) []string {
-	if s.templateSource == nil {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, pluginVocabularyTimeout)
-	defer cancel()
-	forge := s.forgeFor(s.templateSource, s.sourceToken)
-	entries, err := forge.listDir(ctx, "plugins", s.templateSource.BaseBranch)
-	if err != nil {
-		return nil
-	}
+// templatePluginVocabulary enumerates the plugin names a new template can
+// reference, from two sources UNIONED (deduped, sorted): the live cluster's
+// own templates (prepare/gate/deploy plugin names — what the fleet actually
+// runs, available everywhere including fixture) and the environment's
+// template source plugins/ root (the same root the payload drawer
+// whitelists, #1077 slice 3b — repo-layout names the author's repo offers).
+// File names minus extension ARE plugin names. Every failure mode — no env
+// source, unreachable forge, empty dir — degrades to whatever the other
+// leg found, then to nil: the palette renders free-text inputs and says
+// so, never an error page.
+func (s *Server) templatePluginVocabulary(r *http.Request) []string {
 	seen := map[string]bool{}
-	names := make([]string, 0, len(entries))
-	for _, e := range entries {
-		file := path.Base(e.Path)
-		name := strings.TrimSuffix(file, filepath.Ext(file))
-		if name == "" || name == "." || name == "/" || seen[name] {
-			continue
+	names := make([]string, 0, 8)
+	add := func(n string) {
+		if n != "" && !seen[n] {
+			seen[n] = true
+			names = append(names, n)
 		}
-		seen[name] = true
-		names = append(names, name)
+	}
+	if live, err := s.listTemplates(r); err == nil {
+		for _, t := range live {
+			add(t.Spec.Prepare.Plugin.Name)
+			add(t.Spec.Agent.Gate.Plugin.Name)
+			add(t.Spec.Deploy.Plugin.Name)
+		}
+	}
+	if s.templateSource != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), pluginVocabularyTimeout)
+		defer cancel()
+		forge := s.forgeFor(s.templateSource, s.sourceToken)
+		entries, err := forge.listDir(ctx, "plugins", s.templateSource.BaseBranch)
+		if err == nil {
+			for _, e := range entries {
+				file := path.Base(e.Path)
+				name := strings.TrimSuffix(file, filepath.Ext(file))
+				if name == "" || name == "." || name == "/" {
+					continue
+				}
+				add(name)
+			}
+		}
 	}
 	sort.Strings(names)
 	return names

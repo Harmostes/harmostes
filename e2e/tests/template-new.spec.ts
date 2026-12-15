@@ -82,12 +82,27 @@ test('palette plugin changes re-project the canvas; agent toggle adds/removes th
   const canvas = await islandReady(page, 'canvas-island-new');
   await expect(canvas.locator('.react-flow__node')).toHaveCount(3);
 
-  // Palette mutation (free-text fallback in the fixture — no vocabulary):
-  // fill + blur commits; the prepare card re-projects with the new plugin.
+  // Palette mutation — the picker is a <select> when the server embedded a
+  // plugin vocabulary (live templates are the vocabulary) and a free-text
+  // <input> when it didn't (honest degradation). Either way the VALUE
+  // CHANGE is what re-projects the prepare card; the specific name is
+  // whatever the environment offers.
   const preparePicker = page.getByTestId('palette-prepare-plugin');
-  await preparePicker.fill('git-clone');
-  await preparePicker.blur();
-  await expect(canvas.locator('.react-flow__node[data-id="prepare"] .cn-card')).toContainText('git-clone');
+  const newPlugin = await preparePicker.evaluate((el) => {
+    if (el.tagName === 'SELECT') {
+      const opt = Array.from(el.options).find((o) => o.value && o.value !== el.value);
+      return opt ? opt.value : null;
+    }
+    return el.value === 'git-clone' ? 'workspace' : 'git-clone';
+  });
+  expect(newPlugin, 'the palette must offer at least one plugin to switch to').toBeTruthy();
+  if (await preparePicker.evaluate((el) => el.tagName === 'SELECT')) {
+    await preparePicker.selectOption(newPlugin);
+  } else {
+    await preparePicker.fill(newPlugin);
+    await preparePicker.blur();
+  }
+  await expect(canvas.locator('.react-flow__node[data-id="prepare"] .cn-card')).toContainText(newPlugin);
 
   // Toggle OFF: the agent node (and its gate) leaves the document.
   await page.getByTestId('agent-toggle').uncheck();
