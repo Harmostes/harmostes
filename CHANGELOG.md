@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.18](https://github.com/Harmostes/harmostes/compare/v1.12.17...v1.12.18) (2026-12-15)
+
+
+### Features
+
+* knowledge UI — read views for scopes, dossiers, conflicts (KS-4) ([#1091](https://github.com/Harmostes/harmostes/issues/1091)) ([1c8c25b](https://github.com/Harmostes/harmostes/commit/1c8c25bbd3221cb7c54a118c1c9a505472784e20))
+
 ## [1.12.17](https://github.com/Harmostes/harmostes/compare/v1.12.16...v1.12.17) (2026-12-15)
 
 
