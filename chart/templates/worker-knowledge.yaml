@@ -1,0 +1,28 @@
+{{- if .Values.worker.knowledge.enabled }}
+# Knowledge store backing volume (ADR-0028, KS-3): one SQLite file per
+# Knowledge Scope (journal_mode DELETE — WAL needs a shared mmap of the
+# -shm file, which network filesystems like juicefs do not provide),
+# opened per call by the worker's store opener — the dispatcher stamps
+# HARMOSTES_KNOWLEDGE_DIR=/knowledge into every Attempt Job whenever
+# HARMOSTES_KNOWLEDGE_PVC (worker-pool env) names this claim. Scopes are
+# cross-workflow: concurrent Attempt Jobs CAN open one scope, and
+# correctness is enforced by SQLite itself — BEGIN IMMEDIATE
+# transactions, busy_timeout, and a bounded busy-retry serialize the
+# writers on the file lock. The name is coupled to the worker-pool env
+# literal — the knowledge-storage render test asserts the two together.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: harmostes-knowledge
+  labels:
+    app.kubernetes.io/name: harmostes
+    app.kubernetes.io/component: worker-knowledge
+spec:
+  accessModes: ["ReadWriteMany"]
+  {{- with .Values.worker.knowledge.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.worker.knowledge.size | quote }}
+{{- end }}

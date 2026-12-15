@@ -184,6 +184,16 @@ spec:
             - name: LITELLM_PRIMARY_TIMEOUT_S
               value: {{ .Values.worker.litellmPrimaryTimeoutS | quote }}
             {{- end }}
+            {{- if .Values.worker.knowledge.enabled }}
+            # The knowledge store claim (ADR-0028, KS-3): the dispatcher
+            # mounts it into every Attempt Job at /knowledge and stamps
+            # HARMOSTES_KNOWLEDGE_DIR; unset renders no env = inert
+            # (byte-identical Jobs; knowledge nodes fail loudly). The
+            # value is coupled to the worker-knowledge PVC name — the
+            # knowledge-storage render test asserts the two together.
+            - name: HARMOSTES_KNOWLEDGE_PVC
+              value: "harmostes-knowledge"
+            {{- end }}
             - name: HARMOSTES_WORKER_IMAGE
               value: {{ .Values.image.worker | quote }}
             - name: HARMOSTES_SERVICE_ACCOUNT

@@ -211,6 +211,19 @@ worker:
     enabled: false
     size: 10Gi
     storageClass: ""
+  # Knowledge store backing volume (ADR-0028, KS-3): when enabled, renders
+  # the harmostes-knowledge RWX claim — one SQLite file per Knowledge Scope
+  # (journal_mode DELETE, the network-FS-safe mode) — and stamps
+  # HARMOSTES_KNOWLEDGE_PVC on the worker pool so the dispatcher mounts it
+  # into every Attempt Job at /knowledge. RWX is
+  # REQUIRED: Attempt Jobs schedule across nodes, so an RWO class
+  # crash-mounts everywhere but the claim's node. Inert default: disabled
+  # renders no PVC and no env — knowledge nodes fail loudly when executed
+  # (the KS-2 contract).
+  knowledge:
+    enabled: false
+    size: 10Gi
+    storageClass: ""
 
 # workerPool: event-driven worker pool (Dapr pub/sub consumer).
 # A long-running Deployment subscribes to the harmostes-triggers topic via

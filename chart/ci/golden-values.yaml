@@ -89,3 +89,12 @@ worker:
   # A fictional number for the shape pin; the deployment decides the real
   # deadline (100 in prod/dev — strictly under pi's 2-minute HTTP wall).
   litellmPrimaryTimeoutS: "77"
+  # Knowledge store backing volume (ADR-0028, KS-3): exercised so the golden
+  # locks the PVC + worker-pool env coupling (the render test asserts the
+  # env value names the rendered claim). Obviously-test class — the
+  # deployment decides the real one (juicefs-sc in prod/dev; RWX is
+  # required, Attempt Jobs schedule across nodes).
+  knowledge:
+    enabled: true
+    size: 7Gi
+    storageClass: golden-test-sc

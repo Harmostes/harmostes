@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -62,6 +63,81 @@ func pageProv(ref string, at time.Time) model.Provenance {
 	p.InputSHA = "sha-" + ref
 	p.At = at
 	return p
+}
+
+// TestJournalModeIsDelete pins the journal mode against regressions:
+// WAL is a known hazard on network filesystems (it needs a shared mmap
+// of the -shm file, which juicefs does not provide), and the sealed
+// store has no reader/writer concurrency requirement to trade for it.
+func TestJournalModeIsDelete(t *testing.T) {
+	s := openTestScope(t)
+	var mode string
+	if err := s.db.QueryRowContext(context.Background(), `PRAGMA journal_mode`).Scan(&mode); err != nil {
+		t.Fatalf("read journal_mode: %v", err)
+	}
+	if mode != "delete" {
+		t.Fatalf("journal_mode = %q, want delete (network-FS-safe; juicefs provides no WAL shared-memory mmap)", mode)
+	}
+}
+
+// TestConcurrentWritersOnOneScopeSerialize is the load-bearing
+// multi-writer test: scopes are cross-workflow (the knowledge mount has
+// no SubPath), so two separate opens over the SAME file mirror two
+// Attempt Jobs. BEGIN IMMEDIATE + busy_timeout + the bounded busy
+// retry must serialize them — zero errors, both fact sets present.
+func TestConcurrentWritersOnOneScopeSerialize(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+	s0, err := Open(ctx, dir, "wiki-harmostes")
+	if err != nil {
+		t.Fatalf("open writer 0: %v", err)
+	}
+	t.Cleanup(func() { _ = s0.Close() })
+	// AddFact requires the subject to exist (import order is entities
+	// first) — one shared subject, then the writers race on facts only.
+	mustUpsertEntity(t, s0, "wiki/Home", "page", "Home", "The wiki root page.", testProv)
+	s1, err := Open(ctx, dir, "wiki-harmostes")
+	if err != nil {
+		t.Fatalf("open writer 1: %v", err)
+	}
+	t.Cleanup(func() { _ = s1.Close() })
+
+	const perWriter = 25
+	stores := []*ScopeStore{s0, s1}
+	errs := make(chan error, len(stores)*perWriter)
+	var wg sync.WaitGroup
+	for w, s := range stores {
+		wg.Add(1)
+		go func(w int, s *ScopeStore) {
+			defer wg.Done()
+			for i := 0; i < perWriter; i++ {
+				// Distinct predicate and object per write: every fact is a
+				// first on its subject+predicate — no dedup refresh, no
+				// conflict adjudication, pure concurrent-write contention.
+				id := strconv.Itoa(w) + "-" + strconv.Itoa(i)
+				_, err := s.AddFact(ctx, model.FactWrite{
+					SubjectID: "wiki/Home", Predicate: "stores-" + id, Object: "value-" + id,
+					Origin: model.OriginWiki, SourceRef: "concurrent",
+					EffectiveAt: ingestAt, Provenance: pageProv("concurrent-"+id, ingestAt),
+				})
+				if err != nil {
+					errs <- err
+				}
+			}
+		}(w, s)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Errorf("concurrent write failed: %v", err)
+	}
+	st, err := s0.Stats(ctx)
+	if err != nil {
+		t.Fatalf("stats: %v", err)
+	}
+	if st.FactsCurrent != int64(len(stores)*perWriter) {
+		t.Fatalf("facts current = %d, want %d — a writer lost facts", st.FactsCurrent, len(stores)*perWriter)
+	}
 }
 
 func TestScopeRoundTrip(t *testing.T) {
