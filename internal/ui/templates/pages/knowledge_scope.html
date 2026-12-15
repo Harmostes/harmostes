@@ -1,0 +1,61 @@
+{{define "pages/knowledge_scope.html"}}
+{{- /* knowledge_scope.html — one scope's entity list (KS-4): newest
+      updated first from the store, ?q= switches to the store's search.
+      Entity IDs carry slashes; the server precomputes the dossier href. */ -}}
+{{if not .Mounted}}
+<div class="ds-empty">
+	<div class="ds-empty-icon">
+		<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+			<path stroke-linecap="round" stroke-linejoin="round" d="M12 6.253v13m0-13C10.832 5.477 9.169 5 7.5 5H4v13h3.5c1.669 0 3.332.477 4.5 1.253m0-13C13.168 5.477 14.831 5 16.5 5H20v13h-3.5c-1.669 0-3.332.477-4.5 1.253"></path>
+		</svg>
+	</div>
+	<span class="ds-empty-title">Knowledge store not mounted</span>
+	<p class="ds-empty-text">Knowledge store not mounted on the UI — set worker.knowledge in the deployment values.</p>
+</div>
+{{- else}}
+<div class="page-content">
+	<div class="ds-section ds-section--row">
+		<div>
+			<h2 class="gate-group-title"><a href="/knowledge" class="ds-link">Knowledge</a> <span class="gate-group-gatename">/ {{.Scope}}</span></h2>
+			<p class="ds-empty-text">{{.Count}} entit{{if ne .Count 1}}ies{{else}}y{{end}}{{if .Query}} matching “{{.Query}}”{{end}} — newest updated first. Read-only view of the sealed store.</p>
+		</div>
+		<form method="get" action="/knowledge/{{.Scope}}" class="knowledge-search" role="search">
+			<input type="search" name="q" value="{{.Query}}" placeholder="Search entities…" aria-label="Search entities in this scope">
+			<button type="submit" class="ds-btn ds-btn--secondary ds-btn--xs">Search</button>
+		</form>
+	</div>
+	{{- if .Entities}}
+	<div class="ds-table-wrap">
+		<table class="ds-table" data-testid="knowledge-entity-table">
+			<thead>
+				<tr>
+					<th class="ds-table-th">Entity</th>
+					<th class="ds-table-th">Kind</th>
+					<th class="ds-table-th">Updated</th>
+				</tr>
+			</thead>
+			<tbody>
+				{{- range .Entities}}
+				<tr>
+					<td class="ds-table-td"><a href="{{.Href}}" class="ds-link" data-testid="knowledge-entity-id"><code>{{.ID}}</code></a></td>
+					<td class="ds-table-td">{{.Kind}}</td>
+					<td class="ds-table-td"><code>{{.Updated}}</code></td>
+				</tr>
+				{{- end}}
+			</tbody>
+		</table>
+	</div>
+	{{- else}}
+	<div class="ds-empty">
+		<div class="ds-empty-icon">
+			<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+				<path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z"></path>
+			</svg>
+		</div>
+		<span class="ds-empty-title">No Matching Entities</span>
+		<p class="ds-empty-text">{{if .Query}}Nothing in this scope matches “{{.Query}}”. <a href="/knowledge/{{.Scope}}">Clear the search</a> to browse all entities.{{else}}This scope holds no entities yet. Entities appear when a knowledge-write node runs.{{end}}</p>
+	</div>
+	{{- end}}
+</div>
+{{- end}}
+{{end}}

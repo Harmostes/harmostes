@@ -1,0 +1,55 @@
+{{define "pages/knowledge.html"}}
+{{- /* knowledge.html — the knowledge scopes table (KS-4, ADR-0028 §6):
+      one row per scope, numbers from a short-lived read-only open. The
+      whole surface is read-only: the store is sealed from human writes;
+      the wiki remains the human layer's record. */ -}}
+{{if not .Mounted}}
+<div class="ds-empty">
+	<div class="ds-empty-icon">
+		<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+			<path stroke-linecap="round" stroke-linejoin="round" d="M12 6.253v13m0-13C10.832 5.477 9.169 5 7.5 5H4v13h3.5c1.669 0 3.332.477 4.5 1.253m0-13C13.168 5.477 14.831 5 16.5 5H20v13h-3.5c-1.669 0-3.332.477-4.5 1.253"></path>
+		</svg>
+	</div>
+	<span class="ds-empty-title">Knowledge store not mounted</span>
+	<p class="ds-empty-text">Knowledge store not mounted on the UI — set worker.knowledge in the deployment values.</p>
+</div>
+{{- else if not .Scopes}}
+<div class="ds-empty">
+	<div class="ds-empty-icon">
+		<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+			<path stroke-linecap="round" stroke-linejoin="round" d="M12 6.253v13m0-13C10.832 5.477 9.169 5 7.5 5H4v13h3.5c1.669 0 3.332.477 4.5 1.253m0-13C13.168 5.477 14.831 5 16.5 5H20v13h-3.5c-1.669 0-3.332.477-4.5 1.253"></path>
+		</svg>
+	</div>
+	<span class="ds-empty-title">No Knowledge Scopes Yet</span>
+	<p class="ds-empty-text">The mounted store holds no scopes yet. Scopes appear when a knowledge node first writes.</p>
+</div>
+{{- else}}
+<div class="page-content">
+	<div class="ds-section">
+		<p class="ds-empty-text">One row per knowledge scope. The store is sealed — these pages read only; workers write through the knowledge nodes.</p>
+	</div>
+	<div class="ds-table-wrap">
+		<table class="ds-table" data-testid="knowledge-scope-table">
+			<thead>
+				<tr>
+					<th class="ds-table-th">Scope</th>
+					<th class="ds-table-th">Entities</th>
+					<th class="ds-table-th">Facts</th>
+					<th class="ds-table-th">Conflicting</th>
+				</tr>
+			</thead>
+			<tbody>
+				{{- range .Scopes}}
+				<tr data-testid="knowledge-scope-row-{{.Name}}">
+					<td class="ds-table-td"><a href="/knowledge/{{.Name}}" class="ds-link" data-testid="knowledge-scope-name"><code>{{.Name}}</code></a></td>
+					<td class="ds-table-td">{{.Entities}}</td>
+					<td class="ds-table-td">{{.Facts}}</td>
+					<td class="ds-table-td">{{.Conflicting}}</td>
+				</tr>
+				{{- end}}
+			</tbody>
+		</table>
+	</div>
+</div>
+{{- end}}
+{{end}}

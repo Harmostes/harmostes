@@ -64,6 +64,12 @@ type Server struct {
 	templateSource *TemplateSource // the environment's template git source (nil = propose surface absent, #420)
 	sourceToken    string          // forge token (ExternalSecret → env → server-side only)
 	timeline       timeline.Reader // timeline-store reader (nil = Event Timeline renders an explicit empty-state)
+	// knowledgeRoot is the knowledge store root directory (ADR-0028, KS-4):
+	// the four read-only Knowledge pages open scope files under it via the
+	// store package's read constructors and nothing else. Empty (the
+	// default) = no store mounted — the pages render the inert empty state
+	// while the routes stay registered (surface stability).
+	knowledgeRoot string
 }
 
 // SetAdminGroups configures the Authentik groups whose members see every
@@ -86,6 +92,14 @@ func (s *Server) SetAdminGroups(groups []string) {
 // the projection never guesses.
 func (s *Server) SetTimelineReader(r timeline.Reader) {
 	s.timeline = r
+}
+
+// SetKnowledgeRoot points the Knowledge pages at a knowledge store root
+// directory (the chart mounts the worker-knowledge claim at /knowledge and
+// passes HARMOSTES_KNOWLEDGE_DIR). Empty or unset keeps the pages inert —
+// the empty state renders on all four, the routes exist regardless.
+func (s *Server) SetKnowledgeRoot(dir string) {
+	s.knowledgeRoot = dir
 }
 
 // noIdentityOwner is the fail-closed sentinel for a missing identity: it can
@@ -299,6 +313,16 @@ func (s *Server) Routes() http.Handler {
 	pages.HandleFunc("POST /workflows/{name}/trigger", s.handleWorkflowTrigger)
 	pages.HandleFunc("POST /workflows/{name}/delete", s.handleWorkflowDelete)
 
+	// Knowledge — read-only views over the sealed knowledge store (ADR-0028,
+	// KS-4): scopes, per-scope entity lists, entity dossiers, and the
+	// conflict queue. Every open is store.OpenReadOnly — the UI reads the
+	// store the worker writes and can never unseal it (sqlite rejects writes
+	// on a mode=ro connection). An unmounted store renders the empty state.
+	pages.HandleFunc("GET /knowledge", s.handleKnowledgeScopes)
+	pages.HandleFunc("GET /knowledge/{scope}", s.handleKnowledgeScope)
+	pages.HandleFunc("GET /knowledge/{scope}/entities/{id...}", s.handleKnowledgeEntity)
+	pages.HandleFunc("GET /knowledge/{scope}/conflicts", s.handleKnowledgeConflicts)
+
 	// Templates — read-only catalog (WorkflowTemplate CRs discovered from the cluster)
 	pages.HandleFunc("GET /templates", s.handleTemplateList)
 	pages.HandleFunc("GET /templates/{name}", s.handleTemplateDetail)
@@ -348,13 +372,14 @@ func parseTemplates() (*template.Template, error) {
 		// etStateClass maps the shared chip vocabulary onto the Event
 		// Timeline's marker-class suffix — the SAME vocabulary the state-chip
 		// template arms, so a row's color and its chip can never disagree.
-		"etStateClass":   etStateClass,
-		"add":            func(a, b int) int { return a + b },
-		"statusClass":    statusClass,
-		"statusText":     statusText,
-		"splitLines":     splitLines,
-		"splitLinesDesc": splitLinesDesc,
-		"logLineClass":   logLineClass,
+		"etStateClass":    etStateClass,
+		"add":             func(a, b int) int { return a + b },
+		"statusClass":     statusClass,
+		"statusText":      statusText,
+		"splitLines":      splitLines,
+		"splitLinesDesc":  splitLinesDesc,
+		"logLineClass":    logLineClass,
+		"factStatusClass": factStatusClass,
 		"default": func(def any, val any) any { /* note: arg order is def, val */
 			if val == nil || val == "" {
 				return def
@@ -543,6 +568,14 @@ func pageTitle(page string) string {
 		return "Workflows"
 	case "pages/detail.html":
 		return "Workflow Detail"
+	case "pages/knowledge.html":
+		return "Knowledge"
+	case "pages/knowledge_scope.html":
+		return "Knowledge Scope"
+	case "pages/knowledge_entity.html":
+		return "Knowledge Entity"
+	case "pages/knowledge_conflicts.html":
+		return "Knowledge Conflicts"
 	case "pages/error.html":
 		return "Error"
 	default:
@@ -569,6 +602,8 @@ func pageKey(page string) string {
 		return "workflows"
 	case strings.HasPrefix(page, "pages/detail"):
 		return "workflows"
+	case strings.HasPrefix(page, "pages/knowledge"):
+		return "knowledge"
 	default:
 		return ""
 	}
