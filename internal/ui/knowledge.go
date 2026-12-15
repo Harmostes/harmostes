@@ -31,10 +31,6 @@ const knowledgeListLimit = 200
 // file hang the whole page past the request's own patience.
 const knowledgeStatsTimeout = 5 * time.Second
 
-// knowledgeNotMounted is the empty state's one sentence — the same on all
-// four pages, pointing at the value that mounts the store.
-const knowledgeNotMounted = "Knowledge store not mounted on the UI — set worker.knowledge in the deployment values."
-
 // factStatusClass maps a fact lifecycle status onto the console's chip
 // vocabulary (the attempts page's state chips): current renders ok,
 // conflicting renders fail, superseded/retracted render warn.
