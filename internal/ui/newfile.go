@@ -129,6 +129,15 @@ func (s *Server) handleTemplateNewPropose(w http.ResponseWriter, r *http.Request
 			"No template source configured — a new template needs HARMOSTES_TEMPLATE_SOURCE (host, owner, repo, path, valuesKey) naming the repo it lands in")
 		return
 	}
+	if ts.ValuesKey != "" {
+		// Values-mode env (splice into a values file): a NEW template has no
+		// values entry to occupy — authoring needs a document-mode source
+		// (valuesKey unset), which is what every template's spec.source has
+		// declared since the monorepo.
+		s.renderErrorStatus(w, r, http.StatusBadRequest,
+			"Environment source is values-mode (valuesKey set) — new-file authoring needs a document-mode source (valuesKey unset) naming the templates repo root")
+		return
+	}
 	forge := s.forgeFor(ts, s.sourceToken)
 
 	// Uniqueness leg (a): the live cluster. A name the namespace already

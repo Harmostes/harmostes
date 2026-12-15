@@ -65,9 +65,14 @@ func ParseTemplateSource(raw string) (*TemplateSource, error) {
 	if err := json.Unmarshal([]byte(raw), &ts); err != nil {
 		return nil, fmt.Errorf("parse template source: %w", err)
 	}
-	if ts.Host == "" || ts.Owner == "" || ts.Repo == "" || ts.Path == "" || ts.ValuesKey == "" {
-		return nil, fmt.Errorf("template source needs host, owner, repo, path and valuesKey")
+	if ts.Host == "" || ts.Owner == "" || ts.Repo == "" {
+		return nil, fmt.Errorf("template source needs host, owner and repo")
 	}
+	// Path and valuesKey are the VALUES-MODE shape (splice into a values
+	// file). Empty valuesKey means DOCUMENT-MODE transport: the repo root,
+	// per-template layout templates/<name>/ — the new-file authoring target
+	// (#1087) and the shape every template declares in spec.source since the
+	// monorepo. Both shapes parse; each surface names which it needs.
 	if ts.BaseBranch == "" {
 		ts.BaseBranch = "main"
 	}
@@ -365,6 +370,12 @@ func templateSourceOf(env *TemplateSource, spec *v1alpha1.TemplateSourceSpec) (*
 	if spec == nil {
 		if env == nil {
 			return nil, false, fmt.Errorf("no source configured")
+		}
+		if env.ValuesKey == "" {
+			// Document-mode env (repo root): the edit surface needs the
+			// per-template path only a CR's spec.source carries — a CR-less
+			// legacy template has no honest target under a root-shaped env.
+			return nil, false, fmt.Errorf("environment source is document-mode (no valuesKey) — editing requires the template to declare spec.source")
 		}
 		return env, false, nil // values mode
 	}

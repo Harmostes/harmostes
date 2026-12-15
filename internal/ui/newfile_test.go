@@ -270,6 +270,33 @@ func TestComponent_NewFile_Propose_Unconfigured(t *testing.T) {
 	}
 }
 
+// TestComponent_NewFile_Propose_ValuesModeEnv pins the mode split (#1087
+// integration): a VALUES-mode env source (valuesKey set — dev's current
+// shape) must refuse new-file authoring — a new template has no values
+// entry to occupy, and landing at <values-path>/templates/<name> would be
+// silent corruption. The refusal names the document-mode requirement.
+func TestComponent_NewFile_Propose_ValuesModeEnv(t *testing.T) {
+	logger := discardLogger(t)
+	srv, err := fixture.NewWorld(fixtureNamespace, logger, "../../chart")
+	if err != nil {
+		t.Fatalf("fixture server: %v", err)
+	}
+	srv.Server().SetTemplateSource(&ui.TemplateSource{
+		Host: "github", Owner: "Harmostes", Repo: "harmostes",
+		BaseBranch: "main", Path: "chart/values.yaml", ValuesKey: "workflowTemplates",
+	})
+	ts := httptest.NewServer(srv.Server().Routes())
+	t.Cleanup(ts.Close)
+
+	code, body := postNewFile(t, ts, newFileBody(t, fmt.Sprintf(newFileSkeletonDocument, "fresh"), ""))
+	if code != http.StatusBadRequest {
+		t.Fatalf("values-mode env: status = %d (%s), want 400", code, firstLine(body))
+	}
+	if !strings.Contains(body, "values-mode") || !strings.Contains(body, "document-mode") {
+		t.Errorf("refusal must name both modes: %s", firstLine(body))
+	}
+}
+
 // TestComponent_NewFile_Propose_Rejections: the guard chain in order — identity,
 // payload whitelist (before any forge call), YAML, kind, self-naming, DNS
 // name, length.

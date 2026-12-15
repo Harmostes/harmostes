@@ -418,14 +418,40 @@ func TestParseTemplateSource(t *testing.T) {
 	if ts.BaseBranch != "main" {
 		t.Errorf("BaseBranch default = %q, want main", ts.BaseBranch)
 	}
+	// Document-mode shape (#1087): path and valuesKey OPTIONAL — the env
+	// names the repo root and the per-template layout is derived
+	// (templates/<name>/template.yaml). This is what the fleet's
+	// post-monorepo preview/dev sources carry.
+	doc, err := ParseTemplateSource(`{"host":"github","owner":"Harmostes","repo":"templates"}`)
+	if err != nil {
+		t.Fatalf("document-mode config (no path/valuesKey): %v", err)
+	}
+	if doc.Path != "" || doc.ValuesKey != "" {
+		t.Errorf("document-mode config: path=%q valuesKey=%q, want both empty (repo root)", doc.Path, doc.ValuesKey)
+	}
 	for _, bad := range []string{
-		`{"host":"github","owner":"o"}`,                                 // missing repo/path/valuesKey
+		`{"host":"github","owner":"o"}`,                                // missing repo
 		`{"host":"","owner":"o","repo":"r","path":"p","valuesKey":"k"}`, // missing host
 		`{not json}`,
 	} {
 		if _, err := ParseTemplateSource(bad); err == nil {
 			t.Errorf("config %q: want error", bad)
 		}
+	}
+}
+
+// TestTemplateSourceOf_DocumentModeEnvRefusesEdits pins the edit surface's
+// honest refusal on a root-shaped (valuesKey-less) env: a CR-less legacy
+// template has no per-template path there, so the propose must name the
+// spec.source requirement instead of writing to a guessed location.
+func TestTemplateSourceOf_DocumentModeEnvRefusesEdits(t *testing.T) {
+	env := &TemplateSource{Host: "github", Owner: "Harmostes", Repo: "templates", BaseBranch: "main"}
+	_, _, err := templateSourceOf(env, nil)
+	if err == nil {
+		t.Fatal("document-mode env with CR-less template: want refusal")
+	}
+	if !strings.Contains(err.Error(), "spec.source") {
+		t.Errorf("refusal %q must name the spec.source requirement", err)
 	}
 }
 
