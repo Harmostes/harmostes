@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"regexp"
 	"sort"
 	"strings"
@@ -132,6 +133,64 @@ func Open(ctx context.Context, dir, scope string) (*ScopeStore, error) {
 		return nil, err
 	}
 	return s, nil
+}
+
+// OpenReadOnly opens an EXISTING scope's database file for reading and
+// returns the handle. The file must already exist (mode=ro fails loudly
+// on a missing file — a ro handle must never conjure an empty store) and
+// must have been migrated by Open; no migration runs here and no
+// write-side PRAGMA is issued: the UI reads the sealed store through
+// this constructor and its read methods and nothing else (ADR-0028: the
+// store is sealed from human writes — sqlite itself rejects writes on a
+// mode=ro connection, the handle cannot unseal it).
+func OpenReadOnly(ctx context.Context, dir, scope string) (*ScopeStore, error) {
+	if !scopeNameRX.MatchString(scope) {
+		return nil, fmt.Errorf("knowledge/store: scope name %q: want [a-z][a-z0-9-]{0,62}", scope)
+	}
+	path := dir + "/" + scope + ".db"
+	// mode=ro, NOT _txlock: a read-only connection never begins a write
+	// transaction, so the immediate-take-write-lock DSN flag has nothing
+	// to do here.
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	if err != nil {
+		return nil, fmt.Errorf("knowledge/store: open %s: %w", path, err)
+	}
+	db.SetMaxOpenConns(1)
+	for _, pragma := range []string{
+		"PRAGMA foreign_keys = ON",
+		"PRAGMA busy_timeout = 5000",
+		// journal_mode/synchronous are write-side settings — setting
+		// journal_mode on a ro connection is refused — and user_version
+		// must stay untouched, so migrate() does not run here.
+	} {
+		if _, err := db.ExecContext(ctx, pragma); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("knowledge/store: %s on %s: %w", pragma, path, err)
+		}
+	}
+	return &ScopeStore{db: db, now: time.Now, path: path}, nil
+}
+
+// Scopes lists the scope names present under a knowledge directory —
+// the cross-scope entry point the UI lists before opening one read-only
+// (ADR-0028). Only regular `*.db` files are scopes; the result is
+// sorted (os.ReadDir returns entries sorted by name).
+func Scopes(ctx context.Context, dir string) ([]string, error) {
+	if dir == "" {
+		return nil, errors.New("knowledge/store: scopes: dir is required")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("knowledge/store: scopes: read %s: %w", dir, err)
+	}
+	var out []string
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".db") {
+			continue
+		}
+		out = append(out, strings.TrimSuffix(e.Name(), ".db"))
+	}
+	return out, nil
 }
 
 // busyRetries bounds the wait past a single busy_timeout window: a
@@ -360,6 +419,41 @@ func (s *ScopeStore) Entity(ctx context.Context, id string) (model.Entity, error
 	return e, nil
 }
 
+// maxListLimit caps scope-wide listings: the read executors' cap
+// discipline — a UI page must not be able to page in a whole sealed
+// store with one unbounded query.
+const maxListLimit = 500
+
+// checkListLimit rejects limits outside 1..maxListLimit (validate
+// external input exactly once — at the store's entry).
+func checkListLimit(op string, limit int) error {
+	if limit <= 0 || limit > maxListLimit {
+		return fmt.Errorf("knowledge/store: %s: limit %d: want 1..%d", op, limit, maxListLimit)
+	}
+	return nil
+}
+
+// Entities lists the scope's entities, most recently updated first —
+// the KS-4 read views' scope-wide listing (SearchEntities needs a query;
+// this is the browse-all path).
+func (s *ScopeStore) Entities(ctx context.Context, limit int) ([]model.Entity, error) {
+	if err := checkListLimit("entities", limit); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, kind, name, description, attributes_json, created_at, updated_at
+		 FROM entities ORDER BY updated_at DESC, created_at DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("knowledge/store: entities: %w", err)
+	}
+	out, err := collectEntities(rows, map[string]bool{})
+	_ = rows.Close()
+	if err != nil {
+		return nil, fmt.Errorf("knowledge/store: entities: %w", err)
+	}
+	return out, nil
+}
+
 // UpsertRelation inserts or refreshes a directed edge.
 func (s *ScopeStore) UpsertRelation(ctx context.Context, w model.RelationWrite) error {
 	if w.FromID == "" || w.ToID == "" || w.Kind == "" {
@@ -420,6 +514,37 @@ func (s *ScopeStore) RelationsFrom(ctx context.Context, id string) ([]model.Rela
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("knowledge/store: relations from %s: %w", id, err)
+	}
+	return out, nil
+}
+
+// RelationsTo returns the edges entering an entity (dossier reads — the
+// mirror of RelationsFrom).
+func (s *ScopeStore) RelationsTo(ctx context.Context, id string) ([]model.Relation, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT from_id, to_id, kind, description, attributes_json, provenance_json
+		 FROM relations WHERE to_id = ? ORDER BY kind, from_id`, id)
+	if err != nil {
+		return nil, fmt.Errorf("knowledge/store: relations to %s: %w", id, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []model.Relation
+	for rows.Next() {
+		var r model.Relation
+		var attrs, prov string
+		if err := rows.Scan(&r.FromID, &r.ToID, &r.Kind, &r.Description, &attrs, &prov); err != nil {
+			return nil, fmt.Errorf("knowledge/store: relations to %s: %w", id, err)
+		}
+		if r.Attributes, err = unmarshalAttributes(attrs); err != nil {
+			return nil, fmt.Errorf("knowledge/store: relations to %s: %w", id, err)
+		}
+		if err := json.Unmarshal([]byte(prov), &r.Provenance); err != nil {
+			return nil, fmt.Errorf("knowledge/store: relations to %s provenance: %w", id, err)
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("knowledge/store: relations to %s: %w", id, err)
 	}
 	return out, nil
 }
@@ -665,6 +790,20 @@ func (s *ScopeStore) Fact(ctx context.Context, id int64) (model.Fact, error) {
 // filter (retrieval surfaces the winner and mentions the losers).
 func (s *ScopeStore) FactsFor(ctx context.Context, subjectID string) ([]model.Fact, error) {
 	return s.factsQuery(ctx, `SELECT `+factCols+` FROM facts WHERE subject_id = ? ORDER BY id`, subjectID)
+}
+
+// ConflictingFacts returns the conflicts queue — every fact the policy
+// could not adjudicate (ADR-0028 §5.3), newest first — for the KS-4
+// view that surfaces unresolved ties. Ordered by id, not created_at:
+// ids are insertion order (facts are never deleted) and RFC3339Nano's
+// variable-length fraction does not sort lexicographically.
+func (s *ScopeStore) ConflictingFacts(ctx context.Context, limit int) ([]model.Fact, error) {
+	if err := checkListLimit("conflicting facts", limit); err != nil {
+		return nil, err
+	}
+	return s.factsQuery(ctx,
+		`SELECT `+factCols+` FROM facts WHERE status = ? ORDER BY id DESC LIMIT ?`,
+		string(model.StatusConflicting), limit)
 }
 
 // liveFactsTx is FactsFor restricted to non-settled statuses, inside a
