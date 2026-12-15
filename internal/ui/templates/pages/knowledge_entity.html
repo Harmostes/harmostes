@@ -1,0 +1,131 @@
+{{define "pages/knowledge_entity.html"}}
+{{- /* knowledge_entity.html — the entity dossier (KS-4): entity header,
+      decision-record banners, the facts table (every lifecycle status —
+      losing rows stay, ADR-0028 §5.2), and relations in both directions.
+      Read-only view of the sealed store. */ -}}
+{{if not .Mounted}}
+<div class="ds-empty">
+	<div class="ds-empty-icon">
+		<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+			<path stroke-linecap="round" stroke-linejoin="round" d="M12 6.253v13m0-13C10.832 5.477 9.169 5 7.5 5H4v13h3.5c1.669 0 3.332.477 4.5 1.253m0-13C13.168 5.477 14.831 5 16.5 5H20v13h-3.5c-1.669 0-3.332.477-4.5 1.253"></path>
+		</svg>
+	</div>
+	<span class="ds-empty-title">Knowledge store not mounted</span>
+	<p class="ds-empty-text">Knowledge store not mounted on the UI — set worker.knowledge in the deployment values.</p>
+</div>
+{{- else}}
+<div class="page-content" data-testid="knowledge-dossier">
+	<div class="ds-section ds-section--row">
+		<div>
+			<h2 class="gate-group-title" data-testid="knowledge-entity-id"><code>{{.Entity.ID}}</code></h2>
+			{{- if .Entity.Description}}<p class="gate-group-desc">{{.Entity.Description}}</p>{{end}}
+			<p class="ds-card-meta">kind {{.Entity.Kind}} · created <code>{{.Created}}</code> · updated <code>{{.Updated}}</code></p>
+		</div>
+		<a href="{{.ScopeHref}}" class="ds-btn ds-btn--secondary ds-btn--xs" title="Back to the scope's entity list">← {{.Scope}}</a>
+	</div>
+
+	{{- /* The decision record banner: the durable machine record of one
+	     adjudication (ADR-0028 §5.2) — which fact was accepted, under
+	     which rule, and why. One banner per adjudicated predicate. */ -}}
+	{{- range .Records}}
+	<div class="ds-alert" data-testid="knowledge-record-banner">
+		<span class="ds-alert-icon">
+			<svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 1a7 7 0 100 14A7 7 0 008 1zm.75 11.5h-1.5V11h1.5v1.5zm0-3h-1.5v-6h1.5v6z"></path></svg>
+		</span>
+		<div class="ds-alert-content">
+			<span class="ds-alert-title">Decision record — {{.Predicate}} · rule {{.Rule}} · accepted {{.Accepted}} · <code>{{.CreatedAt}}</code></span>
+			{{- if .Reason}}<p class="ds-alert-text">{{.Reason}}</p>{{end}}
+		</div>
+	</div>
+	{{- end}}
+
+	<div class="ds-section">
+		<h3 class="ds-section-heading">Facts</h3>
+		{{- if .Facts}}
+		<div class="ds-table-wrap">
+			<table class="ds-table" data-testid="knowledge-fact-table">
+				<thead>
+					<tr>
+						<th class="ds-table-th">Predicate</th>
+						<th class="ds-table-th">Object</th>
+						<th class="ds-table-th">Status</th>
+						<th class="ds-table-th">Effective</th>
+						<th class="ds-table-th">Source</th>
+					</tr>
+				</thead>
+				<tbody>
+					{{- range .Facts}}
+					<tr>
+						<td class="ds-table-td"><code>{{.Predicate}}</code></td>
+						<td class="ds-table-td">{{.Object}}</td>
+						<td class="ds-table-td"><span class="{{.StatusClass}}">{{.Status}}</span></td>
+						<td class="ds-table-td"><code>{{.Effective}}</code></td>
+						<td class="ds-table-td"><code>{{.Source}}</code></td>
+					</tr>
+					{{- end}}
+				</tbody>
+			</table>
+		</div>
+		{{- else}}
+		<p class="ds-card-meta">No facts carry this entity as their subject yet.</p>
+		{{- end}}
+	</div>
+
+	<div class="ds-section">
+		<h3 class="ds-section-heading">Relations out</h3>
+		{{- if .Out}}
+		<div class="ds-table-wrap">
+			<table class="ds-table" data-testid="knowledge-relation-out-table">
+				<thead>
+					<tr>
+						<th class="ds-table-th">Kind</th>
+						<th class="ds-table-th">To</th>
+						<th class="ds-table-th">Description</th>
+					</tr>
+				</thead>
+				<tbody>
+					{{- range .Out}}
+					<tr>
+						<td class="ds-table-td"><code>{{.Kind}}</code></td>
+						<td class="ds-table-td"><code>{{.Other}}</code></td>
+						<td class="ds-table-td">{{.Description}}</td>
+					</tr>
+					{{- end}}
+				</tbody>
+			</table>
+		</div>
+		{{- else}}
+		<p class="ds-card-meta">No outgoing relations.</p>
+		{{- end}}
+	</div>
+
+	<div class="ds-section">
+		<h3 class="ds-section-heading">Relations in</h3>
+		{{- if .In}}
+		<div class="ds-table-wrap">
+			<table class="ds-table" data-testid="knowledge-relation-in-table">
+				<thead>
+					<tr>
+						<th class="ds-table-th">Kind</th>
+						<th class="ds-table-th">From</th>
+						<th class="ds-table-th">Description</th>
+					</tr>
+				</thead>
+				<tbody>
+					{{- range .In}}
+					<tr>
+						<td class="ds-table-td"><code>{{.Kind}}</code></td>
+						<td class="ds-table-td"><code>{{.Other}}</code></td>
+						<td class="ds-table-td">{{.Description}}</td>
+					</tr>
+					{{- end}}
+				</tbody>
+			</table>
+		</div>
+		{{- else}}
+		<p class="ds-card-meta">No incoming relations.</p>
+		{{- end}}
+	</div>
+</div>
+{{- end}}
+{{end}}

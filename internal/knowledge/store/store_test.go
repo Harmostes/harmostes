@@ -2,8 +2,11 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -638,4 +641,312 @@ func TestMutationsForJoinsByProvenance(t *testing.T) {
 func fmtInt(t *testing.T, n int64) string {
 	t.Helper()
 	return strconv.FormatInt(n, 10)
+}
+
+// KS-4: the UI mounts the knowledge PVC and reads scopes. The sealed
+// store's read-only surface: ro open fails loudly on a missing file,
+// reads work, writes are refused by sqlite itself, and a ro open never
+// migrates (ADR-0028: the store is sealed from human writes).
+func TestOpenReadOnlyFailsOnMissingFile(t *testing.T) {
+	s, err := OpenReadOnly(context.Background(), t.TempDir(), "wiki-harmostes")
+	if err == nil {
+		_ = s.Close()
+		t.Fatal("ro open of a missing scope file must fail loudly")
+	}
+	if !strings.Contains(err.Error(), "wiki-harmostes.db") {
+		t.Fatalf("error must name the path: %v", err)
+	}
+}
+
+func TestOpenReadOnlyRoundTripAndRefusesWrites(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+	w, err := Open(ctx, dir, "wiki-harmostes")
+	if err != nil {
+		t.Fatalf("open writer: %v", err)
+	}
+	t.Cleanup(func() { _ = w.Close() })
+	mustUpsertEntity(t, w, "wiki/Home", "page", "Home", "The wiki root page.", testProv)
+	mustAddFact(t, w, model.FactWrite{
+		SubjectID: "wiki/Home", Predicate: "deployed-on", Object: "talos",
+		Origin: model.OriginWiki, SourceRef: "wiki/Home.md", EffectiveAt: ingestAt, Provenance: testProv,
+	})
+	if err := w.Close(); err != nil {
+		t.Fatalf("close writer: %v", err)
+	}
+
+	ro, err := OpenReadOnly(ctx, dir, "wiki-harmostes")
+	if err != nil {
+		t.Fatalf("open ro: %v", err)
+	}
+	t.Cleanup(func() { _ = ro.Close() })
+
+	// Reads work through the ro handle.
+	e, err := ro.Entity(ctx, "wiki/Home")
+	if err != nil || e.Name != "Home" {
+		t.Fatalf("ro entity read: %+v err=%v", e, err)
+	}
+	facts, err := ro.FactsFor(ctx, "wiki/Home")
+	if err != nil || len(facts) != 1 || facts[0].Object != "talos" {
+		t.Fatalf("ro facts read: %+v err=%v", facts, err)
+	}
+	list, err := ro.Entities(ctx, 10)
+	if err != nil || len(list) != 1 || list[0].ID != "wiki/Home" {
+		t.Fatalf("ro entity list: %+v err=%v", list, err)
+	}
+
+	// A write through the ro handle is refused — by sqlite (mode=ro),
+	// not by us; prove nothing landed either.
+	err = ro.UpsertEntity(ctx, model.EntityWrite{
+		ID: "wiki/Rogue", Kind: "page", Name: "Rogue", Provenance: testProv,
+	})
+	if err == nil {
+		t.Fatal("write through a ro handle must fail")
+	}
+	if !strings.Contains(strings.ToLower(err.Error()), "readonly") {
+		t.Fatalf("want a sqlite readonly error, got: %v", err)
+	}
+	// Prove ro is ro: reopen read-write and confirm the rogue write is
+	// nowhere in the store.
+	w2, err := Open(ctx, dir, "wiki-harmostes")
+	if err != nil {
+		t.Fatalf("reopen rw: %v", err)
+	}
+	t.Cleanup(func() { _ = w2.Close() })
+	if list, err := w2.Entities(ctx, 10); err != nil || len(list) != 1 {
+		t.Fatalf("rogue write must not have landed: %+v err=%v", list, err)
+	}
+}
+
+func TestOpenReadOnlyDoesNotMigrate(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+	path := dir + "/wiki-harmostes.db"
+
+	// A store whose migrations are pending: a VALID sqlite file at
+	// user_version=0 (a schema older than the code's), not a byte blob.
+	raw, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatalf("raw open: %v", err)
+	}
+	if _, err := raw.ExecContext(ctx, `CREATE TABLE legacy_imports (id INTEGER PRIMARY KEY)`); err != nil {
+		t.Fatalf("raw create: %v", err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatalf("raw close: %v", err)
+	}
+
+	// The ro open succeeds on the pending store and leaves user_version
+	// untouched — migrating is Open's job, never the reader's.
+	ro, err := OpenReadOnly(ctx, dir, "wiki-harmostes")
+	if err != nil {
+		t.Fatalf("open ro: %v", err)
+	}
+	t.Cleanup(func() { _ = ro.Close() })
+	var version int
+	if err := ro.db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
+		t.Fatalf("read user_version: %v", err)
+	}
+	if version != 0 {
+		t.Fatalf("ro open migrated the store: user_version = %d, want 0", version)
+	}
+
+	// And the write-side Open does migrate it — proving the setup really
+	// was a pending store that the ro open left alone.
+	w, err := Open(ctx, dir, "wiki-harmostes")
+	if err != nil {
+		t.Fatalf("open rw on pending store: %v", err)
+	}
+	t.Cleanup(func() { _ = w.Close() })
+	if err := w.db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
+		t.Fatalf("read user_version after rw open: %v", err)
+	}
+	if version != len(migrations) {
+		t.Fatalf("rw open must migrate: user_version = %d, want %d", version, len(migrations))
+	}
+}
+
+func TestEntitiesListsNewestFirstAndCapsLimit(t *testing.T) {
+	s := openTestScope(t)
+	ctx := context.Background()
+
+	// Distinct updated_at per insert: advance the store's clock.
+	ids := []string{"wiki/Alpha", "wiki/Beta", "wiki/Gamma"}
+	for i, id := range ids {
+		at := ingestAt.Add(time.Duration(i) * time.Minute)
+		s.now = func() time.Time { return at }
+		mustUpsertEntity(t, s, id, "page", id, "", testProv)
+	}
+
+	got, err := s.Entities(ctx, 10)
+	if err != nil {
+		t.Fatalf("entities: %v", err)
+	}
+	if len(got) != 3 || got[0].ID != "wiki/Gamma" || got[2].ID != "wiki/Alpha" {
+		t.Fatalf("want newest-first [Gamma Beta Alpha], got %+v", entityIDs(got))
+	}
+
+	// A refresh bumps the entity to the front.
+	at := ingestAt.Add(time.Hour)
+	s.now = func() time.Time { return at }
+	mustUpsertEntity(t, s, "wiki/Alpha", "page", "Alpha", "refreshed", testProv)
+	got, err = s.Entities(ctx, 10)
+	if err != nil {
+		t.Fatalf("entities after refresh: %v", err)
+	}
+	if len(got) != 3 || got[0].ID != "wiki/Alpha" || got[1].ID != "wiki/Gamma" {
+		t.Fatalf("refreshed entity must lead: got %+v", entityIDs(got))
+	}
+
+	// LIMIT is honored.
+	got, err = s.Entities(ctx, 2)
+	if err != nil || len(got) != 2 || got[0].ID != "wiki/Alpha" {
+		t.Fatalf("limit 2: got %+v err=%v", entityIDs(got), err)
+	}
+
+	// Cap discipline: 0/501/negative are rejected at the store's entry.
+	for _, limit := range []int{0, -1, 501} {
+		if _, err := s.Entities(ctx, limit); err == nil {
+			t.Fatalf("entities limit %d must be rejected", limit)
+		}
+	}
+}
+
+// entityIDs renders an entity list as ID strings for assertion messages.
+func entityIDs(list []model.Entity) []string {
+	out := make([]string, len(list))
+	for i, e := range list {
+		out[i] = e.ID
+	}
+	return out
+}
+
+func TestConflictingFactsReturnsOnlyTheQueue(t *testing.T) {
+	s := openTestScope(t)
+	ctx := context.Background()
+	mustUpsertEntity(t, s, "wiki/Amb", "page", "Amb", "", testProv)
+
+	// Same origin class, no effectiveAt on either side: the policy ties
+	// and marks BOTH facts conflicting (ADR-0028 §5.3).
+	first := mustAddFact(t, s, model.FactWrite{
+		SubjectID: "wiki/Amb", Predicate: "owner", Object: "team-a",
+		Origin: model.OriginWiki, SourceRef: "wiki/Amb.md", Provenance: testProv,
+	})
+	second := mustAddFact(t, s, model.FactWrite{
+		SubjectID: "wiki/Amb", Predicate: "owner", Object: "team-b",
+		Origin: model.OriginWiki, SourceRef: "wiki/Amb.md", Provenance: testProv,
+	})
+	if first.Resolution.Rule != "no-conflict" || second.Resolution.Rule != "ambiguous" {
+		t.Fatalf("seed must produce an ambiguous tie: %+v / %+v", first.Resolution, second.Resolution)
+	}
+
+	// A live fact on another predicate must NOT ride the queue.
+	mustAddFact(t, s, model.FactWrite{
+		SubjectID: "wiki/Amb", Predicate: "deployed-on", Object: "talos",
+		Origin: model.OriginWiki, SourceRef: "wiki/Amb.md", EffectiveAt: ingestAt, Provenance: testProv,
+	})
+
+	got, err := s.ConflictingFacts(ctx, 10)
+	if err != nil {
+		t.Fatalf("conflicting facts: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("want exactly the two tied facts, got %+v", got)
+	}
+	// Newest first: the second write's row id is the larger.
+	if got[0].ID != second.FactID || got[1].ID != first.FactID {
+		t.Fatalf("want newest first (%d, %d), got (%d, %d)", second.FactID, first.FactID, got[0].ID, got[1].ID)
+	}
+	for _, f := range got {
+		if f.Status != model.StatusConflicting {
+			t.Fatalf("queue must carry conflicting only: %+v", f)
+		}
+		if f.Provenance.InputSHA == "" {
+			t.Fatalf("conflicting fact must carry provenance: %+v", f)
+		}
+	}
+
+	// Cap discipline.
+	for _, limit := range []int{0, -1, 501} {
+		if _, err := s.ConflictingFacts(ctx, limit); err == nil {
+			t.Fatalf("conflicting facts limit %d must be rejected", limit)
+		}
+	}
+}
+
+func TestRelationsToFindsIncomingEdges(t *testing.T) {
+	s := openTestScope(t)
+	ctx := context.Background()
+	mustUpsertEntity(t, s, "wiki/Home", "page", "Home", "", testProv)
+	mustUpsertEntity(t, s, "wiki/Other", "page", "Other", "", testProv)
+	mustUpsertEntity(t, s, "concept/attempt", "concept", "Attempt", "", testProv)
+
+	for _, r := range []model.Relation{
+		{FromID: "wiki/Home", ToID: "concept/attempt", Kind: "explains", Provenance: testProv},
+		{FromID: "wiki/Other", ToID: "concept/attempt", Kind: "cites", Provenance: testProv},
+	} {
+		if err := s.UpsertRelation(ctx, r); err != nil {
+			t.Fatalf("upsert relation %s->%s: %v", r.FromID, r.ToID, err)
+		}
+	}
+
+	got, err := s.RelationsTo(ctx, "concept/attempt")
+	if err != nil {
+		t.Fatalf("relations to: %v", err)
+	}
+	if len(got) != 2 || got[0].Kind != "cites" || got[0].FromID != "wiki/Other" ||
+		got[1].Kind != "explains" || got[1].FromID != "wiki/Home" {
+		t.Fatalf("incoming edges ordered by kind: got %+v", got)
+	}
+	if got[1].Provenance.Attempt != testProv.Attempt {
+		t.Fatalf("relation provenance lost: %+v", got[1].Provenance)
+	}
+
+	// The from-side has nothing entering it.
+	got, err = s.RelationsTo(ctx, "wiki/Home")
+	if err != nil || len(got) != 0 {
+		t.Fatalf("RelationsTo must mirror RelationsFrom, got %+v err=%v", got, err)
+	}
+}
+
+func TestScopesListsScopeFiles(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	for _, name := range []string{"a.db", "b.db", "notes.txt", "c.db"} {
+		if err := os.WriteFile(dir+"/"+name, []byte("x"), 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+	// A directory named *.db is not a scope file.
+	if err := os.Mkdir(dir+"/d.db", 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	names, err := Scopes(ctx, dir)
+	if err != nil {
+		t.Fatalf("scopes: %v", err)
+	}
+	want := []string{"a", "b", "c"}
+	if len(names) != len(want) {
+		t.Fatalf("scopes = %v, want %v", names, want)
+	}
+	for i, w := range want {
+		if names[i] != w {
+			t.Fatalf("scopes[%d] = %q, want %q", i, names[i], w)
+		}
+	}
+
+	// An empty dir lists no scopes and errors on nothing.
+	empty, err := Scopes(ctx, t.TempDir())
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("empty dir: %v err=%v", empty, err)
+	}
+
+	// Input is validated at the entry: no dir, unreadable dir.
+	if _, err := Scopes(ctx, ""); err == nil {
+		t.Fatal("empty dir argument must be rejected")
+	}
+	if _, err := Scopes(ctx, dir+"/nope"); err == nil {
+		t.Fatal("missing dir must be a wrapped error, not a panic or empty list")
+	}
 }

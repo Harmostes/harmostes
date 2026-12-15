@@ -15,6 +15,9 @@
 //	--addr          HTTP listen address (default :8083)
 //	--namespace     k8s namespace to query (default from HARMOSTES_NAMESPACE env)
 //	--kubeconfig    path to kubeconfig (default: in-cluster config)
+//	--knowledge-dir knowledge store root directory to read (default from
+//	                HARMOSTES_KNOWLEDGE_DIR; empty = knowledge pages render
+//	                the inert empty state)
 //	--fixture       serve a deterministic synthetic world (in-memory, no
 //	                cluster) for local development and the E2E target;
 //	                requests are identity-injected as the fixture dev user
@@ -51,6 +54,7 @@ func main() {
 		platformsConfig string
 		fixtureMode     bool
 		chartDir        string
+		knowledgeDir    string
 	)
 	flag.StringVar(&addr, "addr", envOr("HARMOSTES_UI_ADDR", ":8083"), "HTTP listen address")
 	flag.StringVar(&namespace, "namespace", envOr("HARMOSTES_NAMESPACE", "harmostes"), "k8s namespace to query")
@@ -61,6 +65,7 @@ func main() {
 	flag.BoolVar(&readOnly, "read-only", false, "review posture: every mutating route refuses, CTAs hidden (ephemeral envs reading another namespace's data)")
 	flag.StringVar(&readOnlyAs, "read-only-as", "", "anonymous requests view data as this owner (read-only environments only)")
 	flag.StringVar(&chartDir, "chart", "chart", "chart directory the fixture world loads its CRDs and pr-review template from (fixture mode only)")
+	flag.StringVar(&knowledgeDir, "knowledge-dir", envOr("HARMOSTES_KNOWLEDGE_DIR", ""), "knowledge store root directory to read (empty: knowledge pages render the inert empty state)")
 	flag.Parse()
 
 	// Loopback default for the fixture server (#436): the fixture world is
@@ -132,6 +137,15 @@ func main() {
 	}
 	server.SetTemplateSource(ts)
 	server.SetSourceToken(os.Getenv(ui.SourceTokenEnv))
+
+	// Knowledge read views (KS-4, ADR-0028): the store root the UI reads
+	// through store.OpenReadOnly — the sealed store is read from the same
+	// claim the workers write. Empty renders the inert empty state on all
+	// four knowledge pages; the routes exist either way (surface stability).
+	server.SetKnowledgeRoot(knowledgeDir)
+	if knowledgeDir != "" {
+		logger.Info("knowledge store root wired", "dir", knowledgeDir)
+	}
 
 	if groups := ui.ParseAdminGroups(os.Getenv("HARMOSTES_UI_ADMIN_GROUPS")); len(groups) > 0 {
 		server.SetAdminGroups(groups)

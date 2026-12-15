@@ -431,6 +431,14 @@ func NewWorld(namespace string, logger *slog.Logger, chartDir string) (*World, e
 	// kept as a *FixTimeline so Routes()' ingest middleware can grow it.
 	tl := NewTimelineReader()
 	server.SetTimelineReader(tl)
+	// Knowledge read views (KS-4, ADR-0028 §6): a real store seeded through
+	// the production Open path — fixture, component and e2e tiers exercise
+	// identical page behavior over identical data.
+	knowledgeDir, err := seedKnowledge(logger)
+	if err != nil {
+		return nil, err
+	}
+	server.SetKnowledgeRoot(knowledgeDir)
 	return &World{server: server, timeline: tl, k8sClient: k8sClient, namespace: namespace}, nil
 }
 
