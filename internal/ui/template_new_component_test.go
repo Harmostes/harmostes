@@ -1,0 +1,201 @@
+// Component tier for the new-template authoring page (#1087 slice 5b):
+// the page's DOM contract, pinned exactly as the Playwright layer will drive
+// it. Package ui (not ui_test — ui_test cannot reach the unexported
+// handler, and the production route line in server.go is the parent
+// integration's): the handler mounts on a test-local mux behind the REAL
+// auth middleware, so the tests are green before and after the route lands.
+// The island here is EDITABLE — the one structural difference from the
+// detail page's read-only mount — and the palette's plugin vocabulary
+// degrades honestly: no reachable source means free-text inputs, never an
+// error page.
+package ui
+
+import (
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/PuerkitoBio/goquery"
+	fakectrl "sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	"github.com/Harmostes/harmostes/internal/k8s"
+)
+
+// newTemplateNewServer builds a minimal Server for the authoring page: no
+// CRs are needed (the page reads and writes none), only the write gate and —
+// for the vocabulary leg — a reachable template source (ts, nil = unset).
+func newTemplateNewServer(t *testing.T, ts *TemplateSource) http.Handler {
+	t.Helper()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	fake := fakectrl.NewClientBuilder().WithScheme(k8s.Scheme()).Build()
+	srv, err := New(fake, "harmostes", logger, nil, nil)
+	if err != nil {
+		t.Fatalf("server: %v", err)
+	}
+	// Fixture/dev servers exist to exercise the write path (the production
+	// binary never enables dev writes).
+	srv.SetDevWriteEnabled(true)
+	if ts != nil {
+		srv.SetTemplateSource(ts)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /templates/new", srv.handleTemplateNew)
+	return srv.authMiddleware(mux)
+}
+
+func getTemplateNewPage(t *testing.T, h http.Handler, headers map[string]string) *goquery.Document {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, "/templates/new", nil)
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /templates/new: status %d\n%s", rec.Code, rec.Body.String())
+	}
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(rec.Body.String()))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	return doc
+}
+
+func testID(t *testing.T, doc *goquery.Document, id string) *goquery.Selection {
+	t.Helper()
+	sel := doc.Find(`[data-testid="` + id + `"]`)
+	if sel.Length() == 0 {
+		t.Errorf("no [data-testid=%s] elements found", id)
+	}
+	return sel
+}
+
+// templateNewTestIDs — every hook the page ships (DESIGN.md registry).
+var templateNewTestIDs = []string{
+	"new-name", "new-name-status", "new-description",
+	"canvas-island-new", "view-toggle-code", "view-toggle-canvas",
+	"palette", // palette-vocabulary renders only WITH a source — asserted per-case below
+	"palette-prepare-plugin", "palette-agent-plugin", "palette-deploy-plugin",
+	"agent-toggle",
+	"inspector-new", "inspector-new-empty", "inspector-new-node", "inspector-apply",
+	"test-loop", "test-run", "test-status", "test-link", "test-error",
+}
+
+func TestComponent_TemplateNew_RendersEditableSkeletonPage(t *testing.T) {
+	doc := getTemplateNewPage(t, newTemplateNewServer(t, nil), map[string]string{
+		"X-Harmostes-Dev-User": "writer",
+	})
+
+	// The skeleton document rides in the code-island source template, the
+	// same mount seam the detail page uses.
+	src := doc.Find("#code-island-source")
+	if src.Length() != 1 {
+		t.Fatalf("code-island-source template elements = %d, want 1", src.Length())
+	}
+	if text := src.Text(); !strings.Contains(text, "kind: WorkflowTemplate") {
+		t.Errorf("skeleton document does not declare a WorkflowTemplate — got %.120q", text)
+	}
+
+	// THE authoring difference: no data-readonly on the code island. A
+	// read-only mount here would make the whole page theater.
+	island := testID(t, doc, "code-island")
+	if _, has := island.Attr("data-readonly"); has {
+		t.Error("code island carries data-readonly — the authoring page must mount it EDITABLE")
+	}
+
+	for _, id := range templateNewTestIDs {
+		testID(t, doc, id)
+	}
+
+	// The glue script is page-local; the page must reference it.
+	if doc.Find(`script[src*="new-template-glue.js"]`).Length() != 1 {
+		t.Error("new-template-glue.js not referenced — the page's behavior is missing")
+	}
+
+	// No source configured: the propose surface is absent (the detail page's
+	// exact posture) and the vocabulary element is absent — its absence IS
+	// the "no vocabulary" state, the pickers render as free-text inputs.
+	if doc.Find(`[data-testid="propose-new-button"]`).Length() != 0 {
+		t.Error("propose panel rendered with no template source configured")
+	}
+	if doc.Find(`input[type="text"][data-testid="palette-prepare-plugin"]`).Length() != 1 {
+		t.Error("palette prepare picker is not a free-text input — the degraded form must be an input")
+	}
+	if n := doc.Find(`[data-testid="palette-vocabulary"]`).Length(); n != 0 {
+		t.Errorf("palette-vocabulary elements = %d, want 0 (no source configured)", n)
+	}
+}
+
+// TestComponent_TemplateNew_VocabularyEmbedded upgrades the contract: with a
+// REACHABLE template source (a fake forge over the APIBase override), the
+// page embeds the plugins/ vocabulary — the glue's select upgrade has real
+// data to work with. The propose panel renders too (a source exists to
+// propose against).
+func TestComponent_TemplateNew_VocabularyEmbedded(t *testing.T) {
+	forge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.URL.Path, "/contents/plugins") {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[
+			{"name":"pr-review.py","path":"plugins/pr-review.py","type":"file"},
+			{"name":"wiki-fetch.py","path":"plugins/wiki-fetch.py","type":"file"}
+		]`))
+	}))
+	t.Cleanup(forge.Close)
+
+	ts := &TemplateSource{
+		Host: "github", Owner: "golden-owner", Repo: "golden-repo",
+		BaseBranch: "main", Path: "template.yaml",
+		APIBase: forge.URL,
+	}
+	doc := getTemplateNewPage(t, newTemplateNewServer(t, ts), map[string]string{
+		"X-Harmostes-Dev-User": "writer",
+	})
+
+	vocab := testID(t, doc, "palette-vocabulary")
+	if vocab.Length() != 1 {
+		t.Fatalf("palette-vocabulary elements = %d, want 1 (a source is configured)", vocab.Length())
+	}
+	// Verbatim JSON — parseable as an ARRAY (the glue's JSON.parse contract;
+	// a JS-escaped string literal would parse as a string instead).
+	txt := strings.TrimSpace(vocab.Text())
+	if !strings.HasPrefix(txt, "[") || !strings.HasSuffix(txt, "]") {
+		t.Errorf("embedded vocabulary = %q, want a JSON array", txt)
+	}
+	if !strings.Contains(txt, "pr-review") || !strings.Contains(txt, "wiki-fetch") {
+		t.Errorf("embedded vocabulary = %q, want the plugins/ file names (pr-review, wiki-fetch)", txt)
+	}
+	if testID(t, doc, "propose-new-button").Length() != 1 {
+		t.Error("propose panel missing with a template source configured")
+	}
+}
+
+// TestComponent_TemplateNew_ReaderRedirect: the page exists to author — a
+// read-only identity is redirected to the library (the workflow form's exact
+// posture); the CTA on the library page is likewise gated.
+func TestComponent_TemplateNew_ReaderRedirect(t *testing.T) {
+	h := newTemplateNewServer(t, nil)
+	req, err := http.NewRequest(http.MethodGet, "/templates/new", nil)
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	// X-Forwarded-User is the non-authoritative fallback identity: it may
+	// browse, never write (mayWrite).
+	req.Header.Set("X-Forwarded-User", "browsing-mallory")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusSeeOther {
+		t.Errorf("GET /templates/new as reader: status %d, want 303", rec.Code)
+	}
+	if loc := rec.Header().Get("Location"); loc != "/templates" {
+		t.Errorf("redirect = %q, want /templates", loc)
+	}
+}

@@ -1,0 +1,205 @@
+// New-template authoring page (#1087 slice 5b): the browser-behavior tier
+// for /templates/new. The goquery component tier pins the DOM contract; this
+// tier proves the GLUE: typing mutates the island document (the single
+// truth), palette controls re-project the canvas, the agent toggle adds and
+// removes the agent node, canvas card clicks focus the inspector IN PAGE (no
+// navigation — that would destroy the unsaved document), the propose gate
+// refuses honestly, and the test loop creates/arms/triggers a REAL throwaway
+// CR in the fixture world (then cleans it up — 5b ships no auto-delete).
+//
+// Tests that need a KNOWN document set it through the island handle (the
+// same call an inspector apply makes), so they do not depend on the
+// skeleton's exact stage contents.
+import { test, expect } from '@playwright/test';
+import { islandReady } from './helpers';
+
+const WRITER_HEADERS = { 'X-Harmostes-Dev-User': 'fixture-user' };
+
+const CANONICAL_DOC =
+  'apiVersion: harmostes.dev/v1alpha1\nkind: WorkflowTemplate\nmetadata:\n  name: e2e-template\nspec:\n  description: e2e\n  prepare:\n    plugin:\n      name: workspace\n  agent:\n    model: litellm/test/fixture-reviewer\n    gate:\n      plugin:\n        name: pr-review\n  deploy:\n    plugin:\n      name: noop\n';
+
+async function gotoNew(page) {
+  await page.setExtraHTTPHeaders(WRITER_HEADERS);
+  await page.goto('/templates/new');
+  await islandReady(page); // code island first — everything reads its document
+}
+
+async function docOf(page) {
+  return page.evaluate(() => window.HarmostesCanvasIsland.parseYAML(window.harmostesCodeIsland.getText()));
+}
+
+test('renders an editable skeleton authoring page', async ({ page }) => {
+  await gotoNew(page);
+
+  // EDITABLE: no data-readonly on the code island (the detail page sets it).
+  const island = page.getByTestId('code-island');
+  await expect(island).not.toHaveAttribute('data-readonly', /.*/);
+
+  // The skeleton is a real template document.
+  const doc = await docOf(page);
+  expect(doc.kind).toBe('WorkflowTemplate');
+
+  // The library CTA links here.
+  await page.goto('/templates');
+  const cta = page.getByTestId('tpl-new-template');
+  await expect(cta).toBeVisible();
+  expect(await cta.getAttribute('href')).toBe('/templates/new');
+});
+
+test('typing a name mutates the document metadata.name, invalid names are refused', async ({ page }) => {
+  await gotoNew(page);
+
+  await page.getByTestId('new-name').fill('e2e-review');
+  const named = await docOf(page);
+  expect(named.metadata.name).toBe('e2e-review');
+
+  // A DNS-invalid name clears metadata.name and says so — a broken name
+  // can never ride a propose or a test run.
+  await page.getByTestId('new-name').fill('Bad_Name!');
+  await expect(page.getByTestId('new-name-status')).toContainText('invalid template name');
+  const broken = await docOf(page);
+  expect(broken.metadata.name).toBe('');
+
+  await page.getByTestId('new-name').fill('e2e-review');
+  await expect(page.getByTestId('new-name-status')).toHaveText('');
+});
+
+test('the description input syncs spec.description', async ({ page }) => {
+  await gotoNew(page);
+  await page.getByTestId('new-description').fill('reviews PRs politely');
+  const doc = await docOf(page);
+  expect(doc.spec.description).toBe('reviews PRs politely');
+});
+
+test('palette plugin changes re-project the canvas; agent toggle adds/removes the node', async ({ page }) => {
+  await gotoNew(page);
+
+  // A KNOWN document first — the assertions below must not depend on the
+  // skeleton's exact stage contents.
+  await page.evaluate((text) => window.harmostesCodeIsland.setText(text), CANONICAL_DOC);
+
+  await page.getByTestId('view-toggle-canvas').click();
+  const canvas = await islandReady(page, 'canvas-island-new');
+  await expect(canvas.locator('.react-flow__node')).toHaveCount(3);
+
+  // Palette mutation (free-text fallback in the fixture — no vocabulary):
+  // fill + blur commits; the prepare card re-projects with the new plugin.
+  const preparePicker = page.getByTestId('palette-prepare-plugin');
+  await preparePicker.fill('git-clone');
+  await preparePicker.blur();
+  await expect(canvas.locator('.react-flow__node[data-id="prepare"] .cn-card')).toContainText('git-clone');
+
+  // Toggle OFF: the agent node (and its gate) leaves the document.
+  await page.getByTestId('agent-toggle').uncheck();
+  await expect(canvas.locator('.react-flow__node')).toHaveCount(2);
+  const shrunk = await docOf(page);
+  expect(shrunk.spec.agent).toBeUndefined();
+
+  // Toggle ON: the remembered spec is restored verbatim.
+  await page.getByTestId('agent-toggle').check();
+  await expect(canvas.locator('.react-flow__node')).toHaveCount(3);
+  const grown = await docOf(page);
+  expect(grown.spec.agent.model).toBe('litellm/test/fixture-reviewer');
+  expect(grown.spec.agent.gate.plugin.name).toBe('pr-review');
+});
+
+test('canvas card click focuses the inspector IN PAGE (no navigation)', async ({ page }) => {
+  await gotoNew(page);
+  await page.evaluate((text) => window.harmostesCodeIsland.setText(text), CANONICAL_DOC);
+
+  await page.getByTestId('view-toggle-canvas').click();
+  const canvas = await islandReady(page, 'canvas-island-new');
+  await expect(canvas.locator('.react-flow__node')).toHaveCount(3);
+
+  await canvas.locator('.react-flow__node[data-id="agent"] .cn-card').click();
+
+  // No navigation: same URL, inspector focused and populated from the doc.
+  expect(new URL(page.url()).pathname).toBe('/templates/new');
+  const form = page.getByTestId('inspector-new-form');
+  await expect(form).toBeVisible();
+  await expect(form).toHaveAttribute('data-node', 'agent');
+  await expect(page.getByTestId('inspector-new-empty')).toBeHidden();
+  await expect(page.getByTestId('inspector-new-node')).toHaveText('agent');
+  const model = form.locator('[name="agent.model"]');
+  await expect(model).toHaveValue('litellm/test/fixture-reviewer');
+
+  // Apply = the stateless inspect transform, then the island re-truths.
+  await model.fill('litellm/test/e2e-model');
+  await page.getByTestId('inspector-apply').click();
+  await expect(page.getByTestId('inspector-status')).toContainText('applied 1 change');
+  const doc = await docOf(page);
+  expect(doc.spec.agent.model).toBe('litellm/test/e2e-model');
+
+  // The palette picker re-synced off the document too.
+  await expect(page.getByTestId('palette-agent-plugin')).toHaveValue('pr-review');
+});
+
+test('propose gate: name required, 409 shown honestly, success shows the MR link', async ({ page }) => {
+  await gotoNew(page);
+
+  let proposals = 0;
+  await page.route('**/templates/new/propose', async (route) => {
+    proposals++;
+    if (proposals === 1) {
+      await route.fulfill({ status: 409, contentType: 'text/plain; charset=utf-8', body: 'a template named e2e-review already exists on the source' });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ url: 'https://git.example/mr/42', branch: 'harmostes-ui/new-e2e-review' }),
+    });
+  });
+
+  // Gate 1: unnamed documents are refused client-side — no round-trip.
+  await page.getByTestId('propose-new-button').click();
+  await expect(page.getByTestId('propose-new-status')).toContainText('valid template name is required');
+  expect(proposals).toBe(0);
+
+  await page.getByTestId('new-name').fill('e2e-review');
+
+  // 409: the server's refusal surfaces verbatim, the button stays live.
+  await page.getByTestId('propose-new-button').click();
+  await expect(page.getByTestId('propose-new-status')).toContainText('rejected (409)');
+  await expect(page.getByTestId('propose-new-status')).toContainText('already exists on the source');
+
+  // Success: the MR link renders.
+  await page.getByTestId('propose-new-button').click();
+  await expect(page.getByTestId('propose-new-status')).toContainText('merge request opened on branch harmostes-ui/new-e2e-review');
+  const link = page.getByTestId('propose-new-link');
+  await expect(link).toBeVisible();
+  expect(await link.getAttribute('href')).toBe('https://git.example/mr/42');
+  expect(proposals).toBe(2);
+});
+
+test('test loop creates, arms and triggers a real throwaway CR in the fixture world', async ({ page }) => {
+  await gotoNew(page);
+
+  // Unique per run; the loop always prefixes test- for throwaway clarity.
+  const stamp = Date.now();
+  await page.getByTestId('new-name').fill(`e2e-loop-${stamp}`);
+  await page.getByTestId('test-run').click();
+
+  const status = page.getByTestId('test-status');
+  await expect(status).toContainText('created (paused)', { timeout: 15000 });
+  await expect(status).toContainText('triggered', { timeout: 15000 });
+
+  const wfName = `test-e2e-loop-${stamp}`;
+  const link = page.getByTestId('test-link');
+  await expect(link).toBeVisible();
+  expect(await link.getAttribute('href')).toBe(`/workflows/${wfName}`);
+
+  // The CR exists and its detail page renders (the run is live there).
+  const detail = await page.request.get(`/workflows/${wfName}`, { headers: WRITER_HEADERS });
+  expect(detail.status()).toBe(200);
+
+  // Cleanup — 5b ships NO auto-delete; removal is one POST on the detail
+  // page (the lifecycle verb), which is exactly what the test does.
+  const del = await page.request.post(`/workflows/${wfName}/delete`, { headers: WRITER_HEADERS });
+  expect(del.status()).toBeLessThan(400);
+  // The detail route renders missing CRs as the error page (handlers.go's
+  // renderError = 200 + error.html — status-coded refusals are the write
+  // path's rule, not reads'), so the deletion proof is the page text.
+  const gone = await page.request.get(`/workflows/${wfName}`, { headers: WRITER_HEADERS });
+  expect(await gone.text()).toContain('Workflow not found: ' + wfName);
+});

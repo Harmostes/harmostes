@@ -13,7 +13,7 @@
 					<th class="ds-table-th">Template</th>
 					<th class="ds-table-th">Pipeline</th>
 					<th class="ds-table-th">Workflows</th>
-					<th class="ds-table-th"></th>
+					<th class="ds-table-th">{{if $.MayWrite}}<a href="/templates/new" class="ds-btn ds-btn--secondary" data-testid="tpl-new-template">New Template</a>{{end}}</th>
 				</tr>
 			</thead>
 			<tbody>
@@ -55,6 +55,7 @@
 	{{else}}
 	<div class="ds-empty-state">
 		<p>No templates found. Templates are WorkflowTemplate CRs applied via GitOps.</p>
+		{{if .MayWrite}}<a href="/templates/new" class="ds-button ds-button--primary" data-testid="tpl-new-template">New Template</a>{{end}}
 	</div>
 	{{end}}
 </div>

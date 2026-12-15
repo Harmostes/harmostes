@@ -3,16 +3,18 @@ package ui
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
 
-	"k8s.io/apimachinery/pkg/api/errors"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
+	"github.com/Harmostes/harmostes/internal/graph"
 )
 
 // workflowNameRe restricts Workflow CR names to DNS-compatible identifiers.
@@ -20,6 +22,36 @@ import (
 var workflowNameRe = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
 
 const maxWorkflowNameLen = 63
+
+// specShape is the canvas editor's declaration body (form field specShape,
+// #1087): exactly the WorkflowTemplateSpec's prepare/agent/deploy fields —
+// the template shape without a template. The kernel is graph-native and
+// template-less explicit workflows are legitimate (the fixture world runs
+// them); CompileWorkflow wraps these fields into a pipeline graph exactly as
+// it does for template instances. Unknown keys are rejected, never dropped —
+// a silently-ignored field would look like a successful round-trip while the
+// stored CR lost it (the inspector applies the same rule to edit paths).
+type specShape struct {
+	Prepare v1alpha1.PrepareSpec `json:"prepare"`
+	Agent   v1alpha1.AgentSpec   `json:"agent"`
+	Deploy  v1alpha1.DeploySpec  `json:"deploy"`
+}
+
+// parseSpecShape decodes the specShape form value. Strict: unknown JSON keys
+// and trailing garbage are errors, so the document the editor holds is the
+// document that lands in the CR or nothing lands at all.
+func parseSpecShape(doc string) (specShape, error) {
+	var shape specShape
+	dec := json.NewDecoder(strings.NewReader(doc))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&shape); err != nil {
+		return specShape{}, err
+	}
+	if dec.More() {
+		return specShape{}, errors.New("unexpected trailing data after the JSON document")
+	}
+	return shape, nil
+}
 
 // handleWorkflowNew renders the creation form (GET /workflows/new — ADR-0012
 // §5): a template catalog (WorkflowTemplate CRs — the reusable pipeline
@@ -117,6 +149,13 @@ func scopeConfigJSON(r *http.Request, tmpl *v1alpha1.WorkflowTemplate) ([]byte, 
 // (ADR-0011) and are never mutated in-cluster; template changes compose MRs
 // against their git source.
 //
+// #1087 (canvas throwaway-CR test loop) extends the SAME form post with an
+// optional specShape field: the editor's local template-shaped document
+// creates a template-less EXPLICIT workflow (Spec.Prepare/Agent/Deploy set
+// directly — the kernel is graph-native and such workflows are legitimate).
+// templateRef and specShape are mutually exclusive; a specShape create is
+// always Disabled and carries v1alpha1.CanvasTestLabel.
+//
 // The write is gated on identity provenance (mayWrite) and the owner label
 // is stamped via StampOwnerLabel from the session identity — never from
 // client input — so every created workflow is visible to its creator by
@@ -185,16 +224,40 @@ func (s *Server) handleWorkflowCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Declaration source: a template instance (templateRef) or the canvas
+	// editor's explicit spec document (specShape) — mutually exclusive by
+	// construction, and exactly one must be present. A client posting both
+	// would leave the stored spec's provenance ambiguous (which shape owns
+	// prepare?), and a workflow nobody declared has nothing to run.
 	templateRef := strings.TrimSpace(r.FormValue("templateRef"))
-	if templateRef == "" {
-		fail(http.StatusBadRequest, "A template must be selected — workflows are template instances")
+	specShapeJSON := strings.TrimSpace(r.FormValue("specShape"))
+	switch {
+	case templateRef != "" && specShapeJSON != "":
+		fail(http.StatusBadRequest, "templateRef and specShape are mutually exclusive — a workflow is declared by a template OR an explicit spec document, never both")
+		return
+	case templateRef == "" && specShapeJSON == "":
+		fail(http.StatusBadRequest, "A template must be selected or a spec document provided — workflows are template instances or explicit spec documents")
 		return
 	}
 
-	var tmpl v1alpha1.WorkflowTemplate
-	if err := s.k8sClient.Get(r.Context(), client.ObjectKey{Namespace: s.namespace, Name: templateRef}, &tmpl); err != nil {
-		fail(http.StatusBadRequest, "Unknown template: "+templateRef)
-		return
+	var (
+		tmpl  *v1alpha1.WorkflowTemplate
+		shape *specShape
+	)
+	if templateRef != "" {
+		t := &v1alpha1.WorkflowTemplate{}
+		if err := s.k8sClient.Get(r.Context(), client.ObjectKey{Namespace: s.namespace, Name: templateRef}, t); err != nil {
+			fail(http.StatusBadRequest, "Unknown template: "+templateRef)
+			return
+		}
+		tmpl = t
+	} else {
+		s, err := parseSpecShape(specShapeJSON)
+		if err != nil {
+			fail(http.StatusBadRequest, "Invalid spec document: "+err.Error())
+			return
+		}
+		shape = &s
 	}
 
 	// Cadence: the two source kinds the self-service surface supports
@@ -211,10 +274,16 @@ func (s *Server) handleWorkflowCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cfg, err := scopeConfigJSON(r, &tmpl)
-	if err != nil {
-		fail(http.StatusBadRequest, "Failed to build config: "+err.Error())
-		return
+	var cfg []byte
+	if tmpl != nil {
+		// Scope params are a template concept: the instance config is built
+		// from the params the template declares. An explicit spec document
+		// owns its configuration inline (prepare.config) and stores none.
+		var err error
+		if cfg, err = scopeConfigJSON(r, tmpl); err != nil {
+			fail(http.StatusBadRequest, "Failed to build config: "+err.Error())
+			return
+		}
 	}
 
 	// Source.Kind "schedule" marks the instance as poll-triggered (the
@@ -237,12 +306,30 @@ func (s *Server) handleWorkflowCreate(w http.ResponseWriter, r *http.Request) {
 			Disabled:    true,
 		},
 	}
+	if shape != nil {
+		wf.Spec.Prepare = shape.Prepare
+		wf.Spec.Agent = shape.Agent
+		wf.Spec.Deploy = shape.Deploy
+		// Compile sanity (#1087): the explicit document must yield a live
+		// pipeline — CompileWorkflow always produces nodes for the
+		// prepare/agent/deploy shape, so an empty graph means the kernel's
+		// translation changed under us. Not a client mistake: fail loudly,
+		// store nothing.
+		if len(graph.CompileWorkflow(wf).Nodes) == 0 {
+			s.logger.Error("spec document compiled to an empty graph", "owner", owner, "name", name)
+			fail(http.StatusInternalServerError, "Spec document compiled to an empty graph — refusing to store it")
+			return
+		}
+	}
 	if err := v1alpha1.StampOwnerLabel(wf, owner); err != nil {
 		fail(http.StatusBadRequest, err.Error())
 		return
 	}
+	if shape != nil {
+		wf.Labels[v1alpha1.CanvasTestLabel] = "true"
+	}
 	if err := s.k8sClient.Create(r.Context(), wf); err != nil {
-		if errors.IsAlreadyExists(err) {
+		if apierrors.IsAlreadyExists(err) {
 			fail(http.StatusConflict, "A workflow with that name already exists")
 			return
 		}
@@ -255,7 +342,11 @@ func (s *Server) handleWorkflowCreate(w http.ResponseWriter, r *http.Request) {
 	// server-stamped — a forgery can at worst create a DISABLED workflow
 	// under the victim's own identity, visible to them. Removal is one POST
 	// away on the detail page (#418 lifecycle routes).
-	s.logger.Info("workflow created (template instance, disabled)", "owner", owner, "name", name, "template", templateRef, "source", sourceKind)
+	if shape != nil {
+		s.logger.Info("workflow created (explicit spec, canvas test, disabled)", "owner", owner, "name", name, "source", sourceKind)
+	} else {
+		s.logger.Info("workflow created (template instance, disabled)", "owner", owner, "name", name, "template", templateRef, "source", sourceKind)
+	}
 	recordWrite(action, "created")
 	http.Redirect(w, r, "/workflows/"+name, http.StatusSeeOther)
 }

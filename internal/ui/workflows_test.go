@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -17,6 +18,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
+	"github.com/Harmostes/harmostes/internal/graph"
 )
 
 // workflowTestServer builds a Server with a fake k8s client preloaded with objects.
@@ -233,14 +235,19 @@ func TestLegacyWriteSurfacesStillRemoved(t *testing.T) {
 		{http.MethodPost, "/workflows/pr-review-harmostes/delete"},
 		// Graph write handlers exist in no route table and must never re-arm:
 		// PUT (spec.graph overwrite), PATCH-style convert, and create-by-canvas
-		// are all mutations the ADR-0012 architecture explicitly rejects
-		// (read-only auto-layouted projection, #417).
+		// GRAPH-SPEC writes are all mutations the ADR-0012 architecture
+		// explicitly rejects (read-only auto-layouted projection, #417).
 		{http.MethodPut, "/api/workflows/pr-review-harmostes/graph"},
 		{http.MethodPost, "/api/workflows/pr-review-harmostes/graph"},
 		{http.MethodPost, "/api/workflows/pr-review-harmostes/convert"},
 		// The JSON-style create endpoint never existed; the create surface is
-		// the form post (POST /workflows).
-		{http.MethodPost, "/api/workflows"},
+		// the form post (POST /workflows). #1087 DELIBERATE CONTRACT CHANGE:
+		// that form post now accepts an optional specShape field (the canvas
+		// editor's template-shaped document) for template-less explicit
+		// workflows — the throwaway-CR test loop. This pin is UNCHANGED by
+		// that: /api/workflows is still not a route, and the graph-spec write
+		// routes above still do not exist — #1087 creates CRs through the
+		// form contract, never through a graph-spec write.
 	}
 	for _, tc := range cases {
 		req := httptest.NewRequest(tc.method, tc.path, nil)
@@ -488,6 +495,198 @@ func TestWorkflowCreate_ErrorCases(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestWorkflowCreate_SpecShape drives the #1087 throwaway-CR test loop's
+// create leg: the canvas editor's template-shaped document (specShape, no
+// templateRef) lands as a template-less EXPLICIT Workflow — every field of
+// the document round-tripped exactly, owner-stamped, canvas-test-labelled,
+// and disabled (inert until the lifecycle verbs arm it).
+func TestWorkflowCreate_SpecShape(t *testing.T) {
+	// NO template preloaded: the spec document is the whole declaration —
+	// the kernel is graph-native and template-less workflows are legitimate.
+	s := workflowTestServer()
+
+	form := url.Values{}
+	form.Set("name", "canvas-test")
+	form.Set("specShape", specShapeDoc())
+	req := httptest.NewRequest(http.MethodPost, "/workflows", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("X-Authentik-Username", "alice")
+	rec := httptest.NewRecorder()
+	s.Routes().ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("POST /workflows status = %d, want 303; body: %s", rec.Code, rec.Body.String())
+	}
+	if loc := rec.Header().Get("Location"); loc != "/workflows/canvas-test" {
+		t.Errorf("redirect = %q, want /workflows/canvas-test", loc)
+	}
+
+	var wf v1alpha1.Workflow
+	if err := s.k8sClient.Get(context.Background(), client.ObjectKey{Namespace: "harmostes", Name: "canvas-test"}, &wf); err != nil {
+		t.Fatalf("created CR not found: %v", err)
+	}
+	if got := wf.Labels[v1alpha1.OwnerLabel]; got != "alice" {
+		t.Errorf("owner label = %q, want alice (stamped from session, never client)", got)
+	}
+	if got := wf.Labels[v1alpha1.CanvasTestLabel]; got != "true" {
+		t.Errorf("canvas-test label = %q, want \"true\" — a specShape create is always a canvas test", got)
+	}
+	if !wf.Spec.Disabled {
+		t.Error("specShape workflow is not disabled — the test loop arms it through the lifecycle verbs, never at create")
+	}
+	if wf.Spec.TemplateRef != "" {
+		t.Errorf("templateRef = %q, want empty — a specShape create is template-less", wf.Spec.TemplateRef)
+	}
+	if wf.Spec.Source.Kind != "schedule" {
+		t.Errorf("source.kind = %q, want schedule (the default — the test loop triggers manually)", wf.Spec.Source.Kind)
+	}
+	if len(wf.Spec.Config) != 0 {
+		t.Errorf("spec.config = %q, want absent — scope params are a template concept", wf.Spec.Config)
+	}
+
+	// Every field of the document, round-tripped exactly.
+	if wf.Spec.Prepare.Plugin.Name != "wiki-fetch" || wf.Spec.Prepare.Plugin.ConfigMap != "harmostes-wiki" {
+		t.Errorf("prepare = %+v, want plugin wiki-fetch/harmostes-wiki", wf.Spec.Prepare)
+	}
+	if wf.Spec.Prepare.Detect != "always" {
+		t.Errorf("prepare.detect = %q, want always", wf.Spec.Prepare.Detect)
+	}
+	if wf.Spec.Agent.Model != "litellm/test/fixture-reviewer" {
+		t.Errorf("agent.model = %q, want litellm/test/fixture-reviewer", wf.Spec.Agent.Model)
+	}
+	if wf.Spec.Agent.Skill != "/skills/wiki/SKILL.md" {
+		t.Errorf("agent.skill = %q, want /skills/wiki/SKILL.md", wf.Spec.Agent.Skill)
+	}
+	if len(wf.Spec.Agent.Tools) != 2 || wf.Spec.Agent.Tools[0] != "read" || wf.Spec.Agent.Tools[1] != "bash" {
+		t.Errorf("agent.tools = %v, want [read bash]", wf.Spec.Agent.Tools)
+	}
+	if wf.Spec.Agent.Gate.Plugin.Name != "wiki-lint" || wf.Spec.Agent.Gate.Plugin.ConfigMap != "harmostes-wiki" {
+		t.Errorf("agent.gate = %+v, want plugin wiki-lint/harmostes-wiki", wf.Spec.Agent.Gate)
+	}
+	if wf.Spec.Agent.MaxFixes != 2 {
+		t.Errorf("agent.maxFixes = %d, want 2", wf.Spec.Agent.MaxFixes)
+	}
+	if wf.Spec.Deploy.Plugin.Name != "wiki-push" || wf.Spec.Deploy.Plugin.ConfigMap != "harmostes-wiki" {
+		t.Errorf("deploy = %+v, want plugin wiki-push/harmostes-wiki", wf.Spec.Deploy)
+	}
+}
+
+// TestWorkflowCreate_SpecShape_Rejections pins the specShape error contract:
+// the two declaration sources are mutually exclusive, exactly one must be
+// present, and a document that is not exactly the template shape (malformed
+// JSON, unknown keys, trailing garbage) is a 400 — never a silently-truncated
+// store. Every rejection must leave NO workflow behind.
+func TestWorkflowCreate_SpecShape_Rejections(t *testing.T) {
+	s := workflowTestServer(prReviewTemplate())
+
+	cases := []struct {
+		name, wfName, form, want string
+	}{
+		{
+			name:   "mutually exclusive with templateRef",
+			wfName: "w-both",
+			form:   "name=w-both&templateRef=pr-review&specShape=" + url.QueryEscape(specShapeDoc()),
+			want:   "mutually exclusive",
+		}, {
+			// The original missing-templateRef message keeps its prefix; the
+			// suffix names the specShape path it now shares the 400 with.
+			name:   "neither templateRef nor specShape",
+			wfName: "w-neither",
+			form:   "name=w-neither",
+			want:   "A template must be selected or a spec document provided",
+		}, {
+			name:   "malformed JSON",
+			wfName: "w-badjson",
+			form:   "name=w-badjson&specShape={not-json",
+			want:   "Invalid spec document",
+		}, {
+			name:   "unknown key",
+			wfName: "w-unknown",
+			form:   `name=w-unknown&specShape={"prepare":{},"deploy":{},"bogus":true}`,
+			want:   "Invalid spec document",
+		}, {
+			name:   "trailing garbage",
+			wfName: "w-trailing",
+			form:   "name=w-trailing&specShape=" + url.QueryEscape(specShapeDoc()+" garbage"),
+			want:   "Invalid spec document",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/workflows", strings.NewReader(tc.form))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.Header.Set("X-Authentik-Username", "alice")
+			rec := httptest.NewRecorder()
+			s.Routes().ServeHTTP(rec, req)
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("status = %d, want 400; body: %s", rec.Code, rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), tc.want) {
+				t.Errorf("error page missing %q", tc.want)
+			}
+			// A rejection must not half-create: the CR is absent.
+			var wf v1alpha1.Workflow
+			key := client.ObjectKey{Namespace: "harmostes", Name: tc.wfName}
+			if err := s.k8sClient.Get(context.Background(), key, &wf); err == nil {
+				t.Errorf("workflow %q exists after a rejected create — rejections must store nothing", tc.wfName)
+			}
+		})
+	}
+}
+
+// TestWorkflowCreate_SpecShape_Compiles pins the create handler's compile
+// sanity from the consumer's side: the stored CR compiles through
+// graph.CompileWorkflow — the same translation the worker runs — into the
+// full prepare→agent→deploy pipeline the document declared.
+func TestWorkflowCreate_SpecShape_Compiles(t *testing.T) {
+	s := workflowTestServer()
+
+	form := url.Values{}
+	form.Set("name", "canvas-compile")
+	form.Set("specShape", specShapeDoc())
+	req := httptest.NewRequest(http.MethodPost, "/workflows", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("X-Authentik-Username", "alice")
+	rec := httptest.NewRecorder()
+	s.Routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("create status = %d, want 303; body: %s", rec.Code, rec.Body.String())
+	}
+
+	var wf v1alpha1.Workflow
+	if err := s.k8sClient.Get(context.Background(), client.ObjectKey{Namespace: "harmostes", Name: "canvas-compile"}, &wf); err != nil {
+		t.Fatalf("created CR not found: %v", err)
+	}
+	gs := graph.CompileWorkflow(&wf)
+	if len(gs.Nodes) != 3 {
+		t.Fatalf("compiled graph nodes = %d (%v), want 3 (prepare, agent, deploy)", len(gs.Nodes), gs.Nodes)
+	}
+	wantIDs := []string{"prepare", "agent", "deploy"}
+	for i, id := range wantIDs {
+		if gs.Nodes[i].ID != id {
+			t.Errorf("node %d ID = %q, want %q", i, gs.Nodes[i].ID, id)
+		}
+	}
+	wantEdges := map[string]bool{"prepare→agent": true, "agent→deploy": true}
+	for _, e := range gs.Edges {
+		if !wantEdges[e.From+"→"+e.To] {
+			t.Errorf("unexpected edge %s→%s", e.From, e.To)
+		}
+	}
+	if len(gs.Edges) != 2 {
+		t.Errorf("compiled graph edges = %d, want 2 (prepare→agent, agent→deploy)", len(gs.Edges))
+	}
+}
+
+// specShapeDoc builds the canvas editor's template-shaped document for tests:
+// exactly the WorkflowTemplateSpec's prepare/agent/deploy fields (#1087).
+func specShapeDoc() string {
+	return `{"prepare":{"plugin":{"name":"wiki-fetch","configMap":"harmostes-wiki"},"detect":"always"},` +
+		`"agent":{"model":"litellm/test/fixture-reviewer","skill":"/skills/wiki/SKILL.md",` +
+		`"tools":["read","bash"],"gate":{"plugin":{"name":"wiki-lint","configMap":"harmostes-wiki"}},"maxFixes":2},` +
+		`"deploy":{"plugin":{"name":"wiki-push","configMap":"harmostes-wiki"}}}`
 }
 
 // TestWorkflowCreate_CrossOriginRejected pins the CSRF guard: browsers send

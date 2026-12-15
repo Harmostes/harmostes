@@ -7,6 +7,7 @@ import (
 	sigsyaml "sigs.k8s.io/yaml"
 
 	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
+	"github.com/Harmostes/harmostes/internal/graph"
 )
 
 // The surgical values edit is the bridge's heart: everything except the one
@@ -364,6 +365,45 @@ func TestSpecPatches_Rejections(t *testing.T) {
 	if _, err := applySpecPatches(fixtureValuesFile, []string{"workflowTemplates", "pr-review"},
 		[]specPatch{{op: "set", path: []string{"agent", "deep", "leaf"}, value: 1}}); err == nil {
 		t.Error("missing intermediate mapping accepted")
+	}
+}
+
+// TestSkeletonTemplateDocument_ParsesAndCompiles pins the new-file
+// skeleton (#1087): the canonical document shape (identity + spec, no
+// status), the requested name interpolated into metadata.name, and a spec
+// that COMPILES — run through the one compiler every projection speaks, so
+// a skeleton can never drift into something the pipeline rejects.
+func TestSkeletonTemplateDocument_ParsesAndCompiles(t *testing.T) {
+	var doc templateDocument
+	if err := sigsyaml.Unmarshal([]byte(new(Server).skeletonTemplateDocument("fresh-template")), &doc); err != nil {
+		t.Fatalf("skeleton does not decode through the typed shape: %v", err)
+	}
+	if doc.Kind != "WorkflowTemplate" || doc.APIVersion != v1alpha1.SchemeGroupVersion.Identifier() {
+		t.Errorf("skeleton identity = %s/%s, want WorkflowTemplate/%s", doc.APIVersion, doc.Kind, v1alpha1.SchemeGroupVersion.Identifier())
+	}
+	if doc.Metadata.Name != "fresh-template" {
+		t.Errorf("skeleton name = %q, want the requested name", doc.Metadata.Name)
+	}
+
+	graphSpec := graph.CompileTemplate(&v1alpha1.WorkflowTemplate{Spec: doc.Spec})
+	if len(graphSpec.Nodes) != 3 {
+		t.Fatalf("skeleton compiles to %d nodes, want prepare+agent+deploy", len(graphSpec.Nodes))
+	}
+	if got := graphSpec.Nodes[0].ID; got != "prepare" {
+		t.Errorf("first node = %q, want prepare", got)
+	}
+	wantEdges := map[string]bool{"prepare→agent": false, "agent→deploy": false}
+	for _, e := range graphSpec.Edges {
+		key := e.From + "→" + e.To
+		if _, ok := wantEdges[key]; !ok {
+			t.Errorf("unexpected skeleton edge %s", key)
+		}
+		wantEdges[key] = true
+	}
+	for key, seen := range wantEdges {
+		if !seen {
+			t.Errorf("skeleton graph lacks edge %s", key)
+		}
 	}
 }
 

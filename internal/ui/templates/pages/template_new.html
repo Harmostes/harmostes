@@ -1,0 +1,161 @@
+{{define "pages/template_new.html"}}
+{{- /* template_new.html — the new-file authoring page (#1087 slice 5b):
+      a skeleton WorkflowTemplate document in an EDITABLE code island, the
+      canvas projection beside it, a stage palette whose every control is a
+      document mutation, an in-page inspector (canvas card click focuses it —
+      no ?node= navigation, which would destroy the unsaved document), a
+      throwaway-CR test loop, and the propose gate. The island is the single
+      truth; nothing here touches a template CR. */ -}}
+{{$d := .}}
+<div class="page-content">
+	<!-- Header -->
+	<header class="tpl-detail-header">
+		<div class="tpl-detail-header-main">
+			<a href="/templates" class="tpl-back">◂ Templates</a>
+			<h2 class="tpl-detail-name">New template</h2>
+		</div>
+	</header>
+	<p class="tpl-detail-desc">Author a WorkflowTemplate: name it, shape its pipeline, test it as a throwaway workflow on the cluster, then propose it to the template source as an MR. The document lives in this page until you propose — nothing writes a template CR.</p>
+
+	<!-- Identity: the name drives metadata.name in the document (the island
+	     is the one truth — this input is a document mutation like every other
+	     control here). DNS-label validated client-side; an invalid name clears
+	     metadata.name so a broken name can never ride a propose or test run. -->
+	<section class="tpl-section">
+		<h3 class="tpl-section-heading">Identity</h3>
+		<label class="wf-new-field">
+			<span>Name <span class="ds-text-muted">lowercase alphanumeric + hyphens (dns label), max 63</span></span>
+			<input type="text" data-testid="new-name" spellcheck="false" autocomplete="off" maxlength="63" placeholder="my-review-template">
+		</label>
+		<label class="wf-new-field">
+			<span>Description</span>
+			<input type="text" data-testid="new-description" placeholder="what this pipeline does">
+		</label>
+		<span class="inspector-status" data-testid="new-name-status" role="status"></span>
+	</section>
+
+	<!-- Workflow Code island — EDITABLE (no data-readonly: the authoring
+	     difference from the detail page). Same mount stack, same schema key;
+	     the canvas⇄code toggle and projection glue live in canvas-glue.js,
+	     the page's own behavior in new-template-glue.js. -->
+	<section class="tpl-section">
+		<h3 class="tpl-section-heading">Workflow Code
+			<span class="view-toggle" data-testid="view-toggle" role="group" aria-label="Document view">
+				<button type="button" class="view-toggle-btn view-toggle--on" data-testid="view-toggle-code" data-view-toggle="code" aria-pressed="true">Code</button>
+				<button type="button" class="view-toggle-btn" data-testid="view-toggle-canvas" data-view-toggle="canvas" aria-pressed="false">Canvas</button>
+			</span>
+		</h3>
+		<link rel="stylesheet" href="/static/vendor/code-island/code-island.css?v={{assetVersion}}">
+		<link rel="stylesheet" href="/static/vendor/canvas-island/canvas-island.css?v={{assetVersion}}">
+		<div id="code-island" class="code-island" data-testid="code-island" data-island-state="loading"></div>
+		<!-- The canvas projection. The id is #canvas-island — canvas-glue.js's
+		     mount point, so it owns the toggle, theme, diagnostics and the
+		     canonical projectDocument here exactly as on the detail page; the
+		     testid stays page-specific so specs can tell the two canvases
+		     apart. Its card click is re-armed in-page by new-template-glue.js:
+		     canvas-glue's own handler navigates to ?node=, which would destroy
+		     the unsaved document. -->
+		<div id="canvas-island" class="canvas-island" data-testid="canvas-island-new" data-island-state="loading" hidden></div>
+		<template id="code-island-source">{{.Document}}</template>
+		<script defer src="/static/vendor/code-island/code-island.js?v={{assetVersion}}"></script>
+		<script defer src="/static/js/code-island-glue.js?v={{assetVersion}}"></script>
+		<script defer src="/static/vendor/canvas-island/canvas-island.js?v={{assetVersion}}"></script>
+		<script defer src="/static/js/canvas-glue.js?v={{assetVersion}}"></script>
+		<script defer src="/static/js/new-template-glue.js?v={{assetVersion}}"></script>
+		<script>
+			document.addEventListener('DOMContentLoaded', function () {
+				var el = document.getElementById('code-island');
+				if (!el || !window.harmostesMountCodeIsland) return;
+				var src = document.getElementById('code-island-source');
+				harmostesMountCodeIsland(el, src.content.textContent.trim() + '\n',
+					'new-template.yaml', 'workflowtemplate', 'harmostes://workflowtemplate');
+			});
+		</script>
+	</section>
+
+	<!-- Stage palette: prepare / agent / deploy cards. Every control is a
+	     document mutation (getText → parseYAML → mutate → stringifyYAML →
+	     setText); the projection re-derives from the island, never from
+	     local state. The vocabulary select renders only when the server
+	     embedded one; otherwise the honest free-text input. -->
+	<section class="tpl-section" data-testid="palette">
+		<h3 class="tpl-section-heading">Stages</h3>
+		<p class="ds-empty-text">Every control mutates the Workflow Code document — the canvas re-projects; nothing is staged apart from the document.</p>
+		{{- /* The vocabulary element renders only when the server embedded
+		     one — its absence IS the honest "no vocabulary" state, the
+		     free-text pickers stay. */ -}}
+		{{- if .PluginsJSON}}<script type="application/json" data-testid="palette-vocabulary">{{.PluginsJSON}}</script>{{- end}}
+		<div class="tpl-features-grid">
+			<section class="tpl-feature-panel">
+				<h3 class="tpl-feature-heading">Prepare</h3>
+				<label class="wf-new-field inspector-field">
+					<span>Plugin</span>
+					<input type="text" data-testid="palette-prepare-plugin" spellcheck="false" autocomplete="off">
+				</label>
+			</section>
+			<section class="tpl-feature-panel">
+				<h3 class="tpl-feature-heading">Agent</h3>
+				<label class="wf-new-field inspector-field">
+					<span>Stage <span class="ds-text-muted">off removes the agent (and its gate) from the document</span></span>
+					<input type="checkbox" data-testid="agent-toggle" checked>
+				</label>
+				<label class="wf-new-field inspector-field">
+					<span>Gate plugin</span>
+					<input type="text" data-testid="palette-agent-plugin" spellcheck="false" autocomplete="off">
+				</label>
+			</section>
+			<section class="tpl-feature-panel">
+				<h3 class="tpl-feature-heading">Deploy</h3>
+				<label class="wf-new-field inspector-field">
+					<span>Plugin</span>
+					<input type="text" data-testid="palette-deploy-plugin" spellcheck="false" autocomplete="off">
+				</label>
+			</section>
+		</div>
+	</section>
+
+	<!-- Node inspector, IN-PAGE (#1087 slice 5b): a canvas card click focuses
+	     this panel — scroll + highlight + populate. The detail page navigates
+	     to ?node= for this; here that would destroy the unsaved document.
+	     Apply posts {document, edits} to the stateless /api/inspect transform
+	     and writes out.document back into the island — same seam as the
+	     detail page's inspector. -->
+	<section class="tpl-section tpl-inspector" data-testid="inspector-new">
+		<h3 class="tpl-section-heading">Inspector <span class="chip chip--neutral" data-testid="inspector-new-node">—</span></h3>
+		<p class="ds-empty-text" data-testid="inspector-new-empty">Click a canvas card to inspect that stage's parameters.</p>
+		<form id="inspector-new-form" data-testid="inspector-new-form" hidden>
+			<div data-testid="inspector-new-fields"></div>
+			<button type="submit" class="ds-button ds-button--primary" data-testid="inspector-apply">Apply to document</button>
+			<span class="inspector-status" data-testid="inspector-status" role="status"></span>
+		</form>
+	</section>
+
+	<!-- Test loop (#1087 canvas throwaway CR): builds test-&lt;name> from the
+	     CURRENT document, creates it disabled (POST /workflows specShape),
+	     arms it, triggers once, and links the run. NO auto-delete in 5b —
+	     the CR is owner-stamped and labelled canvas-test; removal is one
+	     POST away on the workflow's detail page. -->
+	<section class="tpl-section" data-testid="test-loop">
+		<h3 class="tpl-section-heading">Test on cluster</h3>
+		<p class="ds-empty-text">Creates workflow <code>test-&lt;name></code> from this document — created paused, then armed and triggered once. It is never deleted automatically: remove it from the workflow's detail page when done.</p>
+		<button type="button" class="ds-button ds-button--primary" data-testid="test-run">Test on cluster</button>
+		<span class="inspector-status" data-testid="test-status" role="status"></span>
+		<a class="propose-link" data-testid="test-link" hidden></a>
+		<span class="inspector-status" data-testid="test-error" role="status"></span>
+	</section>
+
+	{{- if $d.ProposeLabel}}
+	<!-- Propose (#1087 slice 5b / #420 bridge): the island's document becomes
+	     an MR against the environment's template source. Gated client-side on
+	     a valid name + the island's schema verdict; a 409 (the file already
+	     exists on the source, or a branch collision) surfaces verbatim. -->
+	<section class="propose-panel" data-testid="propose-new" aria-label="Propose new template">
+		<h2>Propose</h2>
+		<p class="propose-source" data-testid="propose-new-source">Source of truth: <code>{{$d.ProposeLabel}}</code></p>
+		<button type="button" class="ds-button ds-button--primary" data-testid="propose-new-button">Propose via MR</button>
+		<span class="inspector-status" data-testid="propose-new-status" role="status"></span>
+		<a class="propose-link" data-testid="propose-new-link" hidden></a>
+	</section>
+	{{- end}}
+</div>
+{{end}}

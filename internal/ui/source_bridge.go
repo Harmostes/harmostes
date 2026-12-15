@@ -416,6 +416,14 @@ type forgeClient interface {
 	openMR(ctx context.Context, branch, title, body string) (string, error)
 }
 
+// forgeMissing reports whether a getFile error is the file's ABSENCE (both
+// clients embed the REST status in their error text) rather than a transport
+// failure. The new-file uniqueness probe (#1087) leans on it: "absent" may
+// proceed, a dead forge must never read as an unused name.
+func forgeMissing(err error) bool {
+	return err != nil && strings.Contains(err.Error(), ": 404 ")
+}
+
 func (s *Server) forgeFor(ts *TemplateSource, token string) forgeClient {
 	switch ts.Host {
 	case "gitlab":
