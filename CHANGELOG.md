@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.16](https://github.com/Harmostes/harmostes/compare/v1.12.15...v1.12.16) (2026-12-15)
+
+
+### Features
+
+* knowledge store volume — chart block, worker-pool env, render contract (KS-3) ([#1088](https://github.com/Harmostes/harmostes/issues/1088)) ([3807836](https://github.com/Harmostes/harmostes/commit/380783623a16576aff3a97243fc20304d187f396))
+
 ## [1.12.15](https://github.com/Harmostes/harmostes/compare/v1.12.14...v1.12.15) (2026-12-14)
 
 
