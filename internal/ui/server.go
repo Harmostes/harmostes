@@ -304,6 +304,8 @@ func (s *Server) Routes() http.Handler {
 	pages.HandleFunc("GET /templates/{name}", s.handleTemplateDetail)
 	pages.HandleFunc("GET /templates/{name}/revisions", s.handleTemplateRevisions)
 	pages.HandleFunc("POST /templates/{name}/propose", s.handleTemplatePropose)
+	pages.HandleFunc("GET /templates/{name}/source-files", s.handleTemplateSourceFiles)
+	pages.HandleFunc("GET /templates/{name}/source-file", s.handleTemplateSourceFile)
 	pages.HandleFunc("GET /workflows/{name}", s.handleWorkflowDetail)
 	pages.HandleFunc("GET /workflows/{name}/runs/{job}", s.handleWorkflowRunRedirect)
 

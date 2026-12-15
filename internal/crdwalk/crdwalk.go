@@ -503,9 +503,9 @@ type SchemaLeaf struct {
 // paired with the Go type that must hold them (nil-typed recursion runs
 // schema-only). It is the generator for the UI typed round-trip guard
 // (#710): a document carrying every declared leaf must survive
-// templateDocument → spliceTemplateIntoValues, because CheckReverse
+// templateDocument → specDiff/applySpecPatches, because CheckReverse
 // guarantees the Go side can hold each of them. Zero-valued probes are
-// skipped: the splice prunes zero leaves by design (pruneEmpty), so they
+// skipped: normalization prunes zero leaves by design (pruneSparse), so they
 // cannot survive ANY round-trip and are a different class entirely.
 func SchemaLeaves(root reflect.Type, node map[string]interface{}) []SchemaLeaf {
 	leaves := []SchemaLeaf{}

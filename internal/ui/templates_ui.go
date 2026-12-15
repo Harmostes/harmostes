@@ -64,6 +64,7 @@ type templateDetailView struct {
 	Inspect     []inspectFieldView
 	Historical  bool           // viewing a non-head revision (inspector disabled)
 	Propose     *sourceSummary // configured git source (#420); nil = propose surface absent
+	HasSource   bool           // the CR itself declares spec.source (#1077 slice 3b: the payload drawer's gate — the env transport source keeps Propose non-nil, but no CR source means no repo to draw from)
 	MayWrite    bool           // gates the propose panel (the inspector fields gate themselves)
 }
 
@@ -257,7 +258,8 @@ func (s *Server) handleTemplateDetail(w http.ResponseWriter, r *http.Request) {
 			}
 			return sourceSummaryOf(ts)
 		}(),
-		MayWrite: s.mayWrite(identityFromContext(r.Context())),
+		HasSource: spec.Source != nil,
+		MayWrite:  s.mayWrite(identityFromContext(r.Context())),
 	}
 	s.render(w, r, "pages/template_detail.html", data)
 }

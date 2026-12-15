@@ -1,0 +1,17 @@
+{
+  "name": "harmostes-canvas-island",
+  "private": true,
+  "description": "Pinned build environment for the Template Canvas island bundle (ADR-0012 canvas amendment, #1077 slice 2). The output in internal/ui/static/vendor/canvas-island/ is COMMITTED — regular development and CI never build JavaScript; this directory exists only to regenerate the artifact on version bumps (build.sh), reviewed like any other diff.",
+  "type": "module",
+  "scripts": {
+    "build": "bash build.sh"
+  },
+  "devDependencies": {
+    "@dagrejs/dagre": "1.1.4",
+    "@xyflow/react": "12.3.6",
+    "esbuild": "0.24.2",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "yaml": "2.6.1"
+  }
+}

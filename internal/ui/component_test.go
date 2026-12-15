@@ -695,6 +695,59 @@ func TestComponent_TemplateDetail_CodeIslandScaffold(t *testing.T) {
 	}
 }
 
+// The Template Canvas scaffold (ADR-0012 canvas amendment, #1077 slice 2):
+// the page ships the projection surface — toggle pair, hidden mount with
+// the same island-state contract as the code island, the committed bundle
+// and its glue. Chromium proves the rendering (canvas spec); here we pin
+// that everything the glue needs ships on the page.
+func TestComponent_TemplateDetail_CanvasScaffold(t *testing.T) {
+	ts := newFixtureServer(t)
+	doc := getAsFixtureUser(t, ts, "/templates/pr-review")
+
+	canvas := testIDSelection(t, doc, "canvas-island")
+	if canvas.Length() != 1 {
+		t.Fatal("canvas mount must exist on template detail")
+	}
+	if _, hidden := canvas.Attr("hidden"); !hidden {
+		t.Error("canvas pane must ship hidden — Code is the default projection")
+	}
+	if st, _ := canvas.Attr("data-island-state"); st != "loading" {
+		t.Errorf("canvas island-state = %q, want loading (flips to ready on mount)", st)
+	}
+
+	toggles := doc.Find("[data-view-toggle]")
+	if toggles.Length() != 2 {
+		t.Fatalf("view toggle buttons = %d, want 2 (code + canvas)", toggles.Length())
+	}
+	codeBtn, _ := doc.Find("[data-view-toggle='code']").Attr("aria-pressed")
+	if codeBtn != "true" {
+		t.Error("code toggle must start pressed (the default projection)")
+	}
+	canvasBtn, _ := doc.Find("[data-view-toggle='canvas']").Attr("aria-pressed")
+	if canvasBtn != "false" {
+		t.Error("canvas toggle must start unpressed")
+	}
+
+	if n := doc.Find("script[src*='vendor/canvas-island']").Length(); n != 1 {
+		t.Errorf("canvas bundle scripts = %d, want 1", n)
+	}
+	if n := doc.Find("script[src*='canvas-glue']").Length(); n != 1 {
+		t.Errorf("canvas glue scripts = %d, want 1", n)
+	}
+	if n := doc.Find("link[href*='vendor/canvas-island']").Length(); n != 1 {
+		t.Errorf("canvas stylesheet links = %d, want 1", n)
+	}
+
+	// Slice 4 wires the schema verdict into the page: the propose gate and
+	// the canvas diagnostics chip both read the island's markers(). The
+	// gate ships with the page's inline script (the chip's rendering lives
+	// in canvas-glue.js); Chromium proves the behavior (canvas spec).
+	inline := doc.Find("script:not([src])").Text()
+	if !strings.Contains(inline, "markers") {
+		t.Error("inline scripts must mention markers (propose schema-gate wiring)")
+	}
+}
+
 // #538: the template library is a table (principle 1) with the instance
 // count per template and the creation CTA; the workflows catalog groups
 // speak template vocabulary with the gate demoted to meta.

@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	sigsyaml "sigs.k8s.io/yaml"
+
 	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
 )
 
@@ -65,140 +67,303 @@ tasks:
 // lines, padded inline comments, flow mappings, and block scalars included
 // (a yaml.v3 tree re-marshal is lossy for all of these; caught live on
 // harmostes-dev where the first proposal reformatted the whole file).
-func TestSpliceTemplateIntoValues_ReplacesOnlyTheTarget(t *testing.T) {
-	newSpec := v1alpha1.WorkflowTemplateSpec{}
-	newSpec.Description = "PR review (edited)"
-	newSpec.Agent.Model = "llama3:8b"
-	newSpec.Agent.MaxFixes = 3
+// entryLinesOf locates one template entry's line span in a values file
+// (test helper: the guard asserts changed lines fall INSIDE the span).
+func entryLinesOf(t *testing.T, raw, key string) (int, int) {
+	t.Helper()
+	lines := strings.Split(raw, "\n")
+	start, end := -1, len(lines)
+	for i, l := range lines {
+		if start < 0 && strings.HasPrefix(l, "  "+key+":") {
+			start = i
+			continue
+		}
+		if start >= 0 && strings.TrimSpace(l) != "" && strings.HasPrefix(l, "  ") && !strings.HasPrefix(l, "   ") {
+			end = i // the next sibling entry at the mapping's own indent
+			break
+		}
+	}
+	if start < 0 {
+		t.Fatalf("entry %q not found in fixture", key)
+	}
+	return start, end
+}
 
-	out, oldSpec, newSpecText, err := spliceTemplateIntoValues(fixtureValuesFile, "workflowTemplates", "pr-review", newSpec)
+// TestSpecPatches_ReplacesOnlyTheTarget pins the patch guarantee: the
+// lines that change are exactly the patched entry's — header comments,
+// sibling templates, padded inline comments, flow mappings and block
+// scalars survive byte-for-byte (a tree re-marshal is lossy for all of
+// these; caught live on harmostes-dev, #420).
+func TestSpecPatches_ReplacesOnlyTheTarget(t *testing.T) {
+	current, err := currentValuesSpec(fixtureValuesFile, "workflowTemplates", "pr-review")
 	if err != nil {
-		t.Fatalf("splice: %v", err)
+		t.Fatalf("extract current: %v", err)
 	}
-
-	// The edit landed inside the entry.
-	if !strings.Contains(out, "llama3:8b") || strings.Contains(out, "mistral-small-latest") {
-		t.Error("the entry was not replaced")
+	proposed := current
+	proposed.Description = "PR review (edited)"
+	patches := specDiff(current, proposed)
+	if len(patches) != 1 || patches[0].path[0] != "description" {
+		t.Fatalf("diff = %+v, want exactly the description path", patches)
 	}
-	if !strings.Contains(newSpecText, "llama3:8b") || strings.Contains(newSpecText, `"""`) {
-		t.Errorf("new canonical spec wrong or noisy: %q", newSpecText)
+	updated, err := applySpecPatches(fixtureValuesFile, []string{"workflowTemplates", "pr-review"}, patches)
+	if err != nil {
+		t.Fatalf("apply: %v", err)
 	}
-	if !strings.Contains(oldSpec, "mistral-small-latest") {
-		t.Errorf("old canonical spec = %q, want the committed model", oldSpec)
-	}
-
-	// BYTE-IDENTITY of untouched regions: every line before the entry and
-	// every line from the next entry on must be unchanged. Assert the
-	// strongest form available: the untouched features appear EXACTLY as
-	// in the source (same spacing, same blank lines, same block scalar).
-	untouched := []string{
+	for _, want := range []string{
 		"# Chart values — the archetype registry the UI discovers.",
-		"  controller: ghcr.io/tibrezus/harmostes-controller:0.6.0   # padded inline comment",
-		"    requests: { cpu: 100m, memory: 128Mi }",
-		"  # Documentation sync — carefully worded comment that must survive.",
-		"  # ROLLED BACK 01:5x — diagnosed: mtplx speed STALLS on long contexts.",
-		"  fork-maintenance:",
-		"      skill: /skills/fork/SKILL.md",
-		"tasks:",
-		"  arch-sync.txt: |",
-		"    You are working in a wiki repository (your current directory).",
-		"",
-		"    These are DETERMINISTIC. Do NOT modify them.",
-	}
-	for _, want := range untouched {
-		if !strings.Contains(out, want) {
-			t.Errorf("untouched region lost or reformatted: %q", want)
-		}
-	}
-	// yaml.v3 re-marshal damage markers must NOT appear.
-	for _, damage := range []string{
-		"{cpu: 100m}",                      // flow-map spacing normalized
-		"arch-sync.txt: \"You are working", // block scalar collapsed to a quoted string
-		"0.6.0 # padded",                   // comment padding squeezed
+		"ghcr.io/tibrezus/harmostes-controller:0.6.0   # padded inline comment",
+		"requests: { cpu: 100m, memory: 128Mi }",
+		"Documentation sync",
+		"# ROLLED BACK 01:5x — diagnosed: mtplx speed STALLS on long contexts.",
+		"Fork sync",
+		"git add -A && git commit -m 'docs(arch-sync): <project>'",
+		"PR review (edited)",
 	} {
-		if strings.Contains(out, damage) {
-			t.Errorf("untouched region was reformatted: %q appeared", damage)
+		if !strings.Contains(updated, want) {
+			t.Errorf("content lost:\n%q\nnot in:\n%s", want, updated)
 		}
 	}
-	// Structural sanity: the new entry sits between wiki-lint and
-	// fork-maintenance, properly indented under workflowTemplates.
-	wikiIdx := strings.Index(out, "  wiki-lint:")
-	prIdx := strings.Index(out, "  pr-review:")
-	forkIdx := strings.Index(out, "  fork-maintenance:")
-	if wikiIdx < 0 || wikiIdx >= prIdx || prIdx >= forkIdx {
-		t.Errorf("entry ordering broken: wiki@%d pr@%d fork@%d", wikiIdx, prIdx, forkIdx)
+	// The untouched neighbouring entries are byte-identical.
+	_, wlEnd := entryLinesOf(t, fixtureValuesFile, "wiki-lint")
+	fmStart, _ := entryLinesOf(t, fixtureValuesFile, "fork-maintenance")
+	orig := strings.Split(fixtureValuesFile, "\n")
+	newLines := strings.Split(updated, "\n")
+	if strings.Join(orig[:wlEnd], "\n") != strings.Join(newLines[:wlEnd], "\n") {
+		t.Error("lines before the edited entry changed")
 	}
-	if !strings.Contains(out, "  pr-review:\n    agent:") {
-		t.Errorf("new entry not at the file's 2-space entry indent:\n%s", out)
+	if strings.Join(orig[fmStart:], "\n") != strings.Join(newLines[fmStart:], "\n") {
+		t.Error("lines after the edited entry changed")
 	}
 }
 
-// Entry-internal comments survive the canonical rewrite (#458): keyed by
-// structural path, re-attached to the surviving keys — above the key and on
-// the key's line. A comment on a key the edit REMOVED goes with the key.
-func TestSpliceTemplateIntoValues_PreservesEntryComments(t *testing.T) {
-	newSpec := v1alpha1.WorkflowTemplateSpec{}
-	newSpec.Description = "PR review (edited)"
-	newSpec.Agent.Model = "llama3:8b"
-	newSpec.Agent.MaxFixes = 3 // survives, keeps its inline comment
-	// newSpec.Agent.Gate stays zero → pruned → its comments are dropped.
-
-	out, _, newSpecText, err := spliceTemplateIntoValues(fixtureValuesFile, "workflowTemplates", "pr-review", newSpec)
+// TestSpecPatches_MinimalDiff is THE #1077 guard: a one-field edit changes
+// exactly one line, inside the edited entry — the whole-spec rewrite's
+// reorder noise (live on templates#3) cannot come back silently.
+func TestSpecPatches_MinimalDiff(t *testing.T) {
+	current, err := currentValuesSpec(fixtureValuesFile, "workflowTemplates", "pr-review")
 	if err != nil {
-		t.Fatalf("splice: %v", err)
+		t.Fatalf("extract current: %v", err)
 	}
-
-	// HeadComment above a surviving key, at entry-relative indent.
-	if !strings.Contains(out, "      # speed-primary: chosen after the mtplx stall diagnosis (#420)\n      model: llama3:8b") {
-		t.Errorf("head comment above the surviving key lost or misplaced:\n%s", out)
-	}
-	// LineComment rides the surviving key.
-	if !strings.Contains(out, "maxFixes: 3 # keep low — review latency SLO") {
-		t.Errorf("line comment not re-attached: %s", out)
-	}
-	// The pruned key and its comments are both gone.
-	if strings.Contains(out, "gate:") || strings.Contains(out, "verdict poster") {
-		t.Errorf("pruned key or its comment survived:\n%s", out)
-	}
-	// The canonical spec text returned for the MR body stays comment-free.
-	if strings.Contains(newSpecText, "#") {
-		t.Errorf("newSpecYAML must stay comment-free (no-op contract): %q", newSpecText)
-	}
-}
-
-// A semantically identical spec on a comment-rich entry is still a no-op:
-// the no-op comparison runs on comment-free canonical text, so restoring
-// comments in place cannot manufacture an MR (handler-tier pin in
-// propose_component_test.go).
-func TestSpliceTemplateIntoValues_NoOpStaysCommentFree(t *testing.T) {
-	var oldSpec v1alpha1.WorkflowTemplateSpec
-	oldSpec.Description = "PR review"
-	oldSpec.Agent.Model = "mistral-small-latest"
-	oldSpec.Agent.MaxFixes = 1
-	oldSpec.Agent.Gate.Plugin.Name = "pr-review"
-
-	_, oldText, newText, err := spliceTemplateIntoValues(fixtureValuesFile, "workflowTemplates", "pr-review", oldSpec)
+	proposed := current
+	proposed.Agent.MaxFixes = 3
+	updated, err := applySpecPatches(fixtureValuesFile, []string{"workflowTemplates", "pr-review"},
+		specDiff(current, proposed))
 	if err != nil {
-		t.Fatalf("splice: %v", err)
+		t.Fatalf("apply: %v", err)
 	}
-	if oldText != newText {
-		t.Errorf("identical specs must produce identical canonical text:\nold=%q\nnew=%q", oldText, newText)
+	start, end := entryLinesOf(t, fixtureValuesFile, "pr-review")
+	forkStart, _ := entryLinesOf(t, fixtureValuesFile, "fork-maintenance")
+	_ = end
+	orig, got := strings.Split(fixtureValuesFile, "\n"), strings.Split(updated, "\n")
+	if len(orig) != len(got) {
+		t.Fatalf("line count changed: %d → %d (a minimal patch never reflows the file)", len(orig), len(got))
+	}
+	changed := []int{}
+	for i := range orig {
+		if orig[i] != got[i] {
+			changed = append(changed, i)
+		}
+	}
+	if len(changed) != 1 {
+		t.Fatalf("a one-field edit changed %d lines (%v), want exactly 1:\n%s", len(changed), changed, updated)
+	}
+	if changed[0] < start || changed[0] >= forkStart {
+		t.Errorf("changed line %d is outside the pr-review entry [%d,%d)", changed[0], start, forkStart)
+	}
+	if !strings.Contains(got[changed[0]], "maxFixes: 3") {
+		t.Errorf("the changed line is not the maxFixes line: %q", got[changed[0]])
 	}
 }
 
-func TestSpliceTemplateIntoValues_Rejections(t *testing.T) {
-	spec := v1alpha1.WorkflowTemplateSpec{}
-	if _, _, _, err := spliceTemplateIntoValues(fixtureValuesFile, "workflowTemplates", "ghost", spec); err == nil {
-		t.Error("unknown template: want drift error")
+// TestSpecPatches_PreserveEntryComments: comments are KEY-scoped — an
+// entry's internal commentary and its line comments ride value changes.
+func TestSpecPatches_PreserveEntryComments(t *testing.T) {
+	current, err := currentValuesSpec(fixtureValuesFile, "workflowTemplates", "pr-review")
+	if err != nil {
+		t.Fatalf("extract current: %v", err)
 	}
-	if _, _, _, err := spliceTemplateIntoValues(fixtureValuesFile, "otherKey", "pr-review", spec); err == nil {
-		t.Error("missing values key: want error")
+	proposed := current
+	proposed.Agent.Model = "litellm/strata/anthropic/q2_0"
+	updated, err := applySpecPatches(fixtureValuesFile, []string{"workflowTemplates", "pr-review"},
+		specDiff(current, proposed))
+	if err != nil {
+		t.Fatalf("apply: %v", err)
 	}
-	if _, _, _, err := spliceTemplateIntoValues("not: [valid", "workflowTemplates", "pr-review", spec); err == nil {
-		t.Error("broken source file: want error")
+	for _, want := range []string{
+		"# speed-primary: chosen after the mtplx stall diagnosis (#420)",
+		"# keep low — review latency SLO",
+		"# verdict poster",
+	} {
+		if n := strings.Count(updated, want); n != 1 {
+			t.Errorf("comment %q appears %d times, want exactly 1:\n%s", want, n, updated)
+		}
 	}
-	if _, _, _, err := spliceTemplateIntoValues("- a\n- b\n", "workflowTemplates", "pr-review", spec); err == nil {
-		t.Error("non-mapping source: want error")
+	if !strings.Contains(updated, "q2_0") {
+		t.Error("the proposed model did not land")
+	}
+}
+
+// TestSpecPatches_NoOpIsAnEmptyPatchSet: the semantic no-op refusal is the
+// empty patch set — a formatting-only document produces zero patches.
+func TestSpecPatches_NoOpIsAnEmptyPatchSet(t *testing.T) {
+	current, err := currentValuesSpec(fixtureValuesFile, "workflowTemplates", "pr-review")
+	if err != nil {
+		t.Fatalf("extract current: %v", err)
+	}
+	if patches := specDiff(current, current); len(patches) != 0 {
+		t.Fatalf("identical specs produced %d patches", len(patches))
+	}
+}
+
+// TestSpecPatches_DeliberateEmptyMarkerSurvives: `model: ""` in a file is
+// an intentional marker (the monorepo files carry it). Normalization
+// drops empty strings, so no patch ever fires on it — the line survives
+// untouched (the whole-splice rewrite used to erase it).
+func TestSpecPatches_DeliberateEmptyMarkerSurvives(t *testing.T) {
+	raw := `apiVersion: harmostes.dev/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: pr-review
+spec:
+  agent:
+    model: ""
+    skill: /skills/pr-review/SKILL.md
+`
+	var current templateDocument
+	if err := sigsyaml.Unmarshal([]byte(raw), &current); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	proposed := current.Spec
+	patches := specDiff(current.Spec, proposed)
+	if len(patches) != 0 {
+		t.Fatalf("the empty marker produced patches (%+v) — it would be erased", patches)
+	}
+	updated, err := applySpecPatches(raw, []string{"spec"}, patches)
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if !strings.Contains(updated, `model: ""`) {
+		t.Error("the deliberate empty marker was touched")
+	}
+}
+
+// TestSpecPatches_AppendRemoveReplace covers the structural shapes: a new
+// field appends at the mapping's end (in the file's own indent), a removed
+// field's span (and its comment) disappear, and a scalar→map replacement
+// swaps one line for a block.
+func TestSpecPatches_AppendRemoveReplace(t *testing.T) {
+	raw := `apiVersion: harmostes.dev/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: t
+spec:
+  description: old
+  # the agent block
+  agent:
+    model: m # inline
+  deploy:
+    plugin:
+      name: noop
+`
+	var current templateDocument
+	if err := sigsyaml.Unmarshal([]byte(raw), &current); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	proposed := current.Spec
+	proposed.Description = "new"
+	proposed.Prepare = v1alpha1.PrepareSpec{Plugin: v1alpha1.PluginRef{Name: "workspace"}} // append
+	proposed.Deploy = v1alpha1.DeploySpec{}                                                // remove
+	proposed.Agent.Model = ""                                                              // remove (inline comment goes with it)
+	updated, err := applySpecPatches(raw, []string{"spec"}, specDiff(current.Spec, proposed))
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if !strings.Contains(updated, "description: new") || strings.Contains(updated, "description: old") {
+		t.Errorf("description not replaced:\n%s", updated)
+	}
+	if strings.Contains(updated, "deploy") || strings.Contains(updated, "noop") {
+		t.Errorf("removed deploy survived:\n%s", updated)
+	}
+	if strings.Contains(updated, "model: m") || strings.Contains(updated, "# inline") {
+		t.Errorf("removed model (and its line comment) survived:\n%s", updated)
+	}
+	if !strings.Contains(updated, "# the agent block") {
+		t.Error("the agent key's head comment was dropped")
+	}
+	if !strings.Contains(updated, "name: workspace") {
+		t.Errorf("the appended prepare block did not land:\n%s", updated)
+	}
+	var after templateDocument
+	if err := sigsyaml.Unmarshal([]byte(updated), &after); err != nil {
+		t.Fatalf("patched file no longer decodes: %v\n%s", err, updated)
+	}
+	if after.Spec.Prepare.Plugin.Name != "workspace" || after.Spec.Deploy.Plugin.Name != "" {
+		t.Fatalf("patched document drifted: %+v", after)
+	}
+}
+
+// TestSpecPatches_SiblingPathsAreDistinct pins the slice-aliasing class:
+// sibling leaves at the same level must emit DISTINCT patch paths — a
+// shared backing array collapsed five plugin leaves onto "...timeout"
+// (each patch then re-wrote the same entry; the rest vanished).
+func TestSpecPatches_SiblingPathsAreDistinct(t *testing.T) {
+	var current v1alpha1.WorkflowTemplateSpec
+	current.Agent.Gate.Plugin.Name = "pr-review"
+	var proposed v1alpha1.WorkflowTemplateSpec
+	proposed.Agent.Gate.Plugin.Name = "probe.name"
+	proposed.Agent.Gate.Plugin.ConfigMap = "probe.configMap"
+	proposed.Agent.Gate.Plugin.Image = "probe.image"
+	patches := specDiff(current, proposed)
+	seen := map[string]bool{}
+	for _, p := range patches {
+		key := strings.Join(p.path, ".")
+		if seen[key] {
+			t.Fatalf("duplicate patch path %q — sibling paths aliased onto one entry", key)
+		}
+		seen[key] = true
+	}
+	if len(patches) != 3 {
+		t.Fatalf("want 3 sibling patches, got %d", len(patches))
+	}
+	updated, err := applySpecPatches(`apiVersion: harmostes.dev/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: t
+spec:
+  agent:
+    gate:
+      plugin:
+        name: pr-review
+`, []string{"spec"}, patches)
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	for _, want := range []string{"name: probe.name", "configMap: probe.configMap", "image: probe.image"} {
+		if !strings.Contains(updated, want) {
+			t.Errorf("patched leaf lost:\n%q\nnot in:\n%s", want, updated)
+		}
+	}
+}
+
+// TestSpecPatches_Rejections: drifted files refuse loudly — never edit a
+// neighbour.
+func TestSpecPatches_Rejections(t *testing.T) {
+	if _, err := currentValuesSpec(fixtureValuesFile, "workflowTemplates", "absent"); err == nil {
+		t.Error("missing template accepted")
+	}
+	if _, err := currentValuesSpec(fixtureValuesFile, "absentKey", "pr-review"); err == nil {
+		t.Error("missing values key accepted")
+	}
+	if _, err := applySpecPatches(fixtureValuesFile, []string{"absentRoot"}, []specPatch{{op: "set", path: []string{"a"}, value: 1}}); err == nil {
+		t.Error("missing root mapping accepted")
+	}
+	flat := "just: a\nflat: file\n"
+	if _, err := applySpecPatches(flat, []string{"just"}, []specPatch{{op: "set", path: []string{"a"}, value: 1}}); err == nil {
+		t.Error("set on a non-mapping accepted")
+	}
+	if _, err := applySpecPatches(fixtureValuesFile, []string{"workflowTemplates", "pr-review"},
+		[]specPatch{{op: "set", path: []string{"agent", "deep", "leaf"}, value: 1}}); err == nil {
+		t.Error("missing intermediate mapping accepted")
 	}
 }
 

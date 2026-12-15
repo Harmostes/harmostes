@@ -29,7 +29,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -87,9 +86,19 @@ func (s *Server) SetSourceToken(token string) { s.sourceToken = token }
 const SourceTokenEnv = "HARMOSTES_TEMPLATE_SOURCE_TOKEN"
 
 // proposeRequest is the JSON body the template page posts: the island's
-// current document (same shape templateYAML renders).
+// current document (same shape templateYAML renders), plus any payload file
+// edits riding the same proposal (#1077 slice 3c).
 type proposeRequest struct {
-	Document string `json:"document"`
+	Document     string               `json:"document"`
+	PayloadFiles []proposePayloadFile `json:"payloadFiles"`
+}
+
+// proposePayloadFile is one payload edit: path whitelisted (payloadPathOk),
+// content committed verbatim in the same tree-commit as the document splice.
+type proposePayloadFile struct {
+	Path    string `json:"path"`
+	Content string `json:"content"`
+	Create  bool   `json:"create"`
 }
 
 // proposeResponse carries the created MR/PR — the page links to it.
@@ -127,6 +136,16 @@ func (s *Server) handleTemplatePropose(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Document) == "" {
 		s.renderErrorStatus(w, r, http.StatusBadRequest, "A document is required (JSON body {document: <yaml>} )")
 		return
+	}
+
+	// Payload paths are refused at the door — every one of them, before any
+	// forge mutation (the write half of the drawer's read whitelist).
+	for _, pf := range req.PayloadFiles {
+		if !payloadPathOk(pf.Path) {
+			s.renderErrorStatus(w, r, http.StatusBadRequest,
+				fmt.Sprintf("payload file path %q must stay under tasks/ or plugins/", pf.Path))
+			return
+		}
 	}
 
 	// The document must be the real thing: parse through the same typed
@@ -187,7 +206,8 @@ func (s *Server) handleTemplatePropose(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var updated, oldSpecYAML, newSpecYAML string
+	var currentSpec v1alpha1.WorkflowTemplateSpec
+	var rootPath []string
 	if documentMode {
 		// The declared file must hold THIS template — committing template A
 		// over template B's file would corrupt the repo silently.
@@ -197,21 +217,31 @@ func (s *Server) handleTemplatePropose(w http.ResponseWriter, r *http.Request) {
 				fmt.Sprintf("The declared source file %s does not hold template %q — the source has drifted; reconcile first", ts.Path, name))
 			return
 		}
-		updated, oldSpecYAML, newSpecYAML, err = spliceTemplateDocument(string(currentRaw), doc.Spec)
+		currentSpec, rootPath = current.Spec, []string{"spec"}
 	} else {
-		updated, oldSpecYAML, newSpecYAML, err = spliceTemplateIntoValues(string(currentRaw), ts.ValuesKey, name, doc.Spec)
+		spec, specErr := currentValuesSpec(string(currentRaw), ts.ValuesKey, name)
+		if specErr != nil {
+			s.renderErrorStatus(w, r, http.StatusConflict, specErr.Error())
+			return
+		}
+		currentSpec, rootPath = spec, []string{ts.ValuesKey, name}
 	}
+
+	// The patch plan (#1077 slice 1): the MINIMAL set of leaf-addressed
+	// edits turning the live file into the proposal. Review diffs show
+	// exactly the edited fields, in the file's own order — the whole-spec
+	// rewrite (and its reorder noise, live on templates#3) is gone.
+	patches := specDiff(currentSpec, doc.Spec)
+	if len(patches) == 0 {
+		s.renderErrorStatus(w, r, http.StatusBadRequest, "The document is identical to the committed template — nothing to propose")
+		return
+	}
+	updated, err := applySpecPatches(string(currentRaw), rootPath, patches)
 	if err != nil {
 		s.renderErrorStatus(w, r, http.StatusConflict, err.Error())
 		return
 	}
-	// Semantic no-op check: canonical new spec vs canonical committed spec.
-	// A formatting-only document still says the same thing about the
-	// template — proposing it would open an empty MR.
-	if strings.TrimSpace(newSpecYAML) == strings.TrimSpace(oldSpecYAML) {
-		s.renderErrorStatus(w, r, http.StatusBadRequest, "The document is identical to the committed template — nothing to propose")
-		return
-	}
+	oldSpecYAML, newSpecYAML := canonicalSpecYAML(currentSpec), canonicalSpecYAML(doc.Spec)
 
 	branch := fmt.Sprintf("harmostes-ui/%s-%d", name, time.Now().UnixNano()%1_000_000)
 	commitMsg := fmt.Sprintf("templates(%s): propose via harmostes UI\n\nAuthored in the harmostes UI by %s; applies the edited\ntemplate to %s (ADR-0012 §5: git stays the source of\ntruth — the cluster receives this through Flux reconciliation).", name, id.Username, ts.Path)
@@ -219,7 +249,19 @@ func (s *Server) handleTemplatePropose(w http.ResponseWriter, r *http.Request) {
 		s.renderErrorStatus(w, r, http.StatusBadGateway, "Cannot create branch on "+ts.Host+": "+err.Error())
 		return
 	}
-	if err := forge.commitFile(ctx, ts.Path, branch, commitMsg, []byte(updated), blobSHA); err != nil {
+	if len(req.PayloadFiles) > 0 {
+		// One tree-commit for everything: the document splice plus the payload
+		// edits ride a single commit — N contents-PUTs would open N commits on
+		// the working branch and shred the review diff.
+		edits := []bridgeFileEdit{{Path: ts.Path, Content: []byte(updated), Create: false}}
+		for _, pf := range req.PayloadFiles {
+			edits = append(edits, bridgeFileEdit{Path: pf.Path, Content: []byte(pf.Content), Create: pf.Create})
+		}
+		err = forge.commitFiles(ctx, edits, branch, commitMsg)
+	} else {
+		err = forge.commitFile(ctx, ts.Path, branch, commitMsg, []byte(updated), blobSHA)
+	}
+	if err != nil {
 		s.renderErrorStatus(w, r, http.StatusBadGateway, "Cannot commit to "+branch+" on "+ts.Host+": "+err.Error())
 		return
 	}
@@ -255,421 +297,60 @@ func diffBody(a, b string) string {
 	return strings.Join(out, "\n")
 }
 
-// pruneEmpty drops zero-value leaves from a spec node so the committed
-// values file stays as sparse as hand-written values: empty strings, empty
-// mappings and sequences go; meaningful scalars (false, 0 — an explicit
-// "disabled" is a real setting) survive.
-func pruneEmpty(n *goyaml.Node) {
-	if n.Kind != goyaml.MappingNode {
-		if n.Kind == goyaml.SequenceNode {
-			for _, c := range n.Content {
-				pruneEmpty(c)
-			}
-		}
-		return
-	}
-	kept := make([]*goyaml.Node, 0, len(n.Content))
-	for i := 0; i+1 < len(n.Content); i += 2 {
-		key, val := n.Content[i], n.Content[i+1]
-		pruneEmpty(val)
-		if isEmptyLeaf(val) {
-			continue
-		}
-		kept = append(kept, key, val)
-	}
-	n.Content = kept
-}
-
-func isEmptyLeaf(n *goyaml.Node) bool {
-	switch n.Kind {
-	case goyaml.ScalarNode:
-		return n.Tag == "!!null" || (n.Tag == "!!str" && n.Value == "")
-	case goyaml.MappingNode, goyaml.SequenceNode:
-		return len(n.Content) == 0
-	}
-	return false
-}
-
-// marshalSpecPlainOf marshals an already-parsed YAML node (the committed
-// spec as the file holds it) — same plain-entry shape as marshalSpecPlain.
-func marshalSpecPlainOf(node *goyaml.Node) string {
-	var out strings.Builder
-	enc := goyaml.NewEncoder(&out)
-	enc.SetIndent(2) // sigsyaml's canonical indent — both diff sides match
-	if err := enc.Encode(node); err != nil {
-		return "(spec unrenderable: " + err.Error() + ")"
-	}
-	_ = enc.Close()
-	return out.String()
-}
-
-// commentSet holds one node's captured comments, keyed by structural path
-// (mapping keys and sequence indices, joined with "/").
-type commentSet struct{ head, line, foot string }
-
-// captureComments records every comment in a subtree. HeadComment lives on
-// the mapping KEY node (lines above it); LineComment and FootComment on the
-// VALUE node (`key: v # c`). The entry key's own HeadComment is NOT here:
-// those lines sit above the entry and already survive the splice verbatim.
-func captureComments(n *goyaml.Node, path string, into map[string]commentSet) {
-	switch n.Kind {
-	case goyaml.MappingNode:
-		for i := 0; i+1 < len(n.Content); i += 2 {
-			k, v := n.Content[i], n.Content[i+1]
-			p := path + "/" + k.Value
-			into[p] = commentSet{head: k.HeadComment, line: v.LineComment, foot: v.FootComment}
-			captureComments(v, p, into)
-		}
-	case goyaml.SequenceNode:
-		for j, item := range n.Content {
-			p := path + "/" + strconv.Itoa(j)
-			into[p] = commentSet{head: item.HeadComment, line: item.LineComment, foot: item.FootComment}
-			captureComments(item, p, into)
-		}
-	}
-}
-
-// attachCommentsInner applies path-scoped comments WITHOUT re-applying the
-// node's own set — the caller (the mapping/sequence walk) has already put
-// head on the key and line/foot on the value. The old shape re-applied the
-// key's commentSet to the VALUE node at the top of the recursion, so every
-// head comment rendered TWICE (once before the key, once before the next —
-// latent in values mode too: its real entries carry no internal comments,
-// so nothing looked).
-func attachCommentsInner(n *goyaml.Node, path string, from map[string]commentSet) {
-	switch n.Kind {
-	case goyaml.MappingNode:
-		for i := 0; i+1 < len(n.Content); i += 2 {
-			k, v := n.Content[i], n.Content[i+1]
-			p := path + "/" + k.Value
-			if cs, ok := from[p]; ok {
-				if k.HeadComment == "" {
-					k.HeadComment = cs.head
-				}
-				if v.LineComment == "" {
-					v.LineComment = cs.line
-				}
-				if v.FootComment == "" {
-					v.FootComment = cs.foot
-				}
-			}
-			attachCommentsInner(v, p, from)
-		}
-	case goyaml.SequenceNode:
-		for j, item := range n.Content {
-			p := path + "/" + strconv.Itoa(j)
-			if cs, ok := from[p]; ok {
-				if item.HeadComment == "" {
-					item.HeadComment = cs.head
-				}
-				if item.LineComment == "" {
-					item.LineComment = cs.line
-				}
-				if item.FootComment == "" {
-					item.FootComment = cs.foot
-				}
-			}
-			attachCommentsInner(item, p, from)
-		}
-	}
-}
-
-// attachComments mirrors the capture walk over the canonical rewrite,
-// re-attaching every comment whose structural path still exists. Paths that
-// the edit removed (pruned keys) keep no comment — the comment described
-// content that is gone. Never overwrites a comment the rewrite already
-// carries.
-func attachComments(n *goyaml.Node, path string, from map[string]commentSet) {
-	if cs, ok := from[path]; ok {
-		if n.HeadComment == "" {
-			n.HeadComment = cs.head
-		}
-		if n.LineComment == "" {
-			n.LineComment = cs.line
-		}
-		if n.FootComment == "" {
-			n.FootComment = cs.foot
-		}
-	}
-	attachCommentsInner(n, path, from)
-}
-
-// spliceTemplateIntoValues performs the surgical values edit: locate the
-// <ValuesKey>.<name> entry, replace ONLY those source lines with the new
-// spec, and leave every other byte of the file untouched. The parse tree
-// (yaml.v3 nodes carry Line) is used purely for LOCATING the entry — the
-// file is spliced as text, because a node-tree re-marshal is lossy: it
-// drops blank lines, normalizes inline-comment padding, and rewrites block
-// scalars (caught live on harmostes-dev, #420). Everything outside the
-// entry — header comments, sibling templates, task prompts — survives
-// byte-for-byte.
-// Returns the updated file text plus the old and new spec in canonical
-// form (sorted keys, sparse) for the semantic no-op check and MR-body diff.
-func spliceTemplateIntoValues(raw, valuesKey, name string, spec v1alpha1.WorkflowTemplateSpec) (updated, oldSpecYAML, newSpecYAML string, err error) {
-	var root goyaml.Node
-	if err := goyaml.Unmarshal([]byte(raw), &root); err != nil {
-		return "", "", "", fmt.Errorf("source file is not valid YAML: %w", err)
-	}
-	if len(root.Content) == 0 {
-		return "", "", "", fmt.Errorf("source file %s is empty", valuesKey)
-	}
-	top := root.Content[0] // the document mapping
-	if top.Kind != goyaml.MappingNode {
-		return "", "", "", fmt.Errorf("source file is not a mapping — cannot splice templates")
-	}
-
-	// Locate the values-key mapping and its next sibling key's line (the
-	// parent block's end when the entry is its last child).
-	parentBlockEnd := len(strings.Split(raw, "\n")) + 1
-	var templatesNode *goyaml.Node
-	for i := 0; i+1 < len(top.Content); i += 2 {
-		if top.Content[i].Value == valuesKey {
-			templatesNode = top.Content[i+1]
-			if i+2 < len(top.Content) {
-				parentBlockEnd = top.Content[i+2].Line // 1-based Line of the next top-level key
-			}
-			break
-		}
-	}
-	if templatesNode == nil || templatesNode.Kind != goyaml.MappingNode {
-		return "", "", "", fmt.Errorf("no %q mapping in the source file", valuesKey)
-	}
-
-	// Marshal the new spec through the JSON-tag projection (the values
-	// file's keys are the struct's json names), prune zero leaves, and
-	// render its canonical text (sorted keys, 2-space indent).
-	specYAML, err := sigsyaml.Marshal(spec)
+// canonicalSpecYAML is the canonical typed-spec form both sides of the
+// no-op/MR diff speak (same pipeline, so the diff shows real changes only).
+func canonicalSpecYAML(spec v1alpha1.WorkflowTemplateSpec) string {
+	b, err := sigsyaml.Marshal(spec)
 	if err != nil {
-		return "", "", "", fmt.Errorf("marshal spec: %w", err) // typed struct; unreachable
+		return ""
 	}
-	var specNode goyaml.Node
-	if err := goyaml.Unmarshal(specYAML, &specNode); err != nil {
-		return "", "", "", fmt.Errorf("re-parse spec: %w", err) // our own output
-	}
-	newMapping := specNode.Content[0]
-	pruneEmpty(newMapping)
-	newSpecYAML = marshalSpecPlainOf(newMapping)
-
-	// Locate the target entry: its key line, and the first line before its
-	// next sibling (or the parent block's end when it is the last entry).
-	entryStart, entryEnd := -1, -1 // 0-based inclusive start, exclusive end
-	var oldValueNode *goyaml.Node
-	for i := 0; i+1 < len(templatesNode.Content); i += 2 {
-		key := templatesNode.Content[i]
-		nextStart := parentBlockEnd
-		if i+2 < len(templatesNode.Content) {
-			nextStart = templatesNode.Content[i+2].Line
-		}
-		if key.Value != name {
-			continue
-		}
-		entryStart = key.Line - 1 // Line is 1-based
-		entryEnd = nextStart - 1  // exclusive
-		oldValueNode = templatesNode.Content[i+1]
-		break
-	}
-	if oldValueNode == nil {
-		return "", "", "", fmt.Errorf("template %q is not present in the source file — the source has drifted; reconcile first", name)
-	}
-
-	// Comment preservation (#458): the canonical rewrite would drop the
-	// entry's internal commentary. Capture it from the old subtree by
-	// structural path and re-attach it to the rewrite — the splice then
-	// renders the entry from the comment-attached tree, while newSpecYAML
-	// stays comment-free so the semantic no-op comparison is unaffected.
-	comments := map[string]commentSet{}
-	captureComments(oldValueNode, "", comments)
-	entryKeyLineComment := ""
-	for i := 0; i+1 < len(templatesNode.Content); i += 2 {
-		if templatesNode.Content[i].Value == name {
-			entryKeyLineComment = templatesNode.Content[i].LineComment
-			break
-		}
-	}
-
-	// Canonical old spec for the semantic no-op check and the MR-body diff.
-	var prev map[string]any
-	if err := oldValueNode.Decode(&prev); err == nil {
-		if b, err := sigsyaml.Marshal(prev); err == nil {
-			oldSpecYAML = string(b)
-		}
-	}
-	if oldSpecYAML == "" {
-		oldSpecYAML = marshalSpecPlainOf(oldValueNode)
-	}
-
-	// Byte-range splice: everything before the entry and from the entry's
-	// end on stays VERBATIM. Trailing blank lines inside the replaced range
-	// are kept so block separation survives.
-	lines := strings.Split(raw, "\n")
-	if entryEnd > len(lines) {
-		entryEnd = len(lines)
-	}
-	indentLen := len(lines[entryStart]) - len(strings.TrimLeft(lines[entryStart], " "))
-	indent := strings.Repeat(" ", indentLen)
-
-	var body strings.Builder
-	entryText := newSpecYAML
-	if len(comments) > 0 {
-		attachComments(newMapping, "", comments)
-		entryText = marshalSpecPlainOf(newMapping)
-	}
-	for _, line := range strings.Split(strings.TrimSuffix(entryText, "\n"), "\n") {
-		if strings.TrimSpace(line) == "" {
-			body.WriteString("\n")
-		} else {
-			body.WriteString(indent + "  " + line + "\n")
-		}
-	}
-	trailing := ""
-	for entryEnd-1 > entryStart && strings.TrimSpace(lines[entryEnd-1]) == "" {
-		trailing = "\n" + trailing
-		entryEnd--
-	}
-
-	var out strings.Builder
-	if entryStart > 0 {
-		out.WriteString(strings.Join(lines[:entryStart], "\n") + "\n")
-	}
-	entryKey := indent + name + ":"
-	if entryKeyLineComment != "" {
-		entryKey += " " + entryKeyLineComment
-	}
-	out.WriteString(entryKey + "\n")
-	out.WriteString(body.String())
-	out.WriteString(trailing)
-	if entryEnd < len(lines) {
-		out.WriteString(strings.Join(lines[entryEnd:], "\n"))
-	}
-	return out.String(), oldSpecYAML, newSpecYAML, nil
+	return strings.TrimRight(string(b), "\n")
 }
 
-// spliceTemplateDocument is the DOCUMENT-mode splice (three-tier 1c): the
-// source file is a standalone WorkflowTemplate YAML (the template's own
-// repo), so the whole `spec` mapping is the entry — everything else
-// (apiVersion, kind, metadata, their comments) stays verbatim via the same
-// byte-range discipline as the values mode, and the spec's internal
-// commentary re-attaches by structural path (#459: removed keys drop their
-// comments). Returns the updated file text plus canonical old/new spec
-// YAML for the semantic no-op check and the MR diff.
-func spliceTemplateDocument(raw string, spec v1alpha1.WorkflowTemplateSpec) (updated, oldSpecYAML, newSpecYAML string, err error) {
+// currentValuesSpec extracts the committed spec of one template entry from
+// the values file — the patch base for values mode. Refuses on drift: a
+// missing key or a non-mapping entry never edits a neighbour.
+func currentValuesSpec(raw, valuesKey, name string) (v1alpha1.WorkflowTemplateSpec, error) {
+	var spec v1alpha1.WorkflowTemplateSpec
 	var root goyaml.Node
 	if err := goyaml.Unmarshal([]byte(raw), &root); err != nil {
-		return "", "", "", fmt.Errorf("source file is not valid YAML: %w", err)
+		return spec, fmt.Errorf("source file is not valid YAML: %w", err)
 	}
 	if len(root.Content) == 0 {
-		return "", "", "", fmt.Errorf("source file is empty")
+		return spec, fmt.Errorf("source file is empty")
 	}
 	top := root.Content[0]
 	if top.Kind != goyaml.MappingNode {
-		return "", "", "", fmt.Errorf("source file is not a mapping — cannot splice a template document")
+		return spec, fmt.Errorf("source file is not a mapping — cannot read templates")
 	}
-	// Defense in depth: the file must BE a WorkflowTemplate document.
-	for i := 0; i+1 < len(top.Content); i += 2 {
-		switch top.Content[i].Value {
-		case "kind":
-			if top.Content[i+1].Value != "WorkflowTemplate" {
-				return "", "", "", fmt.Errorf("source file declares kind %q, not WorkflowTemplate — the source has drifted", top.Content[i+1].Value)
-			}
-		case "apiVersion":
-			if top.Content[i+1].Value != v1alpha1.SchemeGroupVersion.Identifier() {
-				return "", "", "", fmt.Errorf("source file declares apiVersion %q, not %s — the source has drifted", top.Content[i+1].Value, v1alpha1.SchemeGroupVersion.Identifier())
-			}
-		}
+	ti := keyIndex(top, valuesKey)
+	if ti < 0 {
+		return spec, fmt.Errorf("no %q mapping in the source file", valuesKey)
 	}
-
-	// Locate the spec mapping and the byte span it owns (its key line
-	// through the next top-level sibling's line, or EOF).
-	parentBlockEnd := len(strings.Split(raw, "\n")) + 1
-	var specNode *goyaml.Node
-	specKeyIdx := -1
-	for i := 0; i+1 < len(top.Content); i += 2 {
-		if top.Content[i].Value == "spec" {
-			specNode = top.Content[i+1]
-			specKeyIdx = i
-			if i+2 < len(top.Content) {
-				parentBlockEnd = top.Content[i+2].Line
-			}
-			break
-		}
+	templates := top.Content[ti+1]
+	if templates.Kind != goyaml.MappingNode {
+		return spec, fmt.Errorf("%q is not a mapping in the source file", valuesKey)
 	}
-	if specNode == nil || specNode.Kind != goyaml.MappingNode {
-		return "", "", "", fmt.Errorf("no \"spec\" mapping in the source document")
+	ei := keyIndex(templates, name)
+	if ei < 0 {
+		return spec, fmt.Errorf("template %q is not present in the source file — the source has drifted; reconcile first", name)
 	}
-
-	specYAML, err := sigsyaml.Marshal(spec)
+	entry := templates.Content[ei+1]
+	if entry.Kind != goyaml.MappingNode {
+		return spec, fmt.Errorf("template %q is not a mapping in the source file", name)
+	}
+	var m map[string]any
+	if err := entry.Decode(&m); err != nil {
+		return spec, fmt.Errorf("template %q does not decode: %w", name, err)
+	}
+	b, err := sigsyaml.Marshal(m)
+	if err == nil {
+		err = sigsyaml.Unmarshal(b, &spec)
+	}
 	if err != nil {
-		return "", "", "", fmt.Errorf("marshal spec: %w", err) // typed struct; unreachable
+		return spec, fmt.Errorf("template %q does not decode into a WorkflowTemplate spec: %w", name, err)
 	}
-	var fresh goyaml.Node
-	if err := goyaml.Unmarshal(specYAML, &fresh); err != nil {
-		return "", "", "", fmt.Errorf("re-parse spec: %w", err) // our own output
-	}
-	newMapping := fresh.Content[0]
-	pruneEmpty(newMapping)
-	newSpecYAML = marshalSpecPlainOf(newMapping)
-
-	entryStart, entryEnd := top.Content[specKeyIdx].Line-1, parentBlockEnd-1
-
-	// Comment preservation (#459 rule, carried to document mode): capture
-	// from the old spec subtree by structural path, re-attach to the
-	// rewrite; the canonical newSpecYAML stays comment-free for the no-op
-	// comparison.
-	comments := map[string]commentSet{}
-	captureComments(specNode, "", comments)
-	specKeyLineComment := top.Content[specKeyIdx].LineComment
-
-	var prev map[string]any
-	if err := specNode.Decode(&prev); err == nil {
-		if b, err := sigsyaml.Marshal(prev); err == nil {
-			oldSpecYAML = string(b)
-		}
-	}
-	if oldSpecYAML == "" {
-		oldSpecYAML = marshalSpecPlainOf(specNode)
-	}
-
-	lines := strings.Split(raw, "\n")
-	if entryEnd > len(lines) {
-		entryEnd = len(lines)
-	}
-	keyIndentLen := len(lines[entryStart]) - len(strings.TrimLeft(lines[entryStart], " "))
-	keyIndent, bodyIndent := strings.Repeat(" ", keyIndentLen), strings.Repeat(" ", keyIndentLen+2)
-
-	var body strings.Builder
-	entryText := newSpecYAML
-	if len(comments) > 0 {
-		attachComments(newMapping, "", comments)
-		entryText = marshalSpecPlainOf(newMapping)
-	}
-	for _, line := range strings.Split(strings.TrimSuffix(entryText, "\n"), "\n") {
-		if strings.TrimSpace(line) == "" {
-			body.WriteString("\n")
-		} else {
-			body.WriteString(bodyIndent + line + "\n")
-		}
-	}
-	trailing := ""
-	for entryEnd-1 > entryStart && strings.TrimSpace(lines[entryEnd-1]) == "" {
-		trailing = "\n" + trailing
-		entryEnd--
-	}
-
-	var out strings.Builder
-	if entryStart > 0 {
-		out.WriteString(strings.Join(lines[:entryStart], "\n") + "\n")
-	}
-	specKey := keyIndent + "spec:"
-	if specKeyLineComment != "" {
-		specKey += " " + specKeyLineComment
-	}
-	out.WriteString(specKey + "\n")
-	out.WriteString(body.String())
-	out.WriteString(trailing)
-	if entryEnd < len(lines) {
-		out.WriteString(strings.Join(lines[entryEnd:], "\n"))
-	}
-	return out.String(), oldSpecYAML, newSpecYAML, nil
+	return spec, nil
 }
 
 // templateSourceOf resolves the propose target for a template (three-tier
@@ -710,15 +391,28 @@ func templateSourceOf(env *TemplateSource, spec *v1alpha1.TemplateSourceSpec) (*
 }
 
 // ── forge client surface ─────────────────────────────────────────────────────
-// Three operations per host: read a branch head, read/write one file, open
-// a merge request. Everything else (issues, releases, …) is out of scope by
-// design — the token needs nothing more.
+// Four operations per host: read a branch head, read/write one file, commit
+// many files at once (the multi-file proposal, #1077 slice 3c), open a merge
+// request. Everything else (issues, releases, …) is out of scope by design —
+// the token needs nothing more.
+
+// bridgeFileEdit is one file landed by a multi-file commit: the template
+// document splice plus any payload files. Create=false updates an existing
+// blob; Create=true adds a new one (GitLab's commits API wants the action
+// spelled; the git data API doesn't care).
+type bridgeFileEdit struct {
+	Path    string
+	Content []byte
+	Create  bool
+}
 
 type forgeClient interface {
 	branchHead(ctx context.Context, branch string) (string, error)
 	getFile(ctx context.Context, path, ref string) (blobSHA string, content []byte, err error)
+	listDir(ctx context.Context, dir, ref string) ([]sourceEntry, error)
 	createBranch(ctx context.Context, name, sha string) error
 	commitFile(ctx context.Context, path, branch, message string, content []byte, blobSHA string) error
+	commitFiles(ctx context.Context, files []bridgeFileEdit, branch, message string) error
 	openMR(ctx context.Context, branch, title, body string) (string, error)
 }
 
@@ -804,6 +498,17 @@ func (g *githubClient) getFile(ctx context.Context, path, ref string) (string, [
 	return out.SHA, content, nil
 }
 
+// listDir reads one directory's entries (the contents API returns a JSON
+// array for dirs, an object for files — the shape discriminator).
+func (g *githubClient) listDir(ctx context.Context, dir, ref string) ([]sourceEntry, error) {
+	var out []sourceEntry
+	p := "/repos/" + g.ts.Owner + "/" + g.ts.Repo + "/contents/" + dir + "?ref=" + url.QueryEscape(ref)
+	if err := g.do(ctx, http.MethodGet, p, nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (g *githubClient) createBranch(ctx context.Context, name, sha string) error {
 	body := map[string]any{"ref": "refs/heads/" + name, "sha": sha}
 	return g.do(ctx, http.MethodPost, "/repos/"+g.ts.Owner+"/"+g.ts.Repo+"/git/refs", body, nil)
@@ -817,6 +522,56 @@ func (g *githubClient) commitFile(ctx context.Context, path, branch, message str
 		"sha":     blobSHA,
 	}
 	return g.do(ctx, http.MethodPut, "/repos/"+g.ts.Owner+"/"+g.ts.Repo+"/contents/"+path, body, nil)
+}
+
+// commitFiles lands every edit as ONE commit via the git data API: blob
+// each file, grow the base commit's tree, commit against the branch head,
+// fast-forward the ref. Never N contents-PUTs — those open N commits.
+func (g *githubClient) commitFiles(ctx context.Context, files []bridgeFileEdit, branch, message string) error {
+	ownerRepo := "/repos/" + g.ts.Owner + "/" + g.ts.Repo
+	// The working branch was just created at the base head; resolve it to
+	// anchor the new commit (parent + base_tree).
+	headSHA, err := g.branchHead(ctx, branch)
+	if err != nil {
+		return err
+	}
+	var base struct {
+		Tree struct {
+			SHA string `json:"sha"`
+		} `json:"tree"`
+	}
+	if err := g.do(ctx, http.MethodGet, ownerRepo+"/git/commits/"+url.PathEscape(headSHA), nil, &base); err != nil {
+		return err
+	}
+	tree := make([]map[string]string, 0, len(files))
+	for _, f := range files {
+		var blob struct {
+			SHA string `json:"sha"`
+		}
+		body := map[string]string{
+			"content":  base64.StdEncoding.EncodeToString(f.Content),
+			"encoding": "base64",
+		}
+		if err := g.do(ctx, http.MethodPost, ownerRepo+"/git/blobs", body, &blob); err != nil {
+			return err
+		}
+		tree = append(tree, map[string]string{"path": f.Path, "mode": "100644", "type": "blob", "sha": blob.SHA})
+	}
+	var newTree struct {
+		SHA string `json:"sha"`
+	}
+	if err := g.do(ctx, http.MethodPost, ownerRepo+"/git/trees", map[string]any{"base_tree": base.Tree.SHA, "tree": tree}, &newTree); err != nil {
+		return err
+	}
+	var commit struct {
+		SHA string `json:"sha"`
+	}
+	payload := map[string]any{"message": message, "tree": newTree.SHA, "parents": []string{headSHA}}
+	if err := g.do(ctx, http.MethodPost, ownerRepo+"/git/commits", payload, &commit); err != nil {
+		return err
+	}
+	ref := map[string]any{"sha": commit.SHA, "force": false}
+	return g.do(ctx, http.MethodPatch, ownerRepo+"/git/refs/heads/"+url.PathEscape(branch), ref, nil)
 }
 
 func (g *githubClient) openMR(ctx context.Context, branch, title, body string) (string, error) {
@@ -907,6 +662,17 @@ func (g *gitlabClient) getFile(ctx context.Context, path, ref string) (string, [
 	return "", content, nil // GitLab commits address the file by path, no blob sha
 }
 
+// listDir reads one directory's entries via the repository tree API.
+func (g *gitlabClient) listDir(ctx context.Context, dir, ref string) ([]sourceEntry, error) {
+	var out []sourceEntry
+	p := "/projects/" + g.project() + "/repository/tree?path=" + url.QueryEscape(dir) +
+		"&ref=" + url.QueryEscape(ref) + "&per_page=100"
+	if err := g.do(ctx, http.MethodGet, p, nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (g *gitlabClient) createBranch(ctx context.Context, name, sha string) error {
 	p := "/projects/" + g.project() + "/repository/branches?branch=" + url.QueryEscape(name) + "&ref=" + url.QueryEscape(sha)
 	return g.do(ctx, http.MethodPost, p, nil, nil)
@@ -921,6 +687,29 @@ func (g *gitlabClient) commitFile(ctx context.Context, path, branch, message str
 			"file_path": path,
 			"content":   string(content),
 		}},
+	}
+	return g.do(ctx, http.MethodPost, "/projects/"+g.project()+"/repository/commits", body, nil)
+}
+
+// commitFiles lands every edit as ONE commit: the commits API takes the
+// whole action list in a single POST, the action spelled per file.
+func (g *gitlabClient) commitFiles(ctx context.Context, files []bridgeFileEdit, branch, message string) error {
+	actions := make([]map[string]string, 0, len(files))
+	for _, f := range files {
+		action := "update"
+		if f.Create {
+			action = "create"
+		}
+		actions = append(actions, map[string]string{
+			"action":    action,
+			"file_path": f.Path,
+			"content":   string(f.Content),
+		})
+	}
+	body := map[string]any{
+		"branch":         branch,
+		"commit_message": message,
+		"actions":        actions,
 	}
 	return g.do(ctx, http.MethodPost, "/projects/"+g.project()+"/repository/commits", body, nil)
 }

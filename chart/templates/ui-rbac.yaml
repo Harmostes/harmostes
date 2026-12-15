@@ -119,10 +119,21 @@ roleRef:
 # (ui.readOnly), but the API server enforces regardless. No watch (the UI
 # runs a direct, non-cached client — live updates arrive via the daprd
 # event sidecar), no write verbs, no secrets, no CRD writes.
+#
+# The name is release-unique (namespace-suffixed): the VIEWED namespace is
+# SHARED across preview environments on one cluster — dev+prod and every
+# harmostes-pr<N> — and identically-named viewer objects here are adopted
+# by whichever release applied last (helm annotations carry the release
+# namespace) while the loser loses the wall (#549's crd-reader class, hit
+# live 2026-12-13: harmostes-pr1084 stole pr1078's binding on spawn, and
+# pr1084's GC would have deleted the shared pair outright). Suffixing with
+# .Values.namespace (the RELEASE's namespace — the unique env key) makes
+# each environment's viewer objects independent: no adoption war, and a
+# GC only ever removes the objects its own release owns.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: harmostes-ui-viewer
+  name: harmostes-ui-viewer-{{ .Values.namespace }}
   namespace: {{ .Values.ui.viewNamespace }}
   labels:
     app.kubernetes.io/name: harmostes
@@ -143,7 +154,7 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: harmostes-ui-viewer
+  name: harmostes-ui-viewer-{{ .Values.namespace }}
   namespace: {{ .Values.ui.viewNamespace }}
   labels:
     app.kubernetes.io/name: harmostes
@@ -155,7 +166,7 @@ subjects:
     namespace: {{ .Values.namespace }}
 roleRef:
   kind: Role
-  name: harmostes-ui-viewer
+  name: harmostes-ui-viewer-{{ .Values.namespace }}
   apiGroup: rbac.authorization.k8s.io
 {{- end }}
 {{- end }}

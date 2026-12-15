@@ -336,3 +336,90 @@ func mustReadGolden(t *testing.T) []byte {
 	}
 	return raw
 }
+
+// TestUIViewerRoleIsReleaseUnique pins the #549-class fix for the review
+// view (live collision 2026-12-13): the viewer Role+Binding render into the
+// VIEWED namespace, which preview environments SHARE — identically-named
+// objects there are adopted by whichever preview's HelmRelease applied last
+// (helm annotations carry the release namespace), the loser loses the wall,
+// and the winner's GC deletes the shared pair outright. The names therefore
+// carry the RELEASE namespace suffix, exactly like the #549 crd-reader
+// ClusterRole. Rendered live (not golden): the golden values leave
+// ui.viewNamespace unset, so the viewer block only exists under a
+// preview-shaped render.
+func TestUIViewerRoleIsReleaseUnique(t *testing.T) {
+	out := renderNS(t,
+		"--set", "ui.viewNamespace=harmostes-review",
+		"--set", "ui.readOnly=true",
+		"--set", "ui.readOnlyAs=tibrez",
+	)
+	objs := parseDocs(t, out)
+
+	var role, binding map[string]interface{}
+	for _, o := range objs {
+		meta, _ := o["metadata"].(map[string]interface{})
+		if meta == nil {
+			continue // split artifact doc (no metadata)
+		}
+		name, _ := meta["name"].(string)
+		switch o["kind"] {
+		case "Role":
+			if strings.HasPrefix(name, "harmostes-ui-viewer") {
+				role = o
+			}
+		case "RoleBinding":
+			if strings.HasPrefix(name, "harmostes-ui-viewer") {
+				binding = o
+			}
+		}
+		if o["kind"] == "Role" || o["kind"] == "RoleBinding" {
+			if name == "harmostes-ui-viewer" {
+				t.Fatalf("render contains the BARE shared name %s — the preview-collision class; names must be release-unique", name)
+			}
+		}
+	}
+	if role == nil || binding == nil {
+		t.Fatalf("render with ui.viewNamespace set has no viewer Role/Binding (role=%v binding=%v)", role != nil, binding != nil)
+	}
+
+	roleName, _ := role["metadata"].(map[string]interface{})["name"].(string)
+	bindName, _ := binding["metadata"].(map[string]interface{})["name"].(string)
+	if roleName != "harmostes-ui-viewer-harmostes-ci" || bindName != roleName {
+		t.Fatalf("viewer names = %q / %q, want the release-namespace-suffixed pair (namespace=harmostes-ci)", roleName, bindName)
+	}
+	roleNS, _ := role["metadata"].(map[string]interface{})["namespace"].(string)
+	bindNS, _ := binding["metadata"].(map[string]interface{})["namespace"].(string)
+	if roleNS != "harmostes-review" || bindNS != "harmostes-review" {
+		t.Fatalf("viewer namespaces = %q / %q, want the VIEWED namespace harmostes-review", roleNS, bindNS)
+	}
+
+	// roleRef + subject identity: the binding must point at THIS release's
+	// SA in the RELEASE namespace (not the viewed one).
+	ref, _ := binding["roleRef"].(map[string]interface{})["name"].(string)
+	if ref != roleName {
+		t.Fatalf("roleRef = %q, want %q", ref, roleName)
+	}
+	subjects, _ := binding["subjects"].([]interface{})
+	if len(subjects) != 1 {
+		t.Fatalf("subjects = %d, want 1", len(subjects))
+	}
+	s, _ := subjects[0].(map[string]interface{})
+	subNS, _ := s["namespace"].(string)
+	if subNS != "harmostes-ci" {
+		t.Fatalf("subject namespace = %q, want the RELEASE namespace harmostes-ci", subNS)
+	}
+
+	// Read-only posture survives the rename: no write verb anywhere in the
+	// viewer Role's harmostes.dev rules.
+	rules, _ := role["rules"].([]interface{})
+	for _, rr := range rules {
+		r, _ := rr.(map[string]interface{})
+		verbs, _ := r["verbs"].([]interface{})
+		for _, v := range verbs {
+			vs, _ := v.(string)
+			if writeVerbs[vs] {
+				t.Fatalf("viewer Role carries write verb %q — the review view must stay get/list", vs)
+			}
+		}
+	}
+}

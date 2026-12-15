@@ -2424,3 +2424,207 @@ code, pre {
 .propose-panel h2 { margin: 0; font-size: 1rem; flex-basis: 100%; }
 .propose-source { margin: 0; font-size: 0.85rem; color: var(--text-muted, #666); flex-basis: 100%; }
 .propose-link { font-weight: 500; }
+
+/* ===== Template Canvas (ADR-0012 canvas amendment, #1077 slice 2) ===== */
+/* The canvas⇄code toggle: one Document, two projections (kestra's
+   editor⇄topology duality). Segmented control in the section heading. */
+.view-toggle {
+	display: inline-flex;
+	gap: 0;
+	margin-left: 0.5rem;
+	vertical-align: middle;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	overflow: hidden;
+}
+
+.view-toggle-btn {
+	font-family: var(--font-display);
+	font-size: 0.6875rem;
+	text-transform: uppercase;
+	letter-spacing: 0.05em;
+	background: transparent;
+	color: var(--fg-muted);
+	border: none;
+	padding: 0.25rem 0.6rem;
+	cursor: pointer;
+}
+
+.view-toggle-btn:hover {
+	color: var(--ink);
+	background: var(--bg-tertiary);
+}
+
+.view-toggle-btn.view-toggle--on,
+.view-toggle-btn[aria-pressed="true"] {
+	background: var(--bg-tertiary);
+	color: var(--ink);
+}
+
+/* The canvas pane: a bounded, bordered graph surface — pan/zoom live
+   inside it, never on the page (preventScrolling=false in the island). */
+.canvas-island {
+	position: relative;
+	height: 26rem;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--bg);
+	overflow: hidden;
+	margin-bottom: 1.5rem;
+}
+
+.canvas-island[hidden] {
+	display: none;
+}
+
+/* Pipeline cards (the island renders .cn-*; the app owns their look via
+   ds tokens — no color literals in the bundle). */
+.cn-card {
+	width: 14.5rem;
+	box-sizing: border-box;
+	padding: 0.5rem 0.625rem;
+	background: var(--bg-alt);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	font-family: var(--font-body);
+	font-size: 0.75rem;
+	color: var(--ink);
+}
+
+.cn-card-head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 0.5rem;
+	border-bottom: 1px solid var(--border);
+	padding-bottom: 0.25rem;
+	margin-bottom: 0.375rem;
+}
+
+.cn-title {
+	font-family: var(--font-display);
+	font-size: 0.6875rem;
+	text-transform: uppercase;
+	letter-spacing: 0.05em;
+}
+
+.cn-sublabel {
+	font-size: 0.625rem;
+	color: var(--fg-muted);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.cn-row {
+	display: flex;
+	justify-content: space-between;
+	gap: 0.5rem;
+	line-height: 1.35;
+}
+
+.cn-row-key {
+	color: var(--fg-muted);
+	flex: none;
+}
+
+.cn-row-val {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* Empty state: an honest sentence, no dashed-box theater. */
+.canvas-empty {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 2rem;
+	color: var(--fg-muted);
+	font-size: 0.8125rem;
+}
+
+/* Schema diagnostics chip (#1077 slice 4): the canvas's re-read of the
+   code island's markers() — one verdict, two surfaces. Top-right so it
+   reads as a status chip, not a card; danger tone from the tokens, bg-alt
+   keeps it legible over the dot grid. Coexists with .canvas-empty. */
+.canvas-diagnostics {
+	position: absolute;
+	top: 0.5rem;
+	right: 0.5rem;
+	z-index: 5;
+	max-width: calc(100% - 1rem);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	padding: 0.15rem 0.55rem;
+	border: 1px solid var(--danger);
+	border-radius: var(--radius);
+	background: var(--bg-alt);
+	color: var(--danger);
+	font-family: var(--font-body);
+	font-size: var(--fs-xs);
+	line-height: 1.4;
+}
+
+/* Canvas handles: connection points must exist for xyflow to draw edges,
+   but they stay visually quiet — the smoothstep path terminates at the
+   card edge. */
+.canvas-island .react-flow__handle {
+	min-width: 5px;
+	min-height: 5px;
+	width: 5px;
+	height: 5px;
+	opacity: 0;
+	pointer-events: none;
+}
+
+/* Canvas cards are click targets: identity on the card, config behind
+   the click — the card navigates to the node's inspector panel. */
+.cn-card {
+	cursor: pointer;
+}
+
+/* ===== Payload files drawer (#1077 slice 3b) ===== */
+.payload-root,
+.payload-file {
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	margin-bottom: 0.375rem;
+	background: var(--bg-alt);
+}
+
+.payload-root > summary,
+.payload-file > summary {
+	cursor: pointer;
+	padding: 0.3rem 0.6rem;
+	font-family: var(--font-display);
+	font-size: 0.6875rem;
+	letter-spacing: 0.05em;
+	color: var(--fg-muted);
+}
+
+.payload-root > summary:hover,
+.payload-file > summary:hover {
+	color: var(--ink);
+	background: var(--bg-tertiary);
+}
+
+.payload-root[open] > summary,
+.payload-file[open] > summary {
+	border-bottom: 1px solid var(--border);
+	color: var(--ink);
+}
+
+.payload-content {
+	margin: 0;
+	padding: 0.6rem;
+	max-height: 20rem;
+	overflow: auto;
+	font-size: 0.6875rem;
+	line-height: 1.45;
+	color: var(--ink);
+	white-space: pre-wrap;
+}
