@@ -9,10 +9,13 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -184,6 +187,58 @@ func TestKnowledgeScopesTableRendersCounts(t *testing.T) {
 	}
 }
 
+// One wedged scope must not blind the fleet to its siblings. The dominant
+// wedge is a hot journal a killed Attempt Job leaves behind (pod eviction,
+// OOM, node drain): a mode=ro connection cannot roll it back
+// (SQLITE_READONLY_ROLLBACK), so every read on THAT scope fails until the
+// next writer Open — but the table must still render, with the wedged row
+// degraded to an unreadable chip naming the heal. The test seeds the same
+// per-scope-failure class three ways (garbage db file, a name the scope
+// grammar rejects) beside a healthy scope and asserts the page stays 200
+// with all rows present. (Fleet review #1091: the all-or-nothing loop
+// 500'd the whole table on the first stats error.)
+func TestKnowledgeScopesTableDegradesPerRow(t *testing.T) {
+	root := t.TempDir()
+	seedKnowledgeScope(t, root)
+	// A scope file that is not a sqlite database: OpenReadOnly's PRAGMA
+	// loop fails on it — the same handler path a hot journal takes.
+	if err := os.WriteFile(filepath.Join(root, "wedged.db"), []byte("not a database"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A stray file Scopes() lists but the scope grammar rejects.
+	if err := os.WriteFile(filepath.Join(root, "Foo.db"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ts := newKnowledgeServer(t, root)
+
+	status, body := knowledgeGet(t, ts, "/knowledge")
+	if status != http.StatusOK {
+		t.Fatalf("GET /knowledge with one wedged scope: status %d — one unreadable scope must not fail the table", status)
+	}
+	// The healthy sibling still renders its numbers.
+	if !strings.Contains(body, `data-testid="knowledge-scope-row-wiki-fixture"`) {
+		t.Error("healthy scope row missing from the degraded table")
+	}
+	// Both wedged rows degrade to the unreadable chip — none fails the page.
+	for _, name := range []string{"wedged", "Foo"} {
+		if !strings.Contains(body, `data-testid="knowledge-scope-row-`+name+`"`) {
+			t.Errorf("wedged scope %s vanished from the table — it must degrade to a row", name)
+		}
+	}
+	if !strings.Contains(body, `data-testid="knowledge-scope-unavailable"`) || !strings.Contains(body, "unreadable") {
+		t.Error("degraded row does not carry the unreadable chip")
+	}
+	// The per-scope page still fails honestly for the wedged scope, with
+	// operator language instead of a raw sqlite errno.
+	status, body = knowledgeGet(t, ts, "/knowledge/wedged")
+	if status != http.StatusInternalServerError {
+		t.Fatalf("GET /knowledge/wedged: status %d, want 500", status)
+	}
+	if strings.Contains(body, "SQLITE") || strings.Contains(body, "readonly database") {
+		t.Error("per-scope error page leaks the raw sqlite errno — map it through knowledgeErrText")
+	}
+}
+
 func TestKnowledgeUnknownScopeIs404(t *testing.T) {
 	root := t.TempDir()
 	seedKnowledgeScope(t, root)
@@ -306,5 +361,14 @@ func TestKnowledgeConflictsRendersQueue(t *testing.T) {
 	}
 	if !strings.Contains(body, "conflict-resolution workflow (KS-8)") {
 		t.Error("the read-only KS-8 note is missing")
+	}
+}
+
+func TestKnowledgeErrTextMapsRollbackToHeal(t *testing.T) {
+	if got := knowledgeErrText(errors.New("attempt to write a readonly database (SQLITE_READONLY_ROLLBACK, 776)")); !strings.Contains(got, "a writer pass will recover the journal") {
+		t.Errorf("ro-rollback error must map to the recovery hint, got %q", got)
+	}
+	if got := knowledgeErrText(errors.New("file is not a database")); got != "unreadable" {
+		t.Errorf("non-rollback errors must stay generic, got %q", got)
 	}
 }

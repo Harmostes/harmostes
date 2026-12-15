@@ -469,6 +469,10 @@ jobs:
           echo "$render_on" | grep -q 'claimName: harmostes-knowledge' || { echo "knowledge enabled: the ui deployment must reference the claim (claimName)"; exit 1; }
           uienv=$(echo "$render_on" | grep -A1 'name: HARMOSTES_KNOWLEDGE_DIR' | grep -o 'value: /knowledge' | head -1)
           [ "$uienv" = "value: /knowledge" ] || { echo "knowledge enabled: the ui deployment must carry HARMOSTES_KNOWLEDGE_DIR=/knowledge (got '$uienv')"; exit 1; }
+          # The UI's mount is readOnly — a mode=ro connection takes only
+          # POSIX locks on the open fd, so the write bit buys nothing and
+          # the mount bit is the second lock behind the DSN (#1091 review).
+          echo "$render_on" | grep -A2 'mountPath: /knowledge' | grep -q 'readOnly: true' || { echo "knowledge enabled: the ui mount must be readOnly (second lock behind the mode=ro DSN)"; exit 1; }
           off=$(helm template harmostes chart/ -f chart/ci/golden-values.yaml --set namespace=harmostes --set worker.knowledge.enabled=false | grep -Ec 'harmostes-knowledge|HARMOSTES_KNOWLEDGE_DIR|mountPath: /knowledge' || true)
           [ "$off" = "0" ] || { echo "knowledge disabled: neither claim, worker env, ui mount nor ui env may render (got $off occurrences)"; exit 1; }
           echo "knowledge volume knob: enabled renders claim+env coupled (+ui mount+env); disabled renders neither"

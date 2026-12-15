@@ -56,12 +56,18 @@ func knowledgeEntityPath(scope, id string) string {
 }
 
 // knowledgeScopeRow is one scopes-table row: the scope name plus the Stats
-// snapshot taken through a short-lived read-only open.
+// snapshot taken through a short-lived read-only open. Err != nil means the
+// row degraded (hot journal from a killed writer, not-a-db file, a name
+// that fails the scope grammar) — the row renders with an unreadable chip
+// and em-dash counts; the TABLE never fails on one wedged scope (a
+// mode=ro connection cannot roll a hot journal back — SQLITE_READONLY_
+// ROLLBACK — so any writer Job's next Open heals it; the UI just reports).
 type knowledgeScopeRow struct {
 	Name        string
 	Entities    int64
 	Facts       int64
 	Conflicting int64
+	Err         string
 }
 
 // knowledgeEntityRow is one entity-list row. Href is precomputed because
@@ -129,7 +135,7 @@ func (s *Server) knowledgeRenderEmpty(w http.ResponseWriter, r *http.Request, pa
 // listing errors (status-coded — the write-path lesson applies to reads).
 func (s *Server) knowledgeRenderGateError(w http.ResponseWriter, r *http.Request, err error) {
 	s.logger.Error("knowledge store", "err", err)
-	s.renderErrorStatus(w, r, http.StatusInternalServerError, "Failed to read the knowledge store: "+err.Error())
+	s.renderErrorStatus(w, r, http.StatusInternalServerError, "Failed to read the knowledge store: "+knowledgeErrText(err))
 }
 
 // knowledgeCheckScope is the 404 gate for the per-scope pages: the scope
@@ -175,9 +181,13 @@ func (s *Server) handleKnowledgeScopes(w http.ResponseWriter, r *http.Request) {
 		stats, err := knowledgeScopeStats(ctx, s.knowledgeRoot, name)
 		cancel()
 		if err != nil {
+			// Per-row degrade, never a page failure: one wedged scope
+			// (killed writer's hot journal — exactly what an evicted
+			// Attempt Job leaves) must not blind the fleet to every
+			// healthy sibling. The next writer Open recovers the file.
 			s.logger.Error("knowledge scope stats", "scope", name, "err", err)
-			s.renderErrorStatus(w, r, http.StatusInternalServerError, "Failed to read scope "+name+": "+err.Error())
-			return
+			rows = append(rows, knowledgeScopeRow{Name: name, Err: knowledgeErrText(err)})
+			continue
 		}
 		rows = append(rows, knowledgeScopeRow{
 			Name:        name,
@@ -190,6 +200,18 @@ func (s *Server) handleKnowledgeScopes(w http.ResponseWriter, r *http.Request) {
 		"Mounted": true,
 		"Scopes":  rows,
 	})
+}
+
+// knowledgeErrText maps a store read failure onto operator language. The
+// dominant ro-read failure is SQLITE_READONLY_ROLLBACK: a killed writer's
+// hot journal cannot be rolled back by a mode=ro connection, so every read
+// fails until the next writer Open — the raw sqlite errno gives the
+// operator no hint of that, so the chip names the heal instead.
+func knowledgeErrText(err error) string {
+	if strings.Contains(err.Error(), "readonly database") {
+		return "unreadable — a writer pass will recover the journal"
+	}
+	return "unreadable"
 }
 
 // knowledgeScopeStats opens one scope read-only and takes its Stats
@@ -230,7 +252,7 @@ func (s *Server) handleKnowledgeScope(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		s.logger.Error("knowledge entities", "scope", scope, "err", err)
-		s.renderErrorStatus(w, r, http.StatusInternalServerError, "Failed to list entities: "+err.Error())
+		s.renderErrorStatus(w, r, http.StatusInternalServerError, "Failed to list entities: "+knowledgeErrText(err))
 		return
 	}
 	rows := make([]knowledgeEntityRow, 0, len(entities))
@@ -278,14 +300,14 @@ func (s *Server) handleKnowledgeEntity(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.logger.Error("knowledge entity", "scope", scope, "id", id, "err", err)
-		s.renderErrorStatus(w, r, http.StatusInternalServerError, "Failed to read entity: "+err.Error())
+		s.renderErrorStatus(w, r, http.StatusInternalServerError, "Failed to read entity: "+knowledgeErrText(err))
 		return
 	}
 
 	facts, err := st.FactsFor(ctx, id)
 	if err != nil {
 		s.logger.Error("knowledge facts", "scope", scope, "id", id, "err", err)
-		s.renderErrorStatus(w, r, http.StatusInternalServerError, "Failed to read facts: "+err.Error())
+		s.renderErrorStatus(w, r, http.StatusInternalServerError, "Failed to read facts: "+knowledgeErrText(err))
 		return
 	}
 	factRows := make([]knowledgeFactRow, 0, len(facts))
@@ -310,7 +332,7 @@ func (s *Server) handleKnowledgeEntity(w http.ResponseWriter, r *http.Request) {
 		rec, err := st.DecisionRecord(ctx, id, pred)
 		if err != nil {
 			s.logger.Error("knowledge decision record", "scope", scope, "id", id, "predicate", pred, "err", err)
-			s.renderErrorStatus(w, r, http.StatusInternalServerError, "Failed to read decision record: "+err.Error())
+			s.renderErrorStatus(w, r, http.StatusInternalServerError, "Failed to read decision record: "+knowledgeErrText(err))
 			return
 		}
 		if rec == nil {
@@ -332,13 +354,13 @@ func (s *Server) handleKnowledgeEntity(w http.ResponseWriter, r *http.Request) {
 	relationsOut, err := st.RelationsFrom(ctx, id)
 	if err != nil {
 		s.logger.Error("knowledge relations from", "scope", scope, "id", id, "err", err)
-		s.renderErrorStatus(w, r, http.StatusInternalServerError, "Failed to read relations: "+err.Error())
+		s.renderErrorStatus(w, r, http.StatusInternalServerError, "Failed to read relations: "+knowledgeErrText(err))
 		return
 	}
 	relationsIn, err := st.RelationsTo(ctx, id)
 	if err != nil {
 		s.logger.Error("knowledge relations to", "scope", scope, "id", id, "err", err)
-		s.renderErrorStatus(w, r, http.StatusInternalServerError, "Failed to read relations: "+err.Error())
+		s.renderErrorStatus(w, r, http.StatusInternalServerError, "Failed to read relations: "+knowledgeErrText(err))
 		return
 	}
 
@@ -375,7 +397,7 @@ func (s *Server) handleKnowledgeConflicts(w http.ResponseWriter, r *http.Request
 	conflicts, err := st.ConflictingFacts(r.Context(), knowledgeListLimit)
 	if err != nil {
 		s.logger.Error("knowledge conflicting facts", "scope", scope, "err", err)
-		s.renderErrorStatus(w, r, http.StatusInternalServerError, "Failed to read conflicts: "+err.Error())
+		s.renderErrorStatus(w, r, http.StatusInternalServerError, "Failed to read conflicts: "+knowledgeErrText(err))
 		return
 	}
 	type conflictRow struct {

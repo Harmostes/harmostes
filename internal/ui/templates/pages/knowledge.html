@@ -42,9 +42,13 @@
 				{{- range .Scopes}}
 				<tr data-testid="knowledge-scope-row-{{.Name}}">
 					<td class="ds-table-td"><a href="/knowledge/{{.Name}}" class="ds-link" data-testid="knowledge-scope-name"><code>{{.Name}}</code></a></td>
+					{{- if .Err}}
+					<td class="ds-table-td" colspan="3" data-testid="knowledge-scope-unavailable"><span class="chip chip--fail">{{.Err}}</span></td>
+					{{- else}}
 					<td class="ds-table-td">{{.Entities}}</td>
 					<td class="ds-table-td">{{.Facts}}</td>
 					<td class="ds-table-td">{{.Conflicting}}</td>
+					{{- end}}
 				</tr>
 				{{- end}}
 			</tbody>
