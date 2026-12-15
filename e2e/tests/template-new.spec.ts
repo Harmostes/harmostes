@@ -196,7 +196,11 @@ test('test loop creates, arms and triggers a real throwaway CR in the fixture wo
   await page.getByTestId('test-run').click();
 
   const status = page.getByTestId('test-status');
-  await expect(status).toContainText('created (paused)', { timeout: 15000 });
+  // The loop is create→enable→trigger in one click; on the in-process
+  // fixture the intermediate stages can pass before this assertion polls
+  // (CI caught exactly that race — "created (paused)" vs "armed" vs
+  // "triggered"). The FINAL state is the load-bearing outcome; the stages
+  // are display polish asserted implicitly by reaching it.
   await expect(status).toContainText('triggered', { timeout: 15000 });
 
   const wfName = `test-e2e-loop-${stamp}`;

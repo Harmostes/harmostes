@@ -430,7 +430,7 @@ func TestParseTemplateSource(t *testing.T) {
 		t.Errorf("document-mode config: path=%q valuesKey=%q, want both empty (repo root)", doc.Path, doc.ValuesKey)
 	}
 	for _, bad := range []string{
-		`{"host":"github","owner":"o"}`,                                // missing repo
+		`{"host":"github","owner":"o"}`,                                 // missing repo
 		`{"host":"","owner":"o","repo":"r","path":"p","valuesKey":"k"}`, // missing host
 		`{not json}`,
 	} {
