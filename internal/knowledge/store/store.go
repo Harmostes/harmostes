@@ -79,8 +79,11 @@ type Stats struct {
 
 // ScopeStore is the open handle for one scope's SQLite file. It is safe
 // for concurrent use; the pool is capped at one connection on purpose
-// (per-connection PRAGMAs apply once, and the kernel's single-writer
-// topology serializes through the API anyway).
+// (per-connection PRAGMAs apply once). Scopes are cross-workflow — the
+// knowledge mount has no SubPath, so two Attempt Jobs CAN hold handles
+// to one file — and cross-process writers serialize on the file lock:
+// BEGIN IMMEDIATE transactions (the DSN's _txlock), busy_timeout, and
+// beginWrite's bounded busy retry.
 type ScopeStore struct {
 	db   *sql.DB
 	now  func() time.Time
@@ -94,17 +97,28 @@ func Open(ctx context.Context, dir, scope string) (*ScopeStore, error) {
 		return nil, fmt.Errorf("knowledge/store: scope name %q: want [a-z][a-z0-9-]{0,62}", scope)
 	}
 	path := dir + "/" + scope + ".db"
-	db, err := sql.Open("sqlite", path)
+	// _txlock=immediate: every transaction takes the file's write lock at
+	// BEGIN, not on its first write — the deferred upgrade mid-transaction
+	// is the classic SQLite multi-process deadlock (a reader-turned-writer
+	// blocks a committer while holding the read lock), and busy_timeout
+	// cannot rescue it. With IMMEDIATE, busy_timeout actually serializes
+	// the concurrent writers the mount allows (see ScopeStore).
+	db, err := sql.Open("sqlite", "file:"+path+"?_txlock=immediate")
 	if err != nil {
 		return nil, fmt.Errorf("knowledge/store: open %s: %w", path, err)
 	}
-	// One connection: per-connection PRAGMAs below then hold for every
-	// query, and the kernel's single writer serializes anyway.
+	// One connection per handle: per-connection PRAGMAs below then hold
+	// for every query; cross-process serialization is the file lock's job
+	// (see ScopeStore), not the pool's.
 	db.SetMaxOpenConns(1)
 	for _, pragma := range []string{
 		"PRAGMA foreign_keys = ON",
 		"PRAGMA busy_timeout = 5000",
-		"PRAGMA journal_mode = WAL",
+		// DELETE journal, not WAL: WAL needs a shared mmap of the -shm
+		// file, which network filesystems (juicefs) do not provide. The
+		// sealed store has no reader/writer concurrency requirement —
+		// short transactions are the whole story.
+		"PRAGMA journal_mode = DELETE",
 		"PRAGMA synchronous = NORMAL",
 	} {
 		if _, err := db.ExecContext(ctx, pragma); err != nil {
@@ -120,6 +134,57 @@ func Open(ctx context.Context, dir, scope string) (*ScopeStore, error) {
 	return s, nil
 }
 
+// busyRetries bounds the wait past a single busy_timeout window: a
+// BUSY that survives 3 × 5s of file-lock waiting means contention beyond
+// what the design expects (two Attempt Jobs on one scope), and failing
+// the operation honestly beats holding the node forever.
+const busyRetries = 3
+
+// beginWrite begins a write transaction — every transaction in this
+// file that mutates is one — retrying up to busyRetries times on
+// SQLite's lock-contention error (SQLITE_BUSY) with small linear
+// backoff, honoring ctx cancellation. With _txlock=immediate in the
+// DSN a BUSY here means another writer holds the file lock, which
+// busy_timeout waits on; the retry extends that window. The final error
+// is wrapped for the caller's %w chain.
+func (s *ScopeStore) beginWrite(ctx context.Context, op string) (*sql.Tx, error) {
+	var lastErr error
+	for attempt := 0; attempt < busyRetries; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, fmt.Errorf("knowledge/store: %s: %w", op, ctx.Err())
+			case <-time.After(time.Duration(attempt) * 250 * time.Millisecond):
+			}
+		}
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err == nil {
+			return tx, nil
+		}
+		if !isBusy(err) {
+			return nil, fmt.Errorf("knowledge/store: %s: %w", op, err)
+		}
+		lastErr = err
+	}
+	return nil, fmt.Errorf("knowledge/store: %s: %w", op, lastErr)
+}
+
+// isBusy reports whether err is SQLite's lock-contention condition
+// (SQLITE_BUSY, code 5). modernc.org/sqlite renders it "The database
+// file is locked (SQLITE_BUSY)"; classic builds surface "database is
+// locked". String-matched tolerantly on purpose: a retry spent on a
+// non-busy error costs milliseconds, a node failed on a busy the retry
+// could have waited out costs the mutation.
+func isBusy(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "SQLITE_BUSY") ||
+		strings.Contains(msg, "database is locked") ||
+		strings.Contains(msg, "database file is locked")
+}
+
 // migrate brings the file's schema to the newest version, applying each
 // missing version's statements in one transaction.
 func (s *ScopeStore) migrate(ctx context.Context) error {
@@ -128,9 +193,10 @@ func (s *ScopeStore) migrate(ctx context.Context) error {
 		return fmt.Errorf("knowledge/store: read user_version: %w", err)
 	}
 	for v := version; v < len(migrations); v++ {
-		tx, err := s.db.BeginTx(ctx, nil)
+		op := fmt.Sprintf("migration %d", v+1)
+		tx, err := s.beginWrite(ctx, op)
 		if err != nil {
-			return fmt.Errorf("knowledge/store: migration %d: %w", v+1, err)
+			return err
 		}
 		for _, stmt := range migrations[v] {
 			if _, err := tx.ExecContext(ctx, stmt); err != nil {
@@ -231,9 +297,9 @@ func (s *ScopeStore) UpsertEntity(ctx context.Context, w model.EntityWrite) erro
 		return err
 	}
 	now := s.now().UTC().Format(time.RFC3339Nano)
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginWrite(ctx, "upsert entity "+w.ID)
 	if err != nil {
-		return fmt.Errorf("knowledge/store: upsert entity %s: %w", w.ID, err)
+		return err
 	}
 	defer func() { _ = tx.Rollback() }()
 	_, err = tx.ExecContext(ctx,
@@ -306,9 +372,9 @@ func (s *ScopeStore) UpsertRelation(ctx context.Context, w model.RelationWrite) 
 	if err != nil {
 		return err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginWrite(ctx, fmt.Sprintf("upsert relation %s->%s %s", w.FromID, w.ToID, w.Kind))
 	if err != nil {
-		return fmt.Errorf("knowledge/store: upsert relation %s->%s %s: %w", w.FromID, w.ToID, w.Kind, err)
+		return err
 	}
 	defer func() { _ = tx.Rollback() }()
 	_, err = tx.ExecContext(ctx,
@@ -373,9 +439,9 @@ func (s *ScopeStore) AddFact(ctx context.Context, w model.FactWrite) (AddFactRes
 		return AddFactResult{}, err
 	}
 
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginWrite(ctx, "add fact")
 	if err != nil {
-		return AddFactResult{}, fmt.Errorf("knowledge/store: add fact: %w", err)
+		return AddFactResult{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
 
@@ -744,9 +810,9 @@ func (s *ScopeStore) RetractBySource(ctx context.Context, sourceRef string, prov
 	if err := checkProvenance(prov); err != nil {
 		return 0, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginWrite(ctx, "retract by source "+sourceRef)
 	if err != nil {
-		return 0, fmt.Errorf("knowledge/store: retract by source %s: %w", sourceRef, err)
+		return 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	res, err := tx.ExecContext(ctx,
@@ -819,9 +885,9 @@ func (s *ScopeStore) ReconcileSurvivors(ctx context.Context, prov model.Provenan
 			}
 		case conflicts.ReconcileReplace:
 			res := conflicts.Readjudicate(survivors, rec.SubjectID, rec.Predicate)
-			tx, err := s.db.BeginTx(ctx, nil)
+			tx, err := s.beginWrite(ctx, fmt.Sprintf("reconcile replace %s/%s", rec.SubjectID, rec.Predicate))
 			if err != nil {
-				return fmt.Errorf("knowledge/store: reconcile replace %s/%s: %w", rec.SubjectID, rec.Predicate, err)
+				return err
 			}
 			defer func() { _ = tx.Rollback() }()
 			newRec := model.DecisionRecord{
@@ -1033,9 +1099,9 @@ func (s *ScopeStore) PutVector(ctx context.Context, refKind, refID string, vec [
 	// The upsert and its audit row share one transaction, like every
 	// other mutator — a vector overwrite with no mutation log entry is a
 	// blind spot in the scope's audit chain.
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.beginWrite(ctx, fmt.Sprintf("put vector %s/%s", refKind, refID))
 	if err != nil {
-		return fmt.Errorf("knowledge/store: put vector %s/%s: %w", refKind, refID, err)
+		return err
 	}
 	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.ExecContext(ctx,
