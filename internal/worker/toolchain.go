@@ -23,6 +23,7 @@ var ToolchainBaseline = []string{
 	"yq",      // YAML shaping (charts, workflow documents)
 	"fj",      // the rezuscloud Forgejo client (review threads, PR surfaces)
 	"gh",      // the GitHub client (inline review threads, #374)
+	"enola",   // the code-graph producer (KS-5, ADR-0028 §4); binary pinned in both worker Dockerfiles, consumed by internal/knowledge/codegraph
 	"python3", // plugin scripts in any language — the contract permits them
 	"curl",    // registry + webhook affordances (and the materialization init)
 	"tar",     // artifact unpacking

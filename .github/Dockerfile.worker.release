@@ -85,6 +85,18 @@ RUN curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors "https://github.com/
     && install -m 0755 "$F" /usr/local/bin/fj \
     && rm -rf /tmp/fjx /tmp/fj.tgz /tmp/fj.sha && fj version
 
+# enola — the code-graph producer (KS-5, ADR-0028 §4). See the mirrored
+# block in Dockerfile.worker for the full rationale; this image is
+# amd64-only (TARGETARCH resolves to amd64).
+ARG TARGETARCH
+RUN curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors "https://github.com/enola-labs/enola/releases/download/v0.5.8/enola-0.5.8-linux-${TARGETARCH}.tar.gz" -o /tmp/enola.tgz \
+    && curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors "https://github.com/enola-labs/enola/releases/download/v0.5.8/enola-0.5.8-linux-${TARGETARCH}.sha256" -o /tmp/enola.sha \
+    && grep "enola-0.5.8-linux-${TARGETARCH}.tar.gz$" /tmp/enola.sha | sed "s#  .*#  /tmp/enola.tgz#" | sha256sum -c - \
+    && mkdir -p /tmp/enolax && tar -xzf /tmp/enola.tgz -C /tmp/enolax \
+    && F="$(find /tmp/enolax -type f -name 'enola-*')" && [ "$(printf '%s\n' "$F" | wc -l)" = "1" ] \
+    && install -m 0755 "$F" /usr/local/bin/enola \
+    && rm -rf /tmp/enolax /tmp/enola.tgz /tmp/enola.sha && enola version
+
 # Built-in plugins shipped in the image.
 COPY plugins/noop/noop.sh          /usr/local/lib/harmostes/plugins/noop.sh
 COPY plugins/rig-emit/rig-emit.sh  /usr/local/lib/harmostes/plugins/rig-emit.sh
