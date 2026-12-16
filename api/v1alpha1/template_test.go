@@ -408,7 +408,7 @@ func TestApplyTemplateDefaults_GraphConfigOverlay(t *testing.T) {
 	if err := json.Unmarshal(wf.Spec.Graph.Nodes[0].Config, &nodeCfg); err != nil {
 		t.Fatalf("clone node config: %v", err)
 	}
-	if nodeCfg.Name != "clone" || nodeCfg.ConfigMap != "" {
+	if nodeCfg.Name != "clone" || nodeCfg.ConfigMap != "code-graph-plugins" {
 		t.Errorf("ref fields must survive the overlay untouched, got name=%q configMap=%q", nodeCfg.Name, nodeCfg.ConfigMap)
 	}
 	if nodeCfg.Config["repo"] != "Harmostes/harmostes" {
