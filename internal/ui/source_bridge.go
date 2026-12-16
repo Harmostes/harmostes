@@ -65,9 +65,14 @@ func ParseTemplateSource(raw string) (*TemplateSource, error) {
 	if err := json.Unmarshal([]byte(raw), &ts); err != nil {
 		return nil, fmt.Errorf("parse template source: %w", err)
 	}
-	if ts.Host == "" || ts.Owner == "" || ts.Repo == "" || ts.Path == "" || ts.ValuesKey == "" {
-		return nil, fmt.Errorf("template source needs host, owner, repo, path and valuesKey")
+	if ts.Host == "" || ts.Owner == "" || ts.Repo == "" {
+		return nil, fmt.Errorf("template source needs host, owner and repo")
 	}
+	// Path and valuesKey are the VALUES-MODE shape (splice into a values
+	// file). Empty valuesKey means DOCUMENT-MODE transport: the repo root,
+	// per-template layout templates/<name>/ — the new-file authoring target
+	// (#1087) and the shape every template declares in spec.source since the
+	// monorepo. Both shapes parse; each surface names which it needs.
 	if ts.BaseBranch == "" {
 		ts.BaseBranch = "main"
 	}
@@ -366,6 +371,12 @@ func templateSourceOf(env *TemplateSource, spec *v1alpha1.TemplateSourceSpec) (*
 		if env == nil {
 			return nil, false, fmt.Errorf("no source configured")
 		}
+		if env.ValuesKey == "" {
+			// Document-mode env (repo root): the edit surface needs the
+			// per-template path only a CR's spec.source carries — a CR-less
+			// legacy template has no honest target under a root-shaped env.
+			return nil, false, fmt.Errorf("environment source is document-mode (no valuesKey) — editing requires the template to declare spec.source")
+		}
 		return env, false, nil // values mode
 	}
 	if err := spec.Validate(); err != nil {
@@ -414,6 +425,14 @@ type forgeClient interface {
 	commitFile(ctx context.Context, path, branch, message string, content []byte, blobSHA string) error
 	commitFiles(ctx context.Context, files []bridgeFileEdit, branch, message string) error
 	openMR(ctx context.Context, branch, title, body string) (string, error)
+}
+
+// forgeMissing reports whether a getFile error is the file's ABSENCE (both
+// clients embed the REST status in their error text) rather than a transport
+// failure. The new-file uniqueness probe (#1087) leans on it: "absent" may
+// proceed, a dead forge must never read as an unused name.
+func forgeMissing(err error) bool {
+	return err != nil && strings.Contains(err.Error(), ": 404 ")
 }
 
 func (s *Server) forgeFor(ts *TemplateSource, token string) forgeClient {

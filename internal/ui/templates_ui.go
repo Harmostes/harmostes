@@ -1,9 +1,17 @@
 package ui
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
+	"html/template"
 	"net/http"
+	"path"
+	"path/filepath"
+	"sort"
 	"strconv"
+	"strings"
+	"time"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
@@ -370,4 +378,118 @@ func (s *Server) listAllWorkflows(r *http.Request) ([]v1alpha1.Workflow, error) 
 		return nil, err
 	}
 	return list.Items, nil
+}
+
+// templateNewView is the display model for the new-template authoring page
+// (#1087 slice 5b): the skeleton document the client mutates in place plus
+// the plugin vocabulary for the palette's pickers.
+type templateNewView struct {
+	// Document is the skeleton WorkflowTemplate document — the same canonical
+	// projection the detail page's island renders, with an empty metadata.name
+	// the client fills as the operator types. The island is the single truth;
+	// every field on this page is a document mutation.
+	Document string
+	// PluginsJSON is the plugin vocabulary as a JSON array ("" when the
+	// environment offers none — the palette degrades to free-text inputs,
+	// never an error page). template.JS: server-marshaled JSON injected
+	// VERBATIM into the page's application/json script element — Go's
+	// contextual JS escaper would otherwise emit a quoted string literal,
+	// and JSON.parse would hand the glue a string, not an array.
+	PluginsJSON template.JS
+	// ProposeLabel names the environment's template source (the MR target);
+	// empty = no source configured — the propose surface is absent, not an
+	// error (the detail page's exact posture, #420).
+	ProposeLabel string
+}
+
+// handleTemplateNew renders the authoring page for a NEW WorkflowTemplate
+// (GET /templates/new, #1087 slice 5b). No CR is read or written: the page
+// hands the skeleton document to the client, and the only cluster write is
+// the test loop's throwaway workflow (created via POST /workflows specShape,
+// always disabled and canvas-test-labelled). Persistence is the propose
+// bridge's — an MR against the environment's template source.
+func (s *Server) handleTemplateNew(w http.ResponseWriter, r *http.Request) {
+	// The page exists to author: a read-only identity has nothing to do here
+	// (same posture as the workflow creation form — the library CTA is
+	// likewise hidden, #436).
+	if !s.mayWrite(identityFromContext(r.Context())) {
+		http.Redirect(w, r, "/templates", http.StatusSeeOther)
+		return
+	}
+	label := ""
+	if s.templateSource != nil {
+		label = sourceSummaryOf(s.templateSource).Label
+	}
+	s.render(w, r, "pages/template_new.html", templateNewView{
+		Document:     s.skeletonTemplateDocument(""),
+		PluginsJSON:  pluginsJSON(s.templatePluginVocabulary(r)),
+		ProposeLabel: label,
+	})
+}
+
+// pluginsJSON marshals the vocabulary for the page's embedded
+// application/json script element — template.JS (see templateNewView):
+// verbatim JSON, not a JS-escaped string literal. A marshal failure
+// (impossible for a []string) degrades to the free-text fallback like any
+// other absence.
+func pluginsJSON(names []string) template.JS {
+	if len(names) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(names)
+	if err != nil {
+		return ""
+	}
+	return template.JS(b)
+}
+
+// pluginVocabularyTimeout bounds the forge call behind the page render: the
+// vocabulary is a convenience, never a dependency — the page must render
+// (with free-text inputs) even when the forge hangs.
+const pluginVocabularyTimeout = 2 * time.Second
+
+// templatePluginVocabulary enumerates the plugin names a new template can
+// reference, from two sources UNIONED (deduped, sorted): the live cluster's
+// own templates (prepare/gate/deploy plugin names — what the fleet actually
+// runs, available everywhere including fixture) and the environment's
+// template source plugins/ root (the same root the payload drawer
+// whitelists, #1077 slice 3b — repo-layout names the author's repo offers).
+// File names minus extension ARE plugin names. Every failure mode — no env
+// source, unreachable forge, empty dir — degrades to whatever the other
+// leg found, then to nil: the palette renders free-text inputs and says
+// so, never an error page.
+func (s *Server) templatePluginVocabulary(r *http.Request) []string {
+	seen := map[string]bool{}
+	names := make([]string, 0, 8)
+	add := func(n string) {
+		if n != "" && !seen[n] {
+			seen[n] = true
+			names = append(names, n)
+		}
+	}
+	if live, err := s.listTemplates(r); err == nil {
+		for _, t := range live {
+			add(t.Spec.Prepare.Plugin.Name)
+			add(t.Spec.Agent.Gate.Plugin.Name)
+			add(t.Spec.Deploy.Plugin.Name)
+		}
+	}
+	if s.templateSource != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), pluginVocabularyTimeout)
+		defer cancel()
+		forge := s.forgeFor(s.templateSource, s.sourceToken)
+		entries, err := forge.listDir(ctx, "plugins", s.templateSource.BaseBranch)
+		if err == nil {
+			for _, e := range entries {
+				file := path.Base(e.Path)
+				name := strings.TrimSuffix(file, filepath.Ext(file))
+				if name == "" || name == "." || name == "/" {
+					continue
+				}
+				add(name)
+			}
+		}
+	}
+	sort.Strings(names)
+	return names
 }

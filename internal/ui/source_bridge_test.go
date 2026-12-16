@@ -7,6 +7,7 @@ import (
 	sigsyaml "sigs.k8s.io/yaml"
 
 	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
+	"github.com/Harmostes/harmostes/internal/graph"
 )
 
 // The surgical values edit is the bridge's heart: everything except the one
@@ -367,6 +368,45 @@ func TestSpecPatches_Rejections(t *testing.T) {
 	}
 }
 
+// TestSkeletonTemplateDocument_ParsesAndCompiles pins the new-file
+// skeleton (#1087): the canonical document shape (identity + spec, no
+// status), the requested name interpolated into metadata.name, and a spec
+// that COMPILES — run through the one compiler every projection speaks, so
+// a skeleton can never drift into something the pipeline rejects.
+func TestSkeletonTemplateDocument_ParsesAndCompiles(t *testing.T) {
+	var doc templateDocument
+	if err := sigsyaml.Unmarshal([]byte(new(Server).skeletonTemplateDocument("fresh-template")), &doc); err != nil {
+		t.Fatalf("skeleton does not decode through the typed shape: %v", err)
+	}
+	if doc.Kind != "WorkflowTemplate" || doc.APIVersion != v1alpha1.SchemeGroupVersion.Identifier() {
+		t.Errorf("skeleton identity = %s/%s, want WorkflowTemplate/%s", doc.APIVersion, doc.Kind, v1alpha1.SchemeGroupVersion.Identifier())
+	}
+	if doc.Metadata.Name != "fresh-template" {
+		t.Errorf("skeleton name = %q, want the requested name", doc.Metadata.Name)
+	}
+
+	graphSpec := graph.CompileTemplate(&v1alpha1.WorkflowTemplate{Spec: doc.Spec})
+	if len(graphSpec.Nodes) != 3 {
+		t.Fatalf("skeleton compiles to %d nodes, want prepare+agent+deploy", len(graphSpec.Nodes))
+	}
+	if got := graphSpec.Nodes[0].ID; got != "prepare" {
+		t.Errorf("first node = %q, want prepare", got)
+	}
+	wantEdges := map[string]bool{"prepare→agent": false, "agent→deploy": false}
+	for _, e := range graphSpec.Edges {
+		key := e.From + "→" + e.To
+		if _, ok := wantEdges[key]; !ok {
+			t.Errorf("unexpected skeleton edge %s", key)
+		}
+		wantEdges[key] = true
+	}
+	for key, seen := range wantEdges {
+		if !seen {
+			t.Errorf("skeleton graph lacks edge %s", key)
+		}
+	}
+}
+
 func TestParseTemplateSource(t *testing.T) {
 	if ts, err := ParseTemplateSource(""); err != nil || ts != nil {
 		t.Errorf("empty env: (%v, %v), want (nil, nil) — absent surface, never an error", ts, err)
@@ -378,14 +418,40 @@ func TestParseTemplateSource(t *testing.T) {
 	if ts.BaseBranch != "main" {
 		t.Errorf("BaseBranch default = %q, want main", ts.BaseBranch)
 	}
+	// Document-mode shape (#1087): path and valuesKey OPTIONAL — the env
+	// names the repo root and the per-template layout is derived
+	// (templates/<name>/template.yaml). This is what the fleet's
+	// post-monorepo preview/dev sources carry.
+	doc, err := ParseTemplateSource(`{"host":"github","owner":"Harmostes","repo":"templates"}`)
+	if err != nil {
+		t.Fatalf("document-mode config (no path/valuesKey): %v", err)
+	}
+	if doc.Path != "" || doc.ValuesKey != "" {
+		t.Errorf("document-mode config: path=%q valuesKey=%q, want both empty (repo root)", doc.Path, doc.ValuesKey)
+	}
 	for _, bad := range []string{
-		`{"host":"github","owner":"o"}`,                                 // missing repo/path/valuesKey
+		`{"host":"github","owner":"o"}`,                                 // missing repo
 		`{"host":"","owner":"o","repo":"r","path":"p","valuesKey":"k"}`, // missing host
 		`{not json}`,
 	} {
 		if _, err := ParseTemplateSource(bad); err == nil {
 			t.Errorf("config %q: want error", bad)
 		}
+	}
+}
+
+// TestTemplateSourceOf_DocumentModeEnvRefusesEdits pins the edit surface's
+// honest refusal on a root-shaped (valuesKey-less) env: a CR-less legacy
+// template has no per-template path there, so the propose must name the
+// spec.source requirement instead of writing to a guessed location.
+func TestTemplateSourceOf_DocumentModeEnvRefusesEdits(t *testing.T) {
+	env := &TemplateSource{Host: "github", Owner: "Harmostes", Repo: "templates", BaseBranch: "main"}
+	_, _, err := templateSourceOf(env, nil)
+	if err == nil {
+		t.Fatal("document-mode env with CR-less template: want refusal")
+	}
+	if !strings.Contains(err.Error(), "spec.source") {
+		t.Errorf("refusal %q must name the spec.source requirement", err)
 	}
 }
 

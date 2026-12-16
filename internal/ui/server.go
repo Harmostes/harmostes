@@ -325,9 +325,11 @@ func (s *Server) Routes() http.Handler {
 
 	// Templates — read-only catalog (WorkflowTemplate CRs discovered from the cluster)
 	pages.HandleFunc("GET /templates", s.handleTemplateList)
+	pages.HandleFunc("GET /templates/new", s.handleTemplateNew) // literal beats {name} — new-file authoring (#1087)
 	pages.HandleFunc("GET /templates/{name}", s.handleTemplateDetail)
 	pages.HandleFunc("GET /templates/{name}/revisions", s.handleTemplateRevisions)
 	pages.HandleFunc("POST /templates/{name}/propose", s.handleTemplatePropose)
+	pages.HandleFunc("POST /templates/new/propose", s.handleTemplateNewPropose) // literal beats {name} — new-file authoring (#1087)
 	pages.HandleFunc("GET /templates/{name}/source-files", s.handleTemplateSourceFiles)
 	pages.HandleFunc("GET /templates/{name}/source-file", s.handleTemplateSourceFile)
 	pages.HandleFunc("GET /workflows/{name}", s.handleWorkflowDetail)
@@ -564,6 +566,8 @@ func pageTitle(page string) string {
 		return "Templates"
 	case "pages/template_detail.html":
 		return "Template Detail"
+	case "pages/template_new.html":
+		return "New Template"
 	case "pages/workflows.html":
 		return "Workflows"
 	case "pages/detail.html":
@@ -597,6 +601,8 @@ func pageKey(page string) string {
 	case strings.HasPrefix(page, "pages/templates"):
 		return "templates"
 	case strings.HasPrefix(page, "pages/template_detail"):
+		return "templates"
+	case strings.HasPrefix(page, "pages/template_new"):
 		return "templates"
 	case strings.HasPrefix(page, "pages/workflows"):
 		return "workflows"

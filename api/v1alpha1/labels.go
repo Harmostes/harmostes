@@ -127,6 +127,14 @@ const (
 	// ACLs) read the label, not the graph.
 	KnowledgeLabel = "harmostes.dev/knowledge"
 
+	// CanvasTestLabel marks a Workflow created from the canvas editor's own
+	// template-shaped document (the throwaway-CR test loop, #1087). Value
+	// "true"; stamped at create (handleWorkflowCreate's specShape path),
+	// never taken from client input — every consumer (lists, cleanup, the
+	// editor's own test loop) can tell a canvas test apart from a composed
+	// template instance by label alone.
+	CanvasTestLabel = "harmostes.dev/canvas-test"
+
 	// AttemptLabel links an attempt-runner Job (and its pods, via the Job's
 	// pod template) to the Attempt CR that owns the run. Set by BuildJob;
 	// consumed by the UI's run-log discovery and the dispatcher's liveness
