@@ -109,6 +109,11 @@ func TestResolveAttempt_DerivesOnResolvedCopy(t *testing.T) {
 	wf.Namespace = "harmostes"
 	wf.Spec.TemplateRef = "pr-review"
 	wf.Spec.Source = v1alpha1.SourceSpec{Kind: "webhook"}
+	// A resolvable head: a review-ready workflow with no revision now DEFERS
+	// minting (#1090 — this fixture without the annotation WAS the zombie
+	// shape). The annotation is not this test's subject; it just lets the
+	// mint proceed so the kind assertion below can speak.
+	wf.Annotations = map[string]string{v1alpha1.TriggerRevisionAnnotation: "b3f0479be049"}
 
 	tmpl := &v1alpha1.WorkflowTemplate{}
 	tmpl.Name = "pr-review"
@@ -199,4 +204,46 @@ func TestResolveAttemptKnowledgeLabel(t *testing.T) {
 			t.Errorf("labels = %v, want knowledge=true via the RESOLVED copy", att.Labels)
 		}
 	})
+}
+
+// #1090: a webhook reconcile that loses the annotation race (reads the
+// Workflow before the webhook's revision-annotation patch lands) must NOT
+// mint a literal-"head" identity for a review-ready workflow — the zombie
+// class: 0-run attempts with objective "pr-review → head". Minting defers;
+// the next reconcile (annotation landed) derives the true per-head identity.
+func TestResolveAttempt_ReviewReadyWithoutRevisionDefers(t *testing.T) {
+	wf := &v1alpha1.Workflow{}
+	wf.Name = "pr-review-rhesadox"
+	wf.Namespace = "harmostes"
+	wf.Spec.TemplateRef = "pr-review"
+	wf.Spec.Source = v1alpha1.SourceSpec{Kind: "webhook"}
+	wf.Spec.ReviewReady = &v1alpha1.ReviewReadySpec{}
+	// Deliberately NO TriggerRevisionAnnotation — the race state.
+
+	r, name := attemptSubjectFixture(t, wf, nil)
+	if name != "" {
+		t.Fatalf("resolveAttempt minted %s for a review-ready workflow with no resolvable head — the #1090 zombie class", name)
+	}
+	// And nothing landed in the cluster either.
+	list := &v1alpha1.AttemptList{}
+	if err := r.List(context.Background(), list); err != nil {
+		t.Fatalf("list attempts: %v", err)
+	}
+	if len(list.Items) != 0 {
+		t.Fatalf("%d attempt(s) minted despite the deferred resolve — objective(s):", len(list.Items))
+	}
+
+	// The annotation lands (the webhook patch): the same reconcile derives
+	// the true identity — deferral must not lose canonical history.
+	// resolveAttempt reads the PASSED workflow, so the in-memory object
+	// carries the landed annotation; the fake client's copy never mattered.
+	wf.Annotations = map[string]string{v1alpha1.TriggerRevisionAnnotation: "4d9a2496a111"}
+	name = r.resolveAttempt(context.Background(), wf)
+	if name == "" {
+		t.Fatal("resolveAttempt still deferring after the revision annotation landed")
+	}
+	att := mintedAttempt(t, r, wf, name)
+	if att.Spec.Objective.TargetedState != "4d9a2496a111" {
+		t.Errorf("targeted = %q, want the landed webhook revision", att.Spec.Objective.TargetedState)
+	}
 }

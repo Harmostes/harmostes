@@ -79,12 +79,25 @@ func DeriveKind(wf *v1alpha1.Workflow) string {
 // else a pinned source revision, else "head" for schedule/poll triggers whose
 // exact head is discovered at runtime. All three are deterministic for a given
 // trigger, so Objective Identity is stable.
+//
+// Review-ready workflows never get the "head" fallback (#1090): a review is
+// PER-HEAD — the gate's ArmClaim mints the real per-head attempt at dispatch
+// — so a webhook reconcile that loses the annotation race (reconcile reads
+// the Workflow before the webhook's revision-annotation patch lands) must
+// not mint a literal-"head" identity. That identity is the zombie class:
+// 0-run attempts with objective "pr-review → head" that hold canonical
+// history and lie to operators about what ran. "" means "targeted state not
+// resolvable yet"; the controller's resolve site skips minting and the next
+// reconcile (annotation landed) derives the true identity.
 func DeriveTargetedState(wf *v1alpha1.Workflow, trigger TriggerContext) string {
 	if trigger.Revision != "" {
 		return trigger.Revision
 	}
 	if wf.Spec.Source.Revision != "" {
 		return wf.Spec.Source.Revision
+	}
+	if wf.Spec.ReviewReady != nil {
+		return ""
 	}
 	return "head"
 }
