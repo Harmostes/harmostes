@@ -35,9 +35,13 @@ spec:
               type: object
               required:
                 - description
-                - prepare
-                - agent
-                - deploy
+              # KS-6: a template declares EITHER a graph-native shape
+              # (spec.graph) OR the fixed prepare→agent→deploy pipeline.
+              # Structural `required` cannot say "unless", so the shape
+              # exclusivity is one CEL rule at the boundary.
+              x-kubernetes-validations:
+                - rule: "has(self.graph) || (has(self.prepare) && has(self.agent) && has(self.deploy))"
+                  message: "a template declares EITHER a graph-native shape (spec.graph) OR the fixed prepare/agent/deploy pipeline"
               properties:
                 description:
                   type: string
