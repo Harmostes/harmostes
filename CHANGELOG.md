@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.20](https://github.com/Harmostes/harmostes/compare/v1.12.19...v1.12.20) (2026-12-16)
+
+
+### Bug Fixes
+
+* node output template grammar — documented {{ nodes.X.outputs.Y }} now resolves ([#1096](https://github.com/Harmostes/harmostes/issues/1096)) ([a03cb15](https://github.com/Harmostes/harmostes/commit/a03cb15313e49c3c6aaab4bddd523e855a844a9d))
+
 ## [1.12.19](https://github.com/Harmostes/harmostes/compare/v1.12.18...v1.12.19) (2026-12-16)
 
 
