@@ -158,10 +158,13 @@ test-sol-pi:
 ## the emit left reviews graph-less, rhesadox#1864), the rest stay errors.
 ## Plus rig-brief's contract tests (#443): the prepare-time context
 ## enrichment must map changed files → components, name symbols with
-## file:line, compute blast radius, and fail open.
+## file:line, compute blast radius, and fail open. Plus rig-to-c4's LikeC4
+## grammar safety (llm-wiki-core #43/#44): no reserved word survives as an
+## element ident, and the emitted text is hook-stable.
 test-rig-emit:
 	python3 plugins/rig-emit/test_validator.py
 	python3 plugins/rig-emit/test_brief.py
+	python3 plugins/rig-emit/test_rig_to_c4.py
 
 ## test-integration: integration tier — the attempt ledger + review-claim
 ## lifecycles against a REAL API server (envtest) with the chart CRDs
