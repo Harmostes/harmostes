@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.22](https://github.com/Harmostes/harmostes/compare/v1.12.21...v1.12.22) (2026-12-16)
+
+
+### Features
+
+* canvas slice 5b — new-file template authoring + throwaway-CR test loop ([#1094](https://github.com/Harmostes/harmostes/issues/1094)) ([069b275](https://github.com/Harmostes/harmostes/commit/069b275efc7b22be667c3bcb86584c7c653891c1)), closes [#1087](https://github.com/Harmostes/harmostes/issues/1087)
+
 ## [1.12.21](https://github.com/Harmostes/harmostes/compare/v1.12.20...v1.12.21) (2026-12-16)
 
 
