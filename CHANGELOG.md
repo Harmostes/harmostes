@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.19](https://github.com/Harmostes/harmostes/compare/v1.12.18...v1.12.19) (2026-12-16)
+
+
+### Bug Fixes
+
+* defer review attempt mint without a resolvable head; refuse null-head claims ([#1090](https://github.com/Harmostes/harmostes/issues/1090)) ([#1095](https://github.com/Harmostes/harmostes/issues/1095)) ([bfb1417](https://github.com/Harmostes/harmostes/commit/bfb14174e25615460cba3175106a1ffde31eef15))
+
 ## [1.12.18](https://github.com/Harmostes/harmostes/compare/v1.12.17...v1.12.18) (2026-12-15)
 
 
