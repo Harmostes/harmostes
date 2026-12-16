@@ -2,6 +2,8 @@ package graph
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -210,4 +212,75 @@ func TestCodeGraphExecutorResolvesConfigTemplates(t *testing.T) {
 	if res.Outputs["scope"] != "codegraph-tibrezus-harmostes-abc1234def0" {
 		t.Errorf("scope = %v, want the template-resolved repo+SHA slug", res.Outputs["scope"])
 	}
+}
+
+// Fleet review: parse errors are SURFACED at the node boundary (outputs +
+// Feedback suffix), never dropped between Stats and the consumer.
+func TestCodeGraphExecutorSurfacesParseErrors(t *testing.T) {
+	bin := stubEnola(t)
+	t.Setenv("PATH", filepath.Dir(bin)+string(os.PathListSeparator)+"/usr/bin:/bin")
+
+	workdir := t.TempDir()
+	repoDir := filepath.Join(workdir, "repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	exec := NewCodeGraphExecutor(openCodeGraphStore(t.TempDir()))
+	res, err := exec.Execute(context.Background(), codegraphNode(`{"repo":"tibrezus/Harmostes","dir":"`+repoDir+`","out":"`+workdir+`/snap"}`), NodeEnv{
+		Workdir: workdir,
+		Attempt: "att-parse",
+		Inputs:  map[string]NodeOutputs{},
+	})
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	// The fixture's receipt carries quality.parse_errors = 1.
+	if res.Outputs["parseErrors"] != "1" {
+		t.Errorf("parseErrors = %v, want the receipt's 1 (surfaced, never dropped)", res.Outputs["parseErrors"])
+	}
+	if !strings.Contains(res.Feedback, "1 parse errors surfaced") {
+		t.Errorf("feedback must name the parse errors, got %q", res.Feedback)
+	}
+}
+
+// Fleet review: identity is revision-scoped — a snapshot with no git commit
+// has NO identity (every commit-less snapshot would collapse into one
+// "nosha" scope and the upsert import would merge their facts silently).
+func TestCodeGraphExecutorRefusesCommitlessSnapshot(t *testing.T) {
+	workdir := t.TempDir()
+	out := filepath.Join(workdir, "snap")
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Valid receipt, but git.commit absent — the one identity input
+	// LoadSnapshotDir does not gate.
+	facts := `{"kind":"module","name":"m","file":"a.go","line":1,"repo":"r","id":"aa"}`
+	receipt := `{"snapshot_id":"sha256:x","format_version":1,"enola_version":"0.5.8","generated_at":"2026-12-16T00:00:00Z","git":{},"quality":{"parse_errors":0},"output_hashes":{"facts.jsonl":"` + sha256hex(facts) + `"}}`
+	if err := os.WriteFile(filepath.Join(out, "receipt.json"), []byte(receipt), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(out, "facts.jsonl"), []byte(facts), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(t.TempDir(), "enola")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Dir(bin)+string(os.PathListSeparator)+"/usr/bin:/bin")
+
+	repoDir := filepath.Join(workdir, "repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	exec := NewCodeGraphExecutor(openCodeGraphStore(t.TempDir()))
+	_, err := exec.Execute(context.Background(), codegraphNode(`{"repo":"r","dir":"`+repoDir+`","out":"`+out+`"}`), NodeEnv{Attempt: "att", Workdir: workdir})
+	if err == nil || !strings.Contains(err.Error(), "no git commit") {
+		t.Fatalf("commitless snapshot must refuse (no identity), got %v", err)
+	}
+}
+
+// sha256hex is the test-local sha256:"hex" of s (the receipt hash format).
+func sha256hex(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return "sha256:" + hex.EncodeToString(sum[:])
 }

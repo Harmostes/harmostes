@@ -132,6 +132,17 @@ func (e *CodeGraphExecutor) Execute(ctx context.Context, node v1alpha1.NodeSpec,
 		return NodeResult{Status: StatusFailed, Feedback: "codegraph: " + err.Error()}, fmt.Errorf("codegraph: %w", err)
 	}
 
+	// Identity is revision-scoped (the scope slug's other half): a
+	// snapshot with no git commit has NO identity — shaShort would fold
+	// every commit-less snapshot of the repo into one "nosha" scope and
+	// the upsert import would merge their facts into a single corrupt
+	// graph, silently. Refuse here, next to the receipt gates.
+	if snap.Receipt.Git.Commit == "" {
+		err := fmt.Errorf("codegraph: receipt carries no git commit — identity is revision-scoped, refusing a snapshot with no identity (non-git source dir?)")
+		span.SetStatus(codes.Error, err.Error())
+		return NodeResult{Status: StatusFailed, Feedback: err.Error()}, err
+	}
+
 	scope := codegraph.ScopeFor(repo, snap.Receipt.Git.Commit)
 	span.SetAttributes(
 		attribute.String("harmostes.codegraph.scope", scope),
@@ -163,20 +174,30 @@ func (e *CodeGraphExecutor) Execute(ctx context.Context, node v1alpha1.NodeSpec,
 		return NodeResult{Status: StatusFailed, Feedback: err.Error()}, err
 	}
 
+	// ParseErrors are SURFACED, never a rejection (the receipt contract:
+	// signals, not thresholds) — surfaced means the node boundary, not
+	// just the Stats struct: downstream when:-routing or a guard node can
+	// treat a high count as a signal. The Feedback names it too, so a
+	// green node with a partial parse is visible in the timeline.
 	outputs := NodeOutputs{
-		"scope":     scope,
-		"revision":  snap.Receipt.Git.Commit,
-		"factsSHA":  snap.FactsSHA,
-		"entities":  fmt.Sprintf("%d", stats.Entities),
-		"relations": fmt.Sprintf("%d", stats.Relations),
-		"routes":    fmt.Sprintf("%d", stats.MatchedRoutes),
-		"skipped":   fmt.Sprintf("%d", stats.SkippedNoTarget),
+		"scope":       scope,
+		"revision":    snap.Receipt.Git.Commit,
+		"factsSHA":    snap.FactsSHA,
+		"entities":    fmt.Sprintf("%d", stats.Entities),
+		"relations":   fmt.Sprintf("%d", stats.Relations),
+		"routes":      fmt.Sprintf("%d", stats.MatchedRoutes),
+		"skipped":     fmt.Sprintf("%d", stats.SkippedNoTarget),
+		"parseErrors": fmt.Sprintf("%d", stats.ParseErrors),
+	}
+	feedback := fmt.Sprintf("codegraph: %s@%s → %s (%d entities, %d relations, %d routes)",
+		repo, shortSHA(snap.Receipt.Git.Commit), scope, stats.Entities, stats.Relations, stats.MatchedRoutes)
+	if stats.ParseErrors > 0 {
+		feedback += fmt.Sprintf(" [%d parse errors surfaced]", stats.ParseErrors)
 	}
 	return NodeResult{
-		Status:  StatusGreen,
-		Outputs: outputs,
-		Feedback: fmt.Sprintf("codegraph: %s@%s → %s (%d entities, %d relations, %d routes)",
-			repo, shortSHA(snap.Receipt.Git.Commit), scope, stats.Entities, stats.Relations, stats.MatchedRoutes),
+		Status:   StatusGreen,
+		Outputs:  outputs,
+		Feedback: feedback,
 	}, nil
 }
 
