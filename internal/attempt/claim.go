@@ -84,6 +84,16 @@ func DispatchLostWindowOpen(r *v1alpha1.ReviewClaimStatus, claimAge, horizon tim
 }
 
 func ArmClaim(ctx context.Context, c client.Client, scheme *runtime.Scheme, wf *v1alpha1.Workflow, pr, headSHA, label string, humanRequest bool) (*v1alpha1.Attempt, error) {
+	// A claim IS a per-head promise (#1090): the head names the objective
+	// identity, stamps status.review.headSHA, and feeds the sweep's
+	// same-head check. A null-head claim (armed mid-race, before the
+	// webhook's revision annotation landed) made every later re-request
+	// read as "nothing to do" and carries no identity at all. Refuse at
+	// the boundary — ArmClaim is the only claim writer — so the arm fails
+	// loudly and the next sweep re-arms with the resolved head.
+	if headSHA == "" {
+		return nil, fmt.Errorf("arm claim %s: empty head sha — webhook revision not yet resolved", pr)
+	}
 	// Pointer-local era read (r7 P1): attempt identity is (source repo,
 	// head SHA) — every era of this pointer IS this one object. The r6
 	// full-history List read the workflow's ENTIRE retained attempt set

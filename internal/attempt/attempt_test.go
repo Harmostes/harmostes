@@ -155,6 +155,18 @@ func TestDeriveTargetedState(t *testing.T) {
 	if got := DeriveTargetedState(wf, TriggerContext{Source: "schedule"}); got != "head" {
 		t.Errorf("none: got %q, want head", got)
 	}
+	// Review-ready workflows never get the "head" fallback (#1090): a
+	// review is per-head, and a webhook reconcile that raced the revision
+	// annotation used to mint literal-"head" zombies (0-run attempts with
+	// objective "pr-review → head"). Empty = defer minting.
+	rr := prReviewWorkflow()
+	rr.Spec.ReviewReady = &v1alpha1.ReviewReadySpec{}
+	if got := DeriveTargetedState(rr, TriggerContext{Source: "webhook"}); got != "" {
+		t.Errorf("review-ready, no revision: got %q, want \"\" (defer) — literal %q is the #1090 zombie identity", got, got)
+	}
+	if got := DeriveTargetedState(rr, TriggerContext{Revision: "abc123", Source: "webhook"}); got != "abc123" {
+		t.Errorf("review-ready with revision: got %q, want abc123", got)
+	}
 }
 
 // ===========================================================================

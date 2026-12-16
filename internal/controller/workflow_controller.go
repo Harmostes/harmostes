@@ -536,6 +536,17 @@ func (r *WorkflowReconciler) resolveAttempt(ctx context.Context, wf *v1alpha1.Wo
 		Revision: revision,
 		Source:   triggerSourceOf(wf),
 	})
+	if obj.TargetedState == "" {
+		// Review-ready, head not yet resolvable (#1090): the webhook's
+		// revision annotation has not landed (this reconcile raced the
+		// patch). Mint nothing — the gate's ArmClaim stamps the real
+		// per-head attempt at dispatch; minting here is the zombie class
+		// (0-run "pr-review → head" attempts). The next reconcile, after
+		// the annotation lands, derives the true identity.
+		log.FromContext(ctx).V(1).Info("attempt mint deferred (review-ready, revision annotation pending)",
+			"workflow", wf.Name)
+		return ""
+	}
 	att, _, err := attempt.ResolveOrCreate(ctx, r.Client, obj, attempt.ResolveOptions{
 		Namespace:   wf.Namespace,
 		WorkflowRef: wf.Namespace + "/" + wf.Name,

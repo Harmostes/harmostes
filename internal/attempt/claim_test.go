@@ -1155,3 +1155,29 @@ func TestMarkClaimDispatchedRecordsJobEdge(t *testing.T) {
 		t.Fatalf("edge not committed atomically: %+v", after.Status.Review)
 	}
 }
+
+// #1090: a claim IS a per-head promise. The 2026-12-15 incident armed a
+// claim with headSHA "" (mid-annotation-race) — it dispatched, stamped
+// status.review.headSHA null, and every later labeled re-request read the
+// sweep's same-head check as "nothing to do". ArmClaim is the only claim
+// writer: it refuses an empty head at the boundary, so a raced arm fails
+// loudly and the next sweep re-arms with the resolved head.
+func TestArmClaim_RefusesEmptyHeadSHA(t *testing.T) {
+	ctx := context.Background()
+	c := newFakeClient(t)
+	wf := wikiWorkflow()
+	_, err := armFor(t, ctx, c, wf, "git.rezus.cloud/tibrez/rhesadox#1864", "", "needs-review", false)
+	if err == nil {
+		t.Fatal("ArmClaim accepted an empty head sha — the null-head claim class #1090 closed must stay closed")
+	}
+	if !strings.Contains(err.Error(), "empty head sha") {
+		t.Errorf("error %q must name the empty-head refusal", err)
+	}
+	list := &v1alpha1.AttemptList{}
+	if err := c.List(ctx, list); err != nil {
+		t.Fatalf("list attempts: %v", err)
+	}
+	if len(list.Items) != 0 {
+		t.Fatalf("%d attempt(s) minted despite the refusal — the boundary must reject before any write", len(list.Items))
+	}
+}
