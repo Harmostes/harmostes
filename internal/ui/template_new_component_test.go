@@ -19,8 +19,10 @@ import (
 	"testing"
 
 	"github.com/PuerkitoBio/goquery"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	fakectrl "sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
 	"github.com/Harmostes/harmostes/internal/k8s"
 )
 
@@ -175,6 +177,66 @@ func TestComponent_TemplateNew_VocabularyEmbedded(t *testing.T) {
 	}
 	if testID(t, doc, "propose-new-button").Length() != 1 {
 		t.Error("propose panel missing with a template source configured")
+	}
+}
+
+// TestComponent_TemplateNew_VocabularyFromClusterAndDeadForge pins the
+// union contract (integration polish): the vocabulary is live-cluster
+// template plugins ∪ the env source's plugins/ root, and a DEAD forge
+// degrades to the cluster leg — it never empties the palette (the author
+// falls back to free-text inputs only when BOTH legs yield nothing). The
+// forge-positive leg is pinned by VocabularyEmbedded above.
+func TestComponent_TemplateNew_VocabularyFromClusterAndDeadForge(t *testing.T) {
+	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	deadURL := dead.URL
+	dead.Close() // closed: every request is a connection refusal
+
+	// Seed the live-cluster leg: a template whose prepare/gate/deploy plugin
+	// names are the fleet's own (the fixture pr-review shape).
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	fake := fakectrl.NewClientBuilder().WithScheme(k8s.Scheme()).WithObjects(
+		&v1alpha1.WorkflowTemplate{
+			ObjectMeta: metav1.ObjectMeta{Name: "pr-review", Namespace: "harmostes"},
+			Spec: v1alpha1.WorkflowTemplateSpec{
+				Prepare: v1alpha1.PrepareSpec{Plugin: v1alpha1.PluginRef{Name: "workspace"}},
+				Agent:   v1alpha1.AgentSpec{Gate: v1alpha1.GateRef{Plugin: v1alpha1.PluginRef{Name: "pr-review"}}},
+				Deploy:  v1alpha1.DeploySpec{Plugin: v1alpha1.PluginRef{Name: "workspace"}},
+			},
+		},
+	).Build()
+	srv, err := New(fake, "harmostes", logger, nil, nil)
+	if err != nil {
+		t.Fatalf("server: %v", err)
+	}
+	srv.SetDevWriteEnabled(true)
+	srv.SetTemplateSource(&TemplateSource{
+		Host: "github", Owner: "golden-owner", Repo: "golden-repo",
+		BaseBranch: "main", Path: "template.yaml",
+		APIBase: deadURL,
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/templates/new", nil)
+	req.Header.Set("X-Harmostes-Dev-User", "writer")
+	vocab := srv.templatePluginVocabulary(req)
+	if len(vocab) == 0 {
+		t.Fatal("vocabulary is empty — the cluster leg must carry the palette when the forge is dead")
+	}
+	// The fixture world's pr-review template runs prepare=workspace,
+	// gate=pr-review: the fleet's own plugins ARE the vocabulary.
+	saw := map[string]bool{}
+	for _, n := range vocab {
+		saw[n] = true
+	}
+	if !saw["workspace"] || !saw["pr-review"] {
+		t.Errorf("vocabulary = %v, want the live template's plugins (workspace, pr-review)", vocab)
+	}
+	for i := 1; i < len(vocab); i++ {
+		if vocab[i-1] >= vocab[i] {
+			t.Errorf("vocabulary not sorted+deduped: %v", vocab)
+			break
+		}
 	}
 }
 
