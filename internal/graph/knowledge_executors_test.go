@@ -600,34 +600,59 @@ func TestKnowledgeWriteResolvedEmptyArmEntryFails(t *testing.T) {
 // remnant), and a reference to a missing node or output renders the
 // literal "<no value>". The sweep in validateKnowledgeWrite (via
 // checkResolved) refuses both, before the store is opened. The documented
-// grammar {{ nodes.<id>.outputs.<name> }} itself does not resolve —
-// kernel-wide grammar drift, harmostes#1083 — and passes through raw
-// exactly like a parse failure.
+// grammar {{ nodes.<id>.outputs.<name> }} resolves since #1083 (the
+// resolver registers the `nodes` function) — its unresolved shapes fail
+// exactly like the .Nodes form's.
 
-// TestKnowledgeWriteUnresolvedTemplateDocumentedGrammarFails: the
-// DOCUMENTED grammar passes through raw (parse error — resolveTemplate's
-// data root is .Nodes), even though the named node and output EXIST. The
-// grammar is the fault; previously the entity committed with the literal
-// template text as its name.
-func TestKnowledgeWriteUnresolvedTemplateDocumentedGrammarFails(t *testing.T) {
+// TestKnowledgeWriteDocumentedGrammarResolves: the DOCUMENTED grammar
+// ({{ nodes.<id>.outputs.<name> }} — wiki Node-Type-Reference) resolves and
+// the write commits green. Before #1083 this template failed to parse and
+// the sweep refused it; the wiki-taught form was a lie to template authors.
+func TestKnowledgeWriteDocumentedGrammarResolves(t *testing.T) {
 	count, opener := newCountingOpener(t)
 	exec := NewKnowledgeWriteExecutor(opener, nil)
 	cfg := entityWriteCfg("wiki/Home")
-	cfg.Entity.Name = "{{ nodes.seed.outputs.ref }}"
+	cfg.Entity.ID = "{{ nodes.seed.outputs.ref }}"
 	node := knowledgeWriteNode("w", cfg)
 	env := writeEnv("att-1")
 	env.Inputs = map[string]NodeOutputs{"seed": {"ref": "wiki/Real"}}
-	_, err := exec.Execute(context.Background(), node, env)
-	if err == nil || !strings.Contains(err.Error(), "did not resolve to a concrete value") {
-		t.Fatalf("unresolved documented-grammar template must fail, got %v", err)
+	res, err := exec.Execute(context.Background(), node, env)
+	if err != nil || res.Status != StatusGreen {
+		t.Fatalf("documented-grammar template must resolve and commit, got %v %+v", err, res)
 	}
-	if !strings.Contains(err.Error(), "{{") {
-		t.Errorf("the raw template remnant must be named in the error, got %q", err)
+	// The resolved ID is what the store keyed on — outputs and the evidence
+	// reference both carry it.
+	if res.Outputs["ref"] != "wiki/Real" {
+		t.Fatalf("ref output = %v, want the resolved wiki/Real", res.Outputs["ref"])
 	}
-	if count.calls != 0 {
-		t.Fatalf("unresolved template must not open the store, opens=%d", count.calls)
+	if count.calls != 1 {
+		t.Fatalf("resolved template must open the store exactly once, opens=%d", count.calls)
 	}
 }
+
+// Read symmetry: the documented grammar resolves in read queries too —
+// the search runs against the resolved string, not the raw remnant.
+func TestKnowledgeReadDocumentedGrammarResolves(t *testing.T) {
+	count, opener := newCountingOpener(t)
+	exec := NewKnowledgeReadExecutor(opener)
+	node := knowledgeReadNode("lookup", KnowledgeReadConfig{
+		Scope: "wiki-harmostes",
+		Op:    KnowledgeOpSearch,
+		Query: "{{ nodes.x.outputs.q }}",
+	})
+	env := writeEnv("att-1")
+	env.Inputs = map[string]NodeOutputs{"x": {"q": "Alpha"}}
+	if _, err := exec.Execute(context.Background(), node, env); err != nil {
+		t.Fatalf("documented-grammar read query must resolve and run, got %v", err)
+	}
+	if count.calls != 1 {
+		t.Fatalf("resolved query must open the store exactly once, opens=%d", count.calls)
+	}
+}
+
+// The unresolved shapes of the documented grammar still fail pre-open —
+// unknown node/output render <no value>, and checkResolved refuses it
+// exactly like the .Nodes form's unresolved shapes (the #1084 sweep).
 
 // TestKnowledgeWriteUnresolvedTemplateNoValueFails: a missing node renders
 // the literal "<no value>" — non-empty, so it passed every earlier guard
@@ -721,15 +746,16 @@ func TestKnowledgeWriteArmEntryUnresolvedTemplateFails(t *testing.T) {
 }
 
 // TestKnowledgeReadUnresolvedTemplateQueryFails: read symmetry — an
-// unresolved query must fail before the store opens. Previously the search
-// ran against the literal remnant and reported GREEN with wrong results.
+// unresolved query (unknown node: renders <no value>) must fail before the
+// store opens. Previously the search ran against the literal remnant and
+// reported GREEN with wrong results.
 func TestKnowledgeReadUnresolvedTemplateQueryFails(t *testing.T) {
 	count, opener := newCountingOpener(t)
 	exec := NewKnowledgeReadExecutor(opener)
 	node := knowledgeReadNode("lookup", KnowledgeReadConfig{
 		Scope: "wiki-harmostes",
 		Op:    KnowledgeOpSearch,
-		Query: "{{ nodes.x.outputs.q }}",
+		Query: "{{ nodes.absent.outputs.q }}",
 	})
 	env := writeEnv("att-1")
 	env.Inputs = map[string]NodeOutputs{"x": {"q": "Alpha"}}
@@ -737,8 +763,8 @@ func TestKnowledgeReadUnresolvedTemplateQueryFails(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "did not resolve to a concrete value") {
 		t.Fatalf("unresolved read query must fail, got %v", err)
 	}
-	if !strings.Contains(err.Error(), "{{") {
-		t.Errorf("the raw template remnant must be named in the error, got %q", err)
+	if !strings.Contains(err.Error(), "<no value>") {
+		t.Errorf("the unresolved shape must be named in the error (#1083: unknown nodes render <no value>), got %q", err)
 	}
 	if count.calls != 0 {
 		t.Fatalf("unresolved query must not open the store, opens=%d", count.calls)

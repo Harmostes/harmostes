@@ -46,8 +46,11 @@ type NodeSpec struct {
 	Config json.RawMessage `json:"config,omitempty"`
 
 	// Outputs declares the output names this node produces.
-	// Downstream nodes reference these via template expressions:
+	// Downstream nodes reference these via template expressions —
+	// the documented form:
 	//   {{ nodes.<id>.outputs.<name> }}
+	// or the historic form (identical resolution, #1083):
+	//   {{ .Nodes.<id>.<output> }}
 	//+optional
 	Outputs []string `json:"outputs,omitempty"`
 

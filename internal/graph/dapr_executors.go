@@ -1,11 +1,9 @@
 package graph
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"strings"
-	"text/template"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -226,23 +224,20 @@ func errKnowledgeUnavailable(span trace.Span) (NodeResult, error) {
 
 // resolveTemplate renders a Go text/template against node inputs. If the string
 // contains no template delimiters ({{), it is returned as-is. Parse or
-// execution errors return the original string unchanged.
+// execution errors return the original string unchanged. The grammar (both
+// forms, one truth) lives in template.go — the SAME grammar every evaluator
+// in this package speaks (#1083).
 func resolveTemplate(tmpl string, inputs map[string]NodeOutputs) string {
 	if !strings.Contains(tmpl, "{{") {
 		return tmpl
 	}
-	t, err := template.New("resolve").Parse(tmpl)
+	t, data, err := newGrammarTemplate("resolve", tmpl, inputs)
 	if err != nil {
 		return tmpl
 	}
-	data := struct {
-		Nodes map[string]NodeOutputs
-	}{
-		Nodes: inputs,
-	}
-	var buf bytes.Buffer
-	if err := t.Execute(&buf, data); err != nil {
+	out, ok := renderGrammar(t, data)
+	if !ok {
 		return tmpl
 	}
-	return buf.String()
+	return out
 }

@@ -59,15 +59,14 @@ func TestKnowledgeWorkflowJoinsStoreMutationsIntoAttemptEvidence(t *testing.T) {
 			knowledgeReadNode("lookup", KnowledgeReadConfig{
 				Scope: "wiki-harmostes",
 				Op:    KnowledgeOpSearch,
-				// The resolver's actual template grammar (the doc'd
-				// nodes.<id>.outputs.<name> form predates KS-2 and does not
-				// resolve — pre-existing drift, recorded in the KS-2 report).
-				Query: "{{ .Nodes.seed.ref }}",
+				// The documented grammar (#1083): the end-to-end
+				// workflow pins the form the wiki teaches.
+				Query: "{{ nodes.seed.outputs.ref }}",
 			}),
 			knowledgeReadNode("dossier", KnowledgeReadConfig{
 				Scope: "wiki-harmostes",
 				Op:    KnowledgeOpEntity,
-				ID:    "{{ .Nodes.seed.ref }}",
+				ID:    "{{ nodes.seed.outputs.ref }}",
 			}),
 		},
 		Edges: []v1alpha1.EdgeSpec{

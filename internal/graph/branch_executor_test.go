@@ -143,3 +143,30 @@ func TestBranchEvaluatorDirect(t *testing.T) {
 		})
 	}
 }
+
+// #1083, fleet review: evaluateCondition is the SECOND template evaluator
+// (branch nodes + edge When) — it must speak the same grammar as
+// resolveTemplate. Before the shared evaluator, a documented-grammar
+// condition failed to PARSE (bare identifier = undefined function) and
+// parse errors map to false: a branch goes green with changed=false, a
+// When edge silently does not traverse. Green node, wrong routing.
+func TestEvaluateConditionDocumentedGrammar(t *testing.T) {
+	inputs := map[string]NodeOutputs{
+		"build": {"changed": "true", "artifact": "app.tar"},
+	}
+	if !evaluateCondition("{{ nodes.build.outputs.changed }}", inputs) {
+		t.Error("documented-grammar condition must resolve true — a parse failure here silently routes wrong (#1083)")
+	}
+	if evaluateCondition("{{ nodes.build.outputs.changed == \"false\" }}", inputs) {
+		t.Error("negated condition must be false")
+	}
+	if !evaluateCondition("{{ eq .Nodes.build.artifact \"app.tar\" }}", inputs) {
+		t.Error("historic form must keep resolving in conditions")
+	}
+	if evaluateCondition("", inputs) {
+		t.Error("empty condition stays false")
+	}
+	if evaluateCondition("{{ nodes.absent.outputs.changed }}", inputs) {
+		t.Error("unknown node renders <no value>, which is not \"true\" — must stay false")
+	}
+}

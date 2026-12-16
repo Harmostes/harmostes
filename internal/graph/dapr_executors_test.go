@@ -529,3 +529,35 @@ func TestResolveTemplateParseError(t *testing.T) {
 		t.Errorf("resolveTemplate = %q, want original", got)
 	}
 }
+
+// #1083: the DOCUMENTED grammar ({{ nodes.<id>.outputs.<name> }} — wiki
+// Node-Type-Reference, NodeOutputs doc comment) must resolve. Before the
+// fix every template written per the docs failed to parse (a bare
+// identifier is a function reference in text/template, and no `nodes`
+// function was registered); the fleet only worked because its templates
+// used the historic .Nodes form. Both grammars resolve from the same
+// inputs now; neither is deprecated.
+func TestResolveTemplateDocumentedGrammar(t *testing.T) {
+	inputs := map[string]NodeOutputs{
+		"prepare": {"hash": "cafe000"},
+	}
+	if got := resolveTemplate("{{ nodes.prepare.outputs.hash }}", inputs); got != "cafe000" {
+		t.Errorf("documented grammar = %q, want cafe000 — the wiki-taught form must resolve (#1083)", got)
+	}
+	// The historic form stays working: every fleet template ships it.
+	if got := resolveTemplate("{{ .Nodes.prepare.hash }}", inputs); got != "cafe000" {
+		t.Errorf("historic grammar = %q, want cafe000 — existing templates must keep resolving", got)
+	}
+	// Both in one template (a payload mixing eras).
+	if got := resolveTemplate("{{ .Nodes.prepare.hash }}:{{ nodes.prepare.outputs.hash }}", inputs); got != "cafe000:cafe000" {
+		t.Errorf("mixed grammars = %q, want cafe000:cafe000", got)
+	}
+	// An unknown node/output still renders <no value> — the shape
+	// checkResolved rejects before a node opens anything.
+	if got := resolveTemplate("{{ nodes.absent.outputs.hash }}", inputs); got != "<no value>" {
+		t.Errorf("unknown node = %q, want <no value>", got)
+	}
+	if got := resolveTemplate("{{ nodes.prepare.outputs.absent }}", inputs); got != "<no value>" {
+		t.Errorf("unknown output = %q, want <no value>", got)
+	}
+}

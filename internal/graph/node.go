@@ -78,7 +78,10 @@ type NodeEnv struct {
 }
 
 // NodeOutputs holds the outputs of a single node, available to downstream nodes
-// via template expressions: {{ nodes.<id>.outputs.<name> }}.
+// via template expressions — the documented {{ nodes.<id>.outputs.<name> }}
+// form and the historic {{ .Nodes.<id>.<output> }} form resolve identically
+// (#1083) in every kernel evaluator: config strings and branch/When conditions
+// alike.
 type NodeOutputs map[string]any
 
 // NodeResult is what a NodeExecutor returns after running a node.

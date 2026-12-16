@@ -1,11 +1,9 @@
 package graph
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"strings"
-	"text/template"
 
 	"go.opentelemetry.io/otel/attribute"
 
@@ -65,28 +63,25 @@ func (e *BranchExecutor) Execute(ctx context.Context, node v1alpha1.NodeSpec, en
 }
 
 // evaluateCondition renders the template against the inputs and returns true if
-// the result is "true" (case-insensitive). Errors default to false.
+// the result is "true" (case-insensitive). Errors default to false. The grammar
+// is the kernel-wide one (template.go, #1083): branch conditions and edge When
+// expressions speak BOTH {{ nodes.<id>.outputs.<name> }} and {{ .Nodes.<id>... }}
+// — the same forms config strings resolve, so an author's grammar never depends
+// on which field they wrote it in.
 func evaluateCondition(condition string, inputs map[string]NodeOutputs) bool {
 	if condition == "" {
 		return false
 	}
 
-	tmpl, err := template.New("branch").Parse(condition)
+	tmpl, data, err := newGrammarTemplate("branch", condition, inputs)
 	if err != nil {
 		return false
 	}
 
-	data := struct {
-		Nodes map[string]NodeOutputs
-	}{
-		Nodes: inputs,
-	}
-
-	var buf bytes.Buffer
-	if err := tmpl.Execute(&buf, data); err != nil {
+	result, ok := renderGrammar(tmpl, data)
+	if !ok {
 		return false
 	}
 
-	result := strings.TrimSpace(buf.String())
-	return strings.EqualFold(result, "true")
+	return strings.EqualFold(strings.TrimSpace(result), "true")
 }
