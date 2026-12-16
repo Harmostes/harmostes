@@ -84,14 +84,37 @@ def sanitize(name: str) -> str:
     return ident or "unnamed"
 
 
+# The C4 grammar's own words. Used as an element identifier the parser fails
+# AT the declaration, and the failure cascades: every declaration after it is
+# lost, so one keyword ident surfaces as a storm of
+# "Could not resolve reference to Referenceable named …" errors.
+# Measured against `likec4 --version` == 1.59.3 by probing
+# `<word> = component '<word>.x'` inside a model block — rejected as idents:
+#   link, shape, view, title, specification, description, self, from, kind,
+#   style, border, opacity, color, icon, extends
+# The rest of this set is defensive: renaming an identifier that turns out
+# not to be reserved costs nothing, missing one costs a red arch gate.
+C4_RESERVED = frozenset({
+    # measured rejected
+    "link", "shape", "view", "title", "specification", "description", "self",
+    "from", "kind", "style", "border", "opacity", "color", "icon", "extends",
+    # defensive
+    "node", "group", "graph", "model", "element", "type", "imports", "contained",
+    "root", "implicit", "children", "siblings", "neighbors", "direction",
+    "to", "source", "target", "ref", "alias", "implements", "label", "docs",
+})
+
+
 def unique_ident(name: str, used: set[str]) -> str:
     """Generate a unique identifier from a name."""
     base = sanitize(name)
     if not base[0].islower() and not base[0] == "_":
         base = base[0].lower() + base[1:]
+    if base in C4_RESERVED:
+        base = f"{base}Element"   # camelCase: identifiers carry no underscores
     ident = base
     n = 2
-    while ident in used:
+    while ident in used or ident in C4_RESERVED:
         ident = f"{base}{n}"
         n += 1
     used.add(ident)
@@ -329,7 +352,17 @@ def generate_c4(rig: dict, source_dir: Path | None,
     lines.append("}")
     lines.append("")
 
-    return "\n".join(lines)
+    # Rstripped per PHYSICAL line. A doc comment is one entry of `lines`
+    # holding embedded newlines, so rstripping the entries leaves trailing
+    # spaces on every interior line of a multi-line description — which is
+    # what the instance's `trailing-whitespace` hook then rewrites on a
+    # human commit, so the arch workflow's bytes and a reviewer's bytes
+    # differ for the same rig.db. C4 has no trailing-space semantics.
+    text = "\n".join(line.rstrip() for line in "\n".join(lines).splitlines())
+    # Exactly one trailing newline: instances run an `end-of-file-fixer`
+    # pre-commit hook, so an artifact without one is rewritten on the first
+    # human commit — the same generator-vs-hook divergence as the padding.
+    return text.rstrip("\n") + "\n"
 
 
 # ── Entry point ───────────────────────────────────────────────────────
