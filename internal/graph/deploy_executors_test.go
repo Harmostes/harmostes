@@ -568,8 +568,8 @@ func TestRegistryHasDeploymentNodes(t *testing.T) {
 		t.Error("registry should have flux-reconcile")
 	}
 	types := r.Types()
-	if len(types) != 11 {
-		t.Errorf("registry has %d types, want 11: %v", len(types), types)
+	if len(types) != 12 {
+		t.Errorf("registry has %d types, want 12: %v", len(types), types)
 	}
 }
 

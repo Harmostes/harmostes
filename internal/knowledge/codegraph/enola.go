@@ -28,14 +28,21 @@ const GenerateTimeout = 10 * time.Minute
 // snapshot dir it wrote. A non-zero exit is a refusal (the integration
 // doc's rule: do not ingest files already present from a failed run).
 //
+// outDir is passed as `--out` so the snapshot lands at a caller-chosen,
+// deterministic location — single-repo runs otherwise write <repo>/.enola,
+// while cluster runs (enola auto-detects a folder of ≥2 repos and links
+// them) otherwise scatter to the cluster's default dir; either way the
+// executor must know exactly where the receipt is. The dir must not exist
+// beforehand with content (enola refuses to overwrite a live graph dir).
+//
 // Env is ENUMERATED by the caller (never inherited verbatim): the worker's
 // agent-env boundary test mechanically fails any exec spawn that does not
 // set cmd.Env. A nil env means a minimal PATH-only environment.
-func Generate(ctx context.Context, bin, repoDir string, env []string) (string, error) {
+func Generate(ctx context.Context, bin, repoDir, outDir string, env []string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, GenerateTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, bin, "--generate", repoDir)
+	cmd := exec.CommandContext(ctx, bin, "--generate", repoDir, "--out", outDir)
 	cmd.Dir = repoDir
 	cmd.Env = env
 	var stderr strings.Builder
@@ -43,9 +50,8 @@ func Generate(ctx context.Context, bin, repoDir string, env []string) (string, e
 	if err := cmd.Run(); err != nil {
 		return "", fmt.Errorf("codegraph: enola --generate %s failed: %w (stderr: %s)", repoDir, err, strings.TrimSpace(stderr.String()))
 	}
-	dir := SnapshotDir(repoDir)
-	if _, err := os.Stat(dir); err != nil {
-		return "", fmt.Errorf("codegraph: enola exited 0 but wrote no snapshot dir %s: %w", dir, err)
+	if _, err := os.Stat(outDir); err != nil {
+		return "", fmt.Errorf("codegraph: enola exited 0 but wrote no snapshot dir %s: %w", outDir, err)
 	}
-	return dir, nil
+	return outDir, nil
 }

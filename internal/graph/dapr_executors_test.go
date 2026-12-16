@@ -468,7 +468,7 @@ func TestNewDefaultRegistryIncludesDaprTypes(t *testing.T) {
 	r := NewDefaultRegistry(deps)
 
 	expected := []string{
-		"agent", "branch", "dapr-publish", "dapr-state-get", "dapr-state-set",
+		"agent", "branch", "codegraph", "dapr-publish", "dapr-state-get", "dapr-state-set",
 		"flux-reconcile", "gate", "knowledge-read", "knowledge-write", "plugin", "vela-app",
 	}
 	got := r.Types()

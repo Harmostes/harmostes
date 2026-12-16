@@ -71,6 +71,13 @@ func DeriveKind(wf *v1alpha1.Workflow) string {
 	if v1alpha1.WorkflowConfigFork(wf) != "" {
 		return v1alpha1.ObjectiveKindForkSync
 	}
+	// Graph-native templates derive from their node types (KS-6) — the
+	// gate-plugin map below only sees the fixed shape's gate. An unmapped
+	// graph falls through to the gate fallback (empty gate name →
+	// documentation-sync), the same dominance the fixed shape has.
+	if kind := v1alpha1.ObjectiveKindForGraph(wf.Spec.Graph); kind != "" {
+		return kind
+	}
 	return v1alpha1.ObjectiveKindForGate(wf.Spec.Agent.Gate.Plugin.Name)
 }
 
@@ -113,6 +120,8 @@ func DesiredOutcome(kind string) string {
 		return "fork release branch synced to upstream with a green build"
 	case v1alpha1.ObjectiveKindDeploymentChange:
 		return "cluster reaches the declared desired state"
+	case v1alpha1.ObjectiveKindCodeGraph:
+		return "code graph of the watched source imported at the exact SHA"
 	default:
 		return "objective achieved"
 	}

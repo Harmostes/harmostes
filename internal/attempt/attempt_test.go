@@ -684,3 +684,46 @@ func TestRecordRunOutcome_AppendsEnvelopesAndEvidence(t *testing.T) {
 		t.Errorf("evidence should be deduped, got %d", len(got.Status.Evidence))
 	}
 }
+
+// KS-6: graph-native templates derive their Objective Kind from NODE TYPES
+// (the same single-source-of-truth pattern as the gate-plugin map, one
+// level up). Without this rule a graph-native workflow fell through to the
+// gate fallback and minted documentation-sync for every attempt — the
+// #584/#1005 mislabeling class on a new archetype.
+func TestDeriveKind_GraphNativeCodeGraph(t *testing.T) {
+	graph := &v1alpha1.GraphSpec{Nodes: []v1alpha1.NodeSpec{
+		{ID: "prepare", Type: "plugin"},
+		{ID: "snapshot", Type: v1alpha1.NodeTypeCodeGraph},
+	}}
+	wf := &v1alpha1.Workflow{Spec: v1alpha1.WorkflowSpec{Graph: graph}}
+	if got := DeriveKind(wf); got != v1alpha1.ObjectiveKindCodeGraph {
+		t.Errorf("DeriveKind = %q, want code-graph (graph-native node-type rule)", got)
+	}
+	// ReviewReady still dominates (the review archetype wins its own shape).
+	wf.Spec.ReviewReady = &v1alpha1.ReviewReadySpec{}
+	if got := DeriveKind(wf); got != v1alpha1.ObjectiveKindPRReview {
+		t.Errorf("DeriveKind = %q, want pr-review (reviewReady dominates)", got)
+	}
+	wf.Spec.ReviewReady = nil
+	// Fork source still dominates.
+	wf.Spec.Source.Fork = &v1alpha1.ForkSource{URL: "https://example.com/fork"}
+	if got := DeriveKind(wf); got != v1alpha1.ObjectiveKindForkSync {
+		t.Errorf("DeriveKind = %q, want fork-sync (fork source dominates)", got)
+	}
+}
+
+func TestObjectiveKindForGraph_NilAndUnmapped(t *testing.T) {
+	if got := v1alpha1.ObjectiveKindForGraph(nil); got != "" {
+		t.Errorf("nil graph = %q, want empty (not graph-native)", got)
+	}
+	unmapped := &v1alpha1.GraphSpec{Nodes: []v1alpha1.NodeSpec{{ID: "n", Type: "plugin"}}}
+	if got := v1alpha1.ObjectiveKindForGraph(unmapped); got != "" {
+		t.Errorf("unmapped graph = %q, want empty (falls through to the gate fallback)", got)
+	}
+}
+
+func TestDesiredOutcome_CodeGraph(t *testing.T) {
+	if got := DesiredOutcome(v1alpha1.ObjectiveKindCodeGraph); got != "code graph of the watched source imported at the exact SHA" {
+		t.Errorf("DesiredOutcome(code-graph) = %q", got)
+	}
+}

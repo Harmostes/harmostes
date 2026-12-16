@@ -38,3 +38,28 @@ func ObjectiveKindForGate(gateName string) string {
 	}
 	return ObjectiveKindDocumentationSync
 }
+
+// GraphObjectiveKinds maps NODE TYPES to Objective Kinds for graph-native
+// workflows — the same single-source-of-truth pattern as
+// GateObjectiveKinds, one level up: a graph shape's kind derives from what
+// its nodes DO, data-driven, no switch-on-name. A graph-native workflow
+// whose nodes carry no entry here keeps documentation-sync (the fixed-shape
+// pipeline's fallback).
+var GraphObjectiveKinds = map[string]string{
+	"codegraph": ObjectiveKindCodeGraph,
+}
+
+// ObjectiveKindForGraph returns the Objective Kind for a graph-native
+// workflow spec: the kind of the first node type with a mapping. Nil-safe —
+// a nil graph is not a graph-native workflow.
+func ObjectiveKindForGraph(g *GraphSpec) string {
+	if g == nil {
+		return ""
+	}
+	for i := range g.Nodes {
+		if kind, ok := GraphObjectiveKinds[g.Nodes[i].Type]; ok {
+			return kind
+		}
+	}
+	return ""
+}

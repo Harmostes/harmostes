@@ -120,6 +120,18 @@ func ApplyTemplateDefaults(wf *Workflow, tmpl *WorkflowTemplate) {
 		s.Sessions = t.Sessions
 	}
 
+	// Graph: whole-struct inherit — a graph-native TEMPLATE shape (KS-6):
+	// the template is the archetype registry; a template may declare an
+	// explicit node graph instead of the fixed prepare→agent→deploy
+	// pipeline, and thin instances inherit it whole (invariant: instances
+	// stay thin). Instance wins: a graph on the instance itself is
+	// standalone graph-native and is not overridden. The worker's rule is
+	// unchanged — Graph non-nil means the graph executor runs and the
+	// fixed-shape fields are ignored.
+	if s.Graph == nil {
+		s.Graph = t.Graph
+	}
+
 	// Attachments: same whole-struct inherit — the shared-store claim
 	// (#704) is one storage decision, declared on the template, not a
 	// per-instance knob. Without this the template's attachments never
@@ -149,6 +161,50 @@ func ApplyTemplateDefaults(wf *Workflow, tmpl *WorkflowTemplate) {
 			}
 			if merged, err := json.Marshal(base); err == nil {
 				s.Prepare.Config = merged
+			}
+		}
+	}
+
+	// Graph-native templates: the instance scope overlays the `.config`
+	// dialect object of EVERY plugin node, same per-KEY rule (KS-6). The
+	// fixed shape's overlay target is prepare.config — but a graph
+	// template has no fixed prepare; its plugin nodes ARE the config
+	// surface, and the scope[] contract ("the UI creation form renders
+	// from it, the creation handler builds spec.config exclusively from
+	// its params — the template defines its own dialect end-to-end")
+	// applies to the whole graph. The overlay lands in the node's
+	// PluginNodeConfig.config sub-object (the documented dialect home —
+	// it reaches the plugin as HARMOSTES_SPEC.config); the ref fields
+	// (name/configMap/args/timeout) are never touched. Non-plugin nodes
+	// (agent/codegraph/branch) are NOT overlaid: typed executors
+	// strict-parse their own schemas and an injected unknown key would
+	// fail them loud.
+	if len(s.Config) > 0 && s.Graph != nil {
+		var inst map[string]any
+		if err := json.Unmarshal(s.Config, &inst); err == nil && inst != nil {
+			for i := range s.Graph.Nodes {
+				n := &s.Graph.Nodes[i]
+				if n.Type != "plugin" || len(n.Config) == 0 {
+					continue
+				}
+				var pc struct {
+					Config map[string]any `json:"config"`
+				}
+				if err := json.Unmarshal(n.Config, &pc); err != nil {
+					continue // opaque plugin node config is left alone
+				}
+				if pc.Config == nil {
+					pc.Config = map[string]any{}
+				}
+				for k, v := range inst {
+					pc.Config[k] = v
+				}
+				base := map[string]any{}
+				_ = json.Unmarshal(n.Config, &base) // non-object → keep ref fields best-effort
+				base["config"] = pc.Config
+				if merged, err := json.Marshal(base); err == nil {
+					n.Config = merged
+				}
 			}
 		}
 	}

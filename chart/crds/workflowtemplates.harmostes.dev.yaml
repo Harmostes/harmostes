@@ -35,9 +35,17 @@ spec:
               type: object
               required:
                 - description
-                - prepare
-                - agent
-                - deploy
+              # KS-6: a template declares EITHER a graph-native shape
+              # (spec.graph) OR the fixed prepare→agent→deploy pipeline.
+              # Structural `required` cannot say "unless", so the two valid
+              # shapes are one CEL rule at the boundary. Both-shapes-present
+              # stays VALID deliberately: the acceptance-matrix probe fills
+              # every leaf and must round-trip; precedence is documented in
+              # the message (the worker ignores the fixed fields when graph
+              # is set).
+              x-kubernetes-validations:
+                - rule: "has(self.graph) || (has(self.prepare) && has(self.agent) && has(self.deploy))"
+                  message: "a template declares a graph-native shape (spec.graph) OR the fixed prepare/agent/deploy pipeline; if BOTH are declared the graph wins and the fixed fields are stored-but-ignored — declare one"
               properties:
                 description:
                   type: string
@@ -189,6 +197,59 @@ spec:
                   properties:
                     pvc: { type: string }
                     ttl: { type: string }
+
+                # graph-native template shape (KS-6): explicit nodes + edges
+                # instead of the fixed prepare→agent→deploy pipeline. The
+                # template is the archetype registry — a template may ship
+                # ANY shape — and thin instances inherit it whole. The
+                # worker's rule is unchanged: graph non-nil means the graph
+                # executor runs and the fixed-shape fields are ignored.
+                graph:
+                  type: object
+                  description: Graph-native template shape (nodes + edges). Workflows using this template run the graph executor.
+                  properties:
+                    nodes:
+                      type: array
+                      items:
+                        type: object
+                        required: [id, type]
+                        properties:
+                          id: { type: string }
+                          type:
+                            type: string
+                            enum: [plugin, agent, gate, branch, dapr-state-get, dapr-state-set, dapr-publish, vela-app, flux-reconcile, http-call, human-gate, knowledge-write, knowledge-read, codegraph, external]
+                          label: { type: string, description: "Optional display label for the map (falls back to id)" }
+                          config: { type: object, x-kubernetes-preserve-unknown-fields: true }
+                          outputs: { type: array, items: { type: string } }
+                          when: { type: string }
+                          timeout: { type: string }
+                          background: { type: boolean, description: "#668 side work: failure recorded, never fatal; must be a leaf" }
+                          requires:
+                            type: array
+                            items:
+                              type: object
+                              required: [binding, capability]
+                              properties:
+                                binding:    { type: string }
+                                capability: { type: string }
+                          retry:
+                            type: object
+                            properties:
+                              maxAttempts:
+                                type: integer
+                                minimum: 1
+                                maximum: 5
+                              initialDelay: { type: string }
+                              maxDelay: { type: string }
+                    edges:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          from: { type: string }
+                          to: { type: string }
+                          when: { type: string }
+                          maxRetries: { type: integer }
 
                 # three-tier 1c (#787): the template's own repo — one source
                 # of truth. Set = the MR bridge proposes against THIS repo
