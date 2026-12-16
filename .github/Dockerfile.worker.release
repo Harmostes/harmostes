@@ -95,7 +95,7 @@ RUN curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors "https://github.com/
     && mkdir -p /tmp/enolax && tar -xzf /tmp/enola.tgz -C /tmp/enolax \
     && F="$(find /tmp/enolax -type f -name 'enola-*')" && [ "$(printf '%s\n' "$F" | wc -l)" = "1" ] \
     && install -m 0755 "$F" /usr/local/bin/enola \
-    && rm -rf /tmp/enolax /tmp/enola.tgz /tmp/enola.sha && enola version
+    && rm -rf /tmp/enolax /tmp/enola.tgz /tmp/enola.sha && enola --version
 
 # Built-in plugins shipped in the image.
 COPY plugins/noop/noop.sh          /usr/local/lib/harmostes/plugins/noop.sh
