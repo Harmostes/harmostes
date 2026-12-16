@@ -107,6 +107,22 @@ RUN curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors "https://github.com/
     && install -m 0755 "$F" /usr/local/bin/fj \
     && rm -rf /tmp/fjx /tmp/fj.tgz /tmp/fj.sha && fj version
 
+# enola — the code-graph producer (KS-5, ADR-0028 §4): deterministic,
+# no-LLM snapshot generation for the Knowledge Store's Code Graphs. Its
+# format_version contract (v1) is enforced by internal/knowledge/codegraph's
+# snapshot reader; the binary is consumed as a subprocess (its snapshot
+# machinery is internal/ packages — no Go dependency exists).
+# KEEP IN SYNC: this block is duplicated in .github/Dockerfile.worker.release
+# (guard: internal/piargs TestPinnedVersionsAgree pins ENOLA_VERSION).
+ARG TARGETARCH
+RUN curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors "https://github.com/enola-labs/enola/releases/download/v0.5.8/enola-0.5.8-linux-${TARGETARCH}.tar.gz" -o /tmp/enola.tgz \
+    && curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors "https://github.com/enola-labs/enola/releases/download/v0.5.8/enola-0.5.8-linux-${TARGETARCH}.sha256" -o /tmp/enola.sha \
+    && grep "enola-0.5.8-linux-${TARGETARCH}.tar.gz$" /tmp/enola.sha | sed "s#  .*#  /tmp/enola.tgz#" | sha256sum -c - \
+    && mkdir -p /tmp/enolax && tar -xzf /tmp/enola.tgz -C /tmp/enolax \
+    && F="$(find /tmp/enolax -type f -name 'enola-*')" && [ "$(printf '%s\n' "$F" | wc -l)" = "1" ] \
+    && install -m 0755 "$F" /usr/local/bin/enola \
+    && rm -rf /tmp/enolax /tmp/enola.tgz /tmp/enola.sha && enola --version
+
 # Built-in plugins shipped in the image (ConfigMap plugins mount under /plugins)
 # ADR-0011: every production plugin is a built-in — workspace/pr-review/
 # engine entry point; its payload rides in the chart as ConfigMaps mounted at

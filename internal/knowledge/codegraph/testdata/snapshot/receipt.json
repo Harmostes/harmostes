@@ -1,0 +1,24 @@
+{
+  "snapshot_id": "sha256:testfixture0000000000000000000000000000000000000000000000000000",
+  "format_version": 1,
+  "enola_version": "0.5.8",
+  "generated_at": "2026-12-15T12:00:00Z",
+  "duration": "1.2s",
+  "repo_path": "/fixtures/cluster",
+  "git": {
+    "ref": "main",
+    "commit": "abc1234def0",
+    "dirty": false
+  },
+  "extractors": {},
+  "config_hash": "sha256:cfg",
+  "output_hashes": {
+    "facts.jsonl": "sha256:9f992398190cb96f072b27958c6a95d579ee782b2a606ec09388382da6d0ea23"
+  },
+  "fact_count": 6,
+  "quality": {
+    "files_seen": 9,
+    "parsed": 8,
+    "parse_errors": 1
+  }
+}

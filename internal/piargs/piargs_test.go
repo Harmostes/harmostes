@@ -455,6 +455,29 @@ func TestPinnedVersionsAgree(t *testing.T) {
 			t.Errorf("ci.yml hardcodes a PI_VERSION literal (%q) — derive it from Dockerfile.worker instead", strings.TrimSpace(line))
 		}
 	}
+	// enola's pin is inline in both images' RUN lines (fj pattern — no ARG):
+	// the drift guard is the same equality shape. A one-sided bump ships
+	// dev images generating graphs a release image cannot reproduce.
+	devEnola := mustEnolaVersion(t, dev)
+	relEnola := mustEnolaVersion(t, rel)
+	if devEnola == "" || relEnola == "" {
+		t.Fatalf("enola version literal missing (dev=%q release=%q) — the codegraph importer has no binary pin", devEnola, relEnola)
+	}
+	if devEnola != relEnola {
+		t.Errorf("enola drifted: Dockerfile.worker=%s release=%s — dev and published images produce DIFFERENT code-graph producers", devEnola, relEnola)
+	}
+}
+
+// mustEnolaVersion extracts the pinned enola version from a worker
+// Dockerfile's download URL (enola-<v>-linux-<arch>).
+func mustEnolaVersion(t *testing.T, dockerfile string) string {
+	t.Helper()
+	re := regexp.MustCompile(`enola-(\d+\.\d+\.\d+)-linux-`)
+	m := re.FindStringSubmatch(dockerfile)
+	if m == nil {
+		return ""
+	}
+	return m[1]
 }
 
 func mustArg(t *testing.T, dockerfile string) string {
