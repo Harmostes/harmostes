@@ -1,11 +1,9 @@
 package graph
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"strings"
-	"text/template"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -226,38 +224,20 @@ func errKnowledgeUnavailable(span trace.Span) (NodeResult, error) {
 
 // resolveTemplate renders a Go text/template against node inputs. If the string
 // contains no template delimiters ({{), it is returned as-is. Parse or
-// execution errors return the original string unchanged.
-//
-//	Two grammars, one truth (#1083): the documented author-facing form
-//
-// {{ nodes.<id>.outputs.<name> }} (wiki Node-Type-Reference) and the historic
-// {{ .Nodes.<id>.<output> }} form every fleet template ships. The documented
-// form parses as a NILADIC FUNCTION `nodes` with the field chain applied to
-// its result ((nodes).prepare.outputs.hash) — a bare identifier is never
-// field access in text/template, which is exactly why the documented form
-// never resolved against the data struct alone. Map keys all the way down,
-// so no exported struct fields are needed. An unknown node or output renders
-// <no value>, the shape checkResolved rejects pre-open.
+// execution errors return the original string unchanged. The grammar (both
+// forms, one truth) lives in template.go — the SAME grammar every evaluator
+// in this package speaks (#1083).
 func resolveTemplate(tmpl string, inputs map[string]NodeOutputs) string {
 	if !strings.Contains(tmpl, "{{") {
 		return tmpl
 	}
-	nodes := make(map[string]any, len(inputs))
-	for id, outs := range inputs {
-		nodes[id] = map[string]any{"outputs": outs}
-	}
-	t, err := template.New("resolve").Funcs(template.FuncMap{
-		"nodes": func() map[string]any { return nodes },
-	}).Parse(tmpl)
+	t, data, err := newGrammarTemplate("resolve", tmpl, inputs)
 	if err != nil {
 		return tmpl
 	}
-	data := map[string]any{
-		"Nodes": inputs,
-	}
-	var buf bytes.Buffer
-	if err := t.Execute(&buf, data); err != nil {
+	out, ok := renderGrammar(t, data)
+	if !ok {
 		return tmpl
 	}
-	return buf.String()
+	return out
 }
