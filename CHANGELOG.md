@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.23](https://github.com/Harmostes/harmostes/compare/v1.12.22...v1.12.23) (2026-12-16)
+
+
+### Features
+
+* code-graph node type, graph-native templates, push-arming repo scope (KS-6) ([#1104](https://github.com/Harmostes/harmostes/issues/1104)) ([554fe04](https://github.com/Harmostes/harmostes/commit/554fe049779b7529d5a997243a7484243cd89cfb))
+
 ## [1.12.22](https://github.com/Harmostes/harmostes/compare/v1.12.21...v1.12.22) (2026-12-16)
 
 
