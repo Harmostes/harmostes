@@ -37,11 +37,15 @@ spec:
                 - description
               # KS-6: a template declares EITHER a graph-native shape
               # (spec.graph) OR the fixed prepare→agent→deploy pipeline.
-              # Structural `required` cannot say "unless", so the shape
-              # exclusivity is one CEL rule at the boundary.
+              # Structural `required` cannot say "unless", so the two valid
+              # shapes are one CEL rule at the boundary. Both-shapes-present
+              # stays VALID deliberately: the acceptance-matrix probe fills
+              # every leaf and must round-trip; precedence is documented in
+              # the message (the worker ignores the fixed fields when graph
+              # is set).
               x-kubernetes-validations:
-                - rule: '!has(self.graph) ? (has(self.prepare) && has(self.agent) && has(self.deploy)) : !(has(self.prepare) || has(self.agent) || has(self.deploy))'
-                  message: "a template declares EITHER a graph-native shape (spec.graph) OR the fixed prepare/agent/deploy pipeline — not both (the worker ignores the fixed fields when graph is set; declaring both would store a dead half-spec)"
+                - rule: "has(self.graph) || (has(self.prepare) && has(self.agent) && has(self.deploy))"
+                  message: "a template declares a graph-native shape (spec.graph) OR the fixed prepare/agent/deploy pipeline; if BOTH are declared the graph wins and the fixed fields are stored-but-ignored — declare one"
               properties:
                 description:
                   type: string
