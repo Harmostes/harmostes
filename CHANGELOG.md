@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.21](https://github.com/Harmostes/harmostes/compare/v1.12.20...v1.12.21) (2026-12-16)
+
+
+### Features
+
+* enola code-graph producer in the worker + snapshot importer (KS-5) ([#1097](https://github.com/Harmostes/harmostes/issues/1097)) ([9cd9cae](https://github.com/Harmostes/harmostes/commit/9cd9cae7ea5e8b31f736f409c1fd139935dfb36f))
+
 ## [1.12.20](https://github.com/Harmostes/harmostes/compare/v1.12.19...v1.12.20) (2026-12-16)
 
 
