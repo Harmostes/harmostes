@@ -362,3 +362,24 @@ func TestTemplateSourceSpecValidate(t *testing.T) {
 		t.Fatalf("optional fields refused: %v", err)
 	}
 }
+
+// KS-6: a template may carry a graph-native shape; thin instances inherit
+// it whole (instances stay thin), and an instance's own graph wins
+// (standalone graph-native is not overridden).
+func TestApplyTemplateDefaults_GraphInherit(t *testing.T) {
+	tmplGraph := &GraphSpec{Nodes: []NodeSpec{{ID: "prepare", Type: "plugin"}, {ID: "snapshot", Type: NodeTypeCodeGraph}}}
+	tmpl := &WorkflowTemplate{Spec: WorkflowTemplateSpec{Graph: tmplGraph}}
+
+	wf := &Workflow{}
+	ApplyTemplateDefaults(wf, tmpl)
+	if wf.Spec.Graph != tmplGraph {
+		t.Fatalf("graph not inherited from template: %+v", wf.Spec.Graph)
+	}
+
+	own := &GraphSpec{Nodes: []NodeSpec{{ID: "own", Type: "plugin"}}}
+	wf2 := &Workflow{Spec: WorkflowSpec{Graph: own}}
+	ApplyTemplateDefaults(wf2, tmpl)
+	if wf2.Spec.Graph != own {
+		t.Fatalf("instance graph must win (standalone graph-native): %+v", wf2.Spec.Graph)
+	}
+}

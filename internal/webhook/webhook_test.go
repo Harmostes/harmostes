@@ -6,6 +6,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -598,5 +599,124 @@ func TestCIWakeClearsStalePRWakeAnnotations(t *testing.T) {
 	}
 	if got.Annotations[v1alpha1.TriggerRepoAnnotation] != "github.com/Harmostes/harmostes" {
 		t.Errorf("trigger-repo = %q", got.Annotations[v1alpha1.TriggerRepoAnnotation])
+	}
+}
+
+// --- KS-6: push-arming repo scope (WorkflowConfigRepo) ---
+
+// TestServeHTTP_PushRepoScopeMismatch: a push-armed workflow watches ONE
+// repo (spec.config.repo, the template's scope contract). One host webhook
+// fan-out delivers every org push to every push-armed workflow — a push of
+// repo B must NOT arm the instance watching repo A (it would import B's
+// graph under A's identity).
+func TestServeHTTP_PushRepoScopeMismatch(t *testing.T) {
+	wf := &v1alpha1.Workflow{
+		ObjectMeta: metav1.ObjectMeta{Name: "code-graph-harmostes", Namespace: "harmostes"},
+		Spec: v1alpha1.WorkflowSpec{
+			Config: json.RawMessage(`{"repo":"Harmostes/harmostes"}`),
+			Source: v1alpha1.SourceSpec{Branch: "main"},
+		},
+	}
+	h := newTestHandler(wf)
+
+	// full_name names a DIFFERENT repo.
+	body := []byte(`{"ref":"refs/heads/main","after":"` + validSHA + `","repository":{"full_name":"other/repo","url":"https://github.com/other/repo.git"}}`)
+	req := httptest.NewRequest(http.MethodPost, "/webhook/code-graph-harmostes?namespace=harmostes", bytes.NewReader(body))
+	req.Header.Set("X-Hub-Signature-256", githubSignature(body, ""))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req, "code-graph-harmostes")
+
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("mismatched push = accepted-but-not-triggered (202), got %d: %s", rec.Code, rec.Body.String())
+	}
+	var got v1alpha1.Workflow
+	_ = h.Get(context.Background(), types.NamespacedName{Name: "code-graph-harmostes", Namespace: "harmostes"}, &got)
+	if got.Annotations[TriggerRevisionAnnotation] != "" {
+		t.Fatalf("mismatched push must not annotate, got revision %q", got.Annotations[TriggerRevisionAnnotation])
+	}
+}
+
+// TestServeHTTP_PushRepoScopeMatches: identity comparison is slug-level —
+// full_name, html_url and clone URL (with .git) all match the watched repo.
+func TestServeHTTP_PushRepoScopeMatches(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		fullName string
+		htmlURL  string
+		cloneURL string
+	}{
+		{"full_name", "Harmostes/harmostes", "", ""},
+		{"html_url", "", "https://github.com/Harmostes/harmostes", ""},
+		{"clone_url", "", "", "https://github.com/Harmostes/harmostes.git"},
+		{"case_folded", "HARMOSTES/Harmostes", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wf := &v1alpha1.Workflow{
+				ObjectMeta: metav1.ObjectMeta{Name: "code-graph-harmostes", Namespace: "harmostes"},
+				Spec: v1alpha1.WorkflowSpec{
+					Config: json.RawMessage(`{"repo":"Harmostes/harmostes"}`),
+					Source: v1alpha1.SourceSpec{Branch: "main"},
+				},
+			}
+			h := newTestHandler(wf)
+			body := []byte(`{"ref":"refs/heads/main","after":"` + validSHA + `","repository":{"full_name":"` + tc.fullName + `","html_url":"` + tc.htmlURL + `","url":"` + tc.cloneURL + `"}}`)
+			req := httptest.NewRequest(http.MethodPost, "/webhook/code-graph-harmostes?namespace=harmostes", bytes.NewReader(body))
+			req.Header.Set("X-Hub-Signature-256", githubSignature(body, ""))
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req, "code-graph-harmostes")
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("watched-repo push must trigger (200), got %d: %s", rec.Code, rec.Body.String())
+			}
+			var got v1alpha1.Workflow
+			if err := h.Get(context.Background(), types.NamespacedName{Name: "code-graph-harmostes", Namespace: "harmostes"}, &got); err != nil {
+				t.Fatalf("get: %v", err)
+			}
+			if got.Annotations[TriggerRevisionAnnotation] != validSHA {
+				t.Fatalf("expected trigger annotation, got %q", got.Annotations[TriggerRevisionAnnotation])
+			}
+		})
+	}
+}
+
+// TestServeHTTP_PushRepoUnidentifiableFailsClosed: a push whose payload
+// names no repo must NOT arm a scoped workflow.
+func TestServeHTTP_PushRepoUnidentifiableFailsClosed(t *testing.T) {
+	wf := &v1alpha1.Workflow{
+		ObjectMeta: metav1.ObjectMeta{Name: "code-graph-harmostes", Namespace: "harmostes"},
+		Spec: v1alpha1.WorkflowSpec{
+			Config: json.RawMessage(`{"repo":"Harmostes/harmostes"}`),
+			Source: v1alpha1.SourceSpec{Branch: "main"},
+		},
+	}
+	h := newTestHandler(wf)
+	body := []byte(`{"ref":"refs/heads/main","after":"` + validSHA + `","repository":{}}`)
+	req := httptest.NewRequest(http.MethodPost, "/webhook/code-graph-harmostes?namespace=harmostes", bytes.NewReader(body))
+	req.Header.Set("X-Hub-Signature-256", githubSignature(body, ""))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req, "code-graph-harmostes")
+
+	if rec.Code == http.StatusOK {
+		t.Fatal("unidentifiable push must not trigger a scoped workflow (fail-closed)")
+	}
+	var got v1alpha1.Workflow
+	_ = h.Get(context.Background(), types.NamespacedName{Name: "code-graph-harmostes", Namespace: "harmostes"}, &got)
+	if got.Annotations[TriggerRevisionAnnotation] != "" {
+		t.Fatalf("unidentifiable push must not annotate, got revision %q", got.Annotations[TriggerRevisionAnnotation])
+	}
+}
+
+// TestWorkflowConfigRepo: the config-declared watched repo (empty/malformed
+// config → "" = unscoped, the pre-KS-6 behavior).
+func TestWorkflowConfigRepo(t *testing.T) {
+	wf := &v1alpha1.Workflow{Spec: v1alpha1.WorkflowSpec{Config: json.RawMessage(`{"repo":"Harmostes/harmostes","branch":"main"}`)}}
+	if got := v1alpha1.WorkflowConfigRepo(wf); got != "Harmostes/harmostes" {
+		t.Errorf("WorkflowConfigRepo = %q", got)
+	}
+	if got := v1alpha1.WorkflowConfigRepo(&v1alpha1.Workflow{Spec: v1alpha1.WorkflowSpec{Config: json.RawMessage(`{`)}}); got != "" {
+		t.Errorf("malformed config = %q, want empty", got)
+	}
+	if got := v1alpha1.WorkflowConfigRepo(&v1alpha1.Workflow{}); got != "" {
+		t.Errorf("empty config = %q, want empty", got)
 	}
 }

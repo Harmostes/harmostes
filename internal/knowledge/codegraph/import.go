@@ -101,15 +101,29 @@ type Stats struct {
 // the snapshot, and the snapshot's lineage is the receipt (snapshot_id,
 // git commit, enola version, facts hash).
 //
+// prov carries the CALLING node's identity — Attempt and Node are required
+// and verified non-empty (the kernel-wide evidence-chain convention: every
+// store mutation names the attempt and node that produced it, so
+// MutationsFor can join the row back to its Attempt's envelope). InputSHA,
+// Revision and At are OVERWRITTEN from the snapshot — data lineage is the
+// receipt's, not the caller's; a caller cannot claim a different facts
+// hash than the one it just verified.
+//
 // Facts are NOT written: a code snapshot is deterministic per SHA — same
 // input, same graph, no ambiguity — so there is no conflict class to
 // adjudicate. Props travel as entity attributes; if a later WP needs
 // predicate-shaped code knowledge, it adds facts with its own vocabulary.
-func Import(ctx context.Context, st *store.ScopeStore, snap *Snapshot) (Stats, error) {
+func Import(ctx context.Context, st *store.ScopeStore, snap *Snapshot, prov model.Provenance) (Stats, error) {
+	if prov.Attempt == "" || prov.Node == "" {
+		return Stats{}, fmt.Errorf("codegraph: import provenance requires the calling attempt and node (evidence-chain convention) — got attempt=%q node=%q", prov.Attempt, prov.Node)
+	}
 	provAt, err := time.Parse(time.RFC3339, snap.Receipt.GeneratedAt)
 	if err != nil {
 		return Stats{}, fmt.Errorf("codegraph: receipt generated_at %q unparseable — the receipt is machine-written RFC3339, refusing: %w", snap.Receipt.GeneratedAt, err)
 	}
+	prov.InputSHA = snap.FactsSHA
+	prov.Revision = snap.Receipt.Git.Commit
+	prov.At = provAt
 	var stats Stats
 	stats.ParseErrors = snap.Receipt.Quality.ParseErrors
 
@@ -142,7 +156,7 @@ func Import(ctx context.Context, st *store.ScopeStore, snap *Snapshot) (Stats, e
 			Kind:       f.Kind,
 			Name:       f.Name,
 			Attributes: attrs,
-			Provenance: importProvenance(snap, provAt),
+			Provenance: prov,
 		}); err != nil {
 			return stats, fmt.Errorf("codegraph: upsert entity %s (%s): %w", id, f.Kind, err)
 		}
@@ -173,7 +187,7 @@ func Import(ctx context.Context, st *store.ScopeStore, snap *Snapshot) (Stats, e
 				ToID:       rel.TargetID,
 				Kind:       rel.Kind,
 				Attributes: relAttrs,
-				Provenance: importProvenance(snap, provAt),
+				Provenance: prov,
 			}); err != nil {
 				return stats, fmt.Errorf("codegraph: upsert relation %s -%s-> %s: %w", id, rel.Kind, rel.TargetID, err)
 			}
@@ -195,7 +209,7 @@ func Import(ctx context.Context, st *store.ScopeStore, snap *Snapshot) (Stats, e
 					"method":      mr.Method,
 					"route":       mr.Name,
 				},
-				Provenance: importProvenance(snap, provAt),
+				Provenance: prov,
 			}); err != nil {
 				return stats, fmt.Errorf("codegraph: upsert matched-route %s -> %s: %w", id, mr.ID, err)
 			}
@@ -203,14 +217,4 @@ func Import(ctx context.Context, st *store.ScopeStore, snap *Snapshot) (Stats, e
 		}
 	}
 	return stats, nil
-}
-
-func importProvenance(snap *Snapshot, at time.Time) model.Provenance {
-	return model.Provenance{
-		Attempt:  "codegraph/import",
-		Node:     "enola-snapshot",
-		InputSHA: snap.FactsSHA,
-		Revision: snap.Receipt.Git.Commit,
-		At:       at,
-	}
 }

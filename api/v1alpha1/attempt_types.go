@@ -44,6 +44,12 @@ const (
 	ObjectiveKindPRReview          = "pr-review"
 	ObjectiveKindForkSync          = "fork-sync"
 	ObjectiveKindDeploymentChange  = "deployment-change"
+	// ObjectiveKindCodeGraph is the per-SHA structural-graph import (KS-6,
+	// ADR-0028 §4): push-armed, one attempt per head, snapshots keyed
+	// repo+SHA in the Knowledge Store. Its identity is inherently
+	// revision-scoped — re-pushing the same SHA resolves the SAME attempt
+	// (idempotent), a new SHA supersedes the prior one.
+	ObjectiveKindCodeGraph = "code-graph"
 )
 
 // +kubebuilder:object:root=true

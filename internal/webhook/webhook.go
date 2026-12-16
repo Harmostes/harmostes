@@ -249,6 +249,28 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, req *http.Request, workflowNa
 		return
 	}
 
+	// Validate the push's repo against the workflow's watched repo (KS-6
+	// push-arming scope): one host webhook fan-out delivers every org
+	// push to every push-armed workflow — without this check a push to
+	// repo B would arm the code-graph instance watching repo A and import
+	// B's graph under A's identity. The contract key is spec.config.repo
+	// (WorkflowConfigRepo, the config-declared analogue of the branch
+	// check above; thin instances carry the watched repo in config, not
+	// in source). Empty config repo = unscoped (pre-KS-6 behavior — the
+	// landing correlation and other push consumers are unscoped by
+	// design).
+	if watched := v1alpha1.WorkflowConfigRepo(&wf); watched != "" {
+		if !pushRepoMatches(pushEvent, watched) {
+			h.log.Info("push event repo does not match workflow's watched repo",
+				"push-repo", pushEvent.Repository.FullName,
+				"push-url", pushEvent.Repository.URL,
+				"watched", watched)
+			w.WriteHeader(http.StatusAccepted) // Accept but don't trigger
+			_, _ = fmt.Fprintf(w, "repo %s does not match workflow spec (watches %s)\n", pushEvent.Repository.FullName, watched)
+			return
+		}
+	}
+
 	// Set trigger annotation
 	base := wf.DeepCopy()
 	if wf.Annotations == nil {
@@ -468,4 +490,53 @@ func verifyHMACSHA256(header, prefix string, body []byte, secret string) bool {
 	mac.Write(body)
 	expected := hex.EncodeToString(mac.Sum(nil))
 	return hmac.Equal([]byte(expected), []byte(sig))
+}
+
+// pushRepoMatches reports whether a push event names the watched repo.
+// Hosts expose identity variably (GitHub full_name "org/repo", clone URL
+// with or without .git, Forgejo/GitLab path shapes) — normalize both sides
+// to the "owner/name" slug and compare. A push whose repo cannot be
+// determined does NOT match (fail-closed: an unidentifiable push must not
+// import a graph under someone's identity).
+func pushRepoMatches(ev PushEvent, watched string) bool {
+	ident := repoSlugIdentity(ev.Repository.FullName)
+	if ident == "" {
+		ident = repoSlugIdentity(ev.Repository.HTMLURL)
+	}
+	if ident == "" {
+		ident = repoSlugIdentity(ev.Repository.URL)
+	}
+	if ident == "" {
+		return false
+	}
+	return ident == repoSlugIdentity(watched)
+}
+
+// repoSlugIdentity folds a repo identifier (full name or URL) to its
+// lower-cased owner/name core: strips scheme/host/.git and any path beyond
+// owner/name, then folds case and separators.
+func repoSlugIdentity(s string) string {
+	s = strings.TrimSuffix(s, ".git")
+	// Take the last two path segments (owner/name) of whatever shape came in.
+	s = strings.TrimPrefix(s, "https://")
+	s = strings.TrimPrefix(s, "http://")
+	s = strings.TrimPrefix(s, "git@")
+	if i := strings.Index(s, ":"); i >= 0 && !strings.HasPrefix(s, "/") {
+		s = s[i+1:] // scp-style git@host:owner/name
+	}
+	parts := strings.Split(strings.Trim(s, "/"), "/")
+	if len(parts) < 2 {
+		return ""
+	}
+	ident := parts[len(parts)-2] + "/" + parts[len(parts)-1]
+	ident = strings.ToLower(ident)
+	ident = strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '/', r == '-', r == '_', r == '.':
+			return r
+		default:
+			return -1
+		}
+	}, ident)
+	return ident
 }

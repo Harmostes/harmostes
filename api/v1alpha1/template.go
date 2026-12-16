@@ -120,6 +120,18 @@ func ApplyTemplateDefaults(wf *Workflow, tmpl *WorkflowTemplate) {
 		s.Sessions = t.Sessions
 	}
 
+	// Graph: whole-struct inherit — a graph-native TEMPLATE shape (KS-6):
+	// the template is the archetype registry; a template may declare an
+	// explicit node graph instead of the fixed prepare→agent→deploy
+	// pipeline, and thin instances inherit it whole (invariant: instances
+	// stay thin). Instance wins: a graph on the instance itself is
+	// standalone graph-native and is not overridden. The worker's rule is
+	// unchanged — Graph non-nil means the graph executor runs and the
+	// fixed-shape fields are ignored.
+	if s.Graph == nil {
+		s.Graph = t.Graph
+	}
+
 	// Attachments: same whole-struct inherit — the shared-store claim
 	// (#704) is one storage decision, declared on the template, not a
 	// per-instance knob. Without this the template's attachments never

@@ -267,5 +267,9 @@ func NewDefaultRegistry(deps Dependencies) *Registry {
 	// executed without an opener (knowledge nodes disabled).
 	r.Register(NewKnowledgeWriteExecutor(deps.KnowledgeStores, deps.KubeClient))
 	r.Register(NewKnowledgeReadExecutor(deps.KnowledgeStores))
+	// Code-graph node type (KS-6, ADR-0028 §4) — nil-safe like the
+	// knowledge nodes; also refuses loudly when the vendored enola binary
+	// is absent (non-worker image).
+	r.Register(NewCodeGraphExecutor(deps.KnowledgeStores))
 	return r
 }

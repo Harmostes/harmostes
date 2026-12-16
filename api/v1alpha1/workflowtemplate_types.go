@@ -152,6 +152,14 @@ type WorkflowTemplateSpec struct {
 	// deployment fact (the claim must exist); instances inherit
 	// whole-struct like Sessions.
 	Attachments []SharedAttachment `json:"attachments,omitempty"`
+
+	// Graph optionally declares the template's own node graph (KS-6, the
+	// graph-native form): explicit nodes + edges instead of the fixed
+	// prepare→agent→deploy pipeline. The template is the archetype
+	// registry — a template may ship ANY shape — and instances inherit it
+	// whole (they stay thin). Whole-struct inherit, same semantics as
+	// ReviewReady/Cache/Sessions.
+	Graph *GraphSpec `json:"graph,omitempty"`
 }
 
 // ScopeParam is one instance-level configuration parameter.

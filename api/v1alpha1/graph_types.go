@@ -109,6 +109,11 @@ const (
 	// NodeTypeKnowledgeRead queries one Knowledge Scope: search, entity,
 	// or stats. A read produces no evidence — it is not a mutation.
 	NodeTypeKnowledgeRead = "knowledge-read"
+	// NodeTypeCodeGraph runs the vendored enola binary against a checked-out
+	// source dir and imports the receipt-verified snapshot into a
+	// per-(repo,SHA) Knowledge Scope (KS-6, ADR-0028 §4). Deterministic:
+	// same tree, same graph, same scope.
+	NodeTypeCodeGraph = "codegraph"
 )
 
 // GraphHasKnowledgeNodes reports whether the graph declares at least one
@@ -122,7 +127,7 @@ func GraphHasKnowledgeNodes(g *GraphSpec) bool {
 	}
 	for i := range g.Nodes {
 		switch g.Nodes[i].Type {
-		case NodeTypeKnowledgeWrite, NodeTypeKnowledgeRead:
+		case NodeTypeKnowledgeWrite, NodeTypeKnowledgeRead, NodeTypeCodeGraph:
 			return true
 		}
 	}

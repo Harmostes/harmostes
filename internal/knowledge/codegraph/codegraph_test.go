@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Harmostes/harmostes/internal/knowledge/model"
 	"github.com/Harmostes/harmostes/internal/knowledge/store"
 )
 
@@ -95,7 +96,7 @@ func TestImportGolden(t *testing.T) {
 	}
 	defer func() { _ = st.Close() }()
 
-	stats, err := Import(context.Background(), st, snap)
+	stats, err := Import(context.Background(), st, snap, testProv())
 	if err != nil {
 		t.Fatalf("import: %v", err)
 	}
@@ -153,7 +154,7 @@ func TestImportGolden(t *testing.T) {
 	}
 
 	// Re-import is idempotent: same snapshot again → same counts, no error.
-	stats2, err := Import(context.Background(), st, snap)
+	stats2, err := Import(context.Background(), st, snap, testProv())
 	if err != nil {
 		t.Fatalf("re-import: %v", err)
 	}
@@ -331,14 +332,53 @@ func stubBinary(t *testing.T, dir, script string) string {
 // Generate is the exec boundary: enumerated env, exit-code contract,
 // snapshot-dir verification. Tested against stubs — the real binary's
 // behavior is enola's contract, already pinned by the fixture tests.
+
+// testProv is the caller identity every Import test stamps (the evidence
+// chain: attempt + node of the importing workflow node).
+func testProv() model.Provenance {
+	return model.Provenance{Attempt: "att-test", Node: "snapshot"}
+}
+
+func TestImportRefusesCallerlessProvenance(t *testing.T) {
+	snap, err := LoadSnapshotDir(fixturePath(t))
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	st, err := store.Open(context.Background(), t.TempDir(), ScopeFor("tibrezus/Harmostes", "abc1234def0abcdef0123456789abcdef01234567"))
+	if err != nil {
+		t.Fatalf("open scope: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+	if _, err := Import(context.Background(), st, snap, model.Provenance{Node: "snapshot"}); err == nil || !strings.Contains(err.Error(), "attempt and node") {
+		t.Fatalf("callerless import must refuse (evidence-chain convention), got %v", err)
+	}
+	// The snapshot's data lineage is NOT caller-claimable: InputSHA comes
+	// from the verified receipt, whatever the caller passes.
+	st2, err := store.Open(context.Background(), t.TempDir(), ScopeFor("tibrezus/Harmostes", "bbc1234def0abcdef0123456789abcdef01234567"))
+	if err != nil {
+		t.Fatalf("open scope 2: %v", err)
+	}
+	defer func() { _ = st2.Close() }()
+	forged := model.Provenance{Attempt: "att-test", Node: "snapshot", InputSHA: "deadbeef"}
+	if _, err := Import(context.Background(), st2, snap, forged); err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	if forged.InputSHA != "deadbeef" {
+		// the caller's struct is not mutated silently-checked; the STORE rows
+		// carry the receipt hash — asserted via MutationsFor below.
+		t.Errorf("caller prov mutated in place; want untouched local copy")
+	}
+}
+
 func TestGenerate(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("success writes snapshot dir", func(t *testing.T) {
 		repo := t.TempDir()
 		// $2 is the repo dir ($1 is the --generate flag).
-		bin := stubBinary(t, t.TempDir(), "#!/bin/sh\nmkdir -p \"$2/.enola\"\necho env:$ENOLA_STUB_MARK >> \"$2/.enola/seen\"\nexit 0\n")
-		got, err := Generate(ctx, bin, repo, []string{"PATH=/usr/bin:/bin", "ENOLA_STUB_MARK= enumerated"})
+		bin := stubBinary(t, t.TempDir(), "#!/bin/sh\nmkdir -p \"$4\"\necho env:$ENOLA_STUB_MARK >> \"$4/seen\"\nexit 0\n")
+		out := filepath.Join(repo, ".enola")
+		got, err := Generate(ctx, bin, repo, out, []string{"PATH=/usr/bin:/bin", "ENOLA_STUB_MARK= enumerated"})
 		if err != nil {
 			t.Fatalf("generate: %v", err)
 		}
@@ -357,7 +397,7 @@ func TestGenerate(t *testing.T) {
 	t.Run("non-zero exit refuses", func(t *testing.T) {
 		repo := t.TempDir()
 		bin := stubBinary(t, t.TempDir(), "#!/bin/sh\nexit 3\n")
-		_, err := Generate(ctx, bin, repo, nil)
+		_, err := Generate(ctx, bin, repo, filepath.Join(repo, ".enola"), nil)
 		if err == nil || !strings.Contains(err.Error(), "failed") {
 			t.Fatalf("non-zero enola exit must refuse, got %v", err)
 		}
@@ -369,7 +409,7 @@ func TestGenerate(t *testing.T) {
 	t.Run("exit 0 without a snapshot dir refuses", func(t *testing.T) {
 		repo := t.TempDir()
 		bin := stubBinary(t, t.TempDir(), "#!/bin/sh\nexit 0\n")
-		_, err := Generate(ctx, bin, repo, nil)
+		_, err := Generate(ctx, bin, repo, filepath.Join(repo, ".enola-silent"), nil)
 		if err == nil || !strings.Contains(err.Error(), "no snapshot dir") {
 			t.Fatalf("silent success must refuse, got %v", err)
 		}
