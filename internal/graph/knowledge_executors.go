@@ -76,8 +76,8 @@ const knowledgeReadEntityMax = 100
 // ---------------------------------------------------------------------------
 // Config types — every string field is template-resolved against
 // env.Inputs ({{ .Nodes.<id>.<output> }} — the kernel-wide template
-// grammar; the drift from the documented {{ nodes.<id>.outputs.<name> }}
-// form is tracked in harmostes#1083), including Attributes values and Arm
+// grammar; the documented {{ nodes.<id>.outputs.<name> }} form resolves
+// identically since #1083), including Attributes values and Arm
 // entries.
 // ---------------------------------------------------------------------------
 
