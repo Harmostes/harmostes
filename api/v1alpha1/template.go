@@ -164,6 +164,38 @@ func ApplyTemplateDefaults(wf *Workflow, tmpl *WorkflowTemplate) {
 			}
 		}
 	}
+
+	// Graph-native templates: the instance scope overlays EVERY plugin
+	// node's config, same per-KEY rule (KS-6). The fixed shape's overlay
+	// target is prepare.config — but a graph template has no fixed prepare;
+	// its plugin nodes ARE the config surface, and the scope[] contract
+	// ("the UI creation form renders from it, the creation handler builds
+	// spec.config exclusively from its params — the template defines its
+	// own dialect end-to-end") applies to the whole graph. Agent/
+	// codegraph/branch nodes are NOT overlaid: config is the PLUGIN
+	// dialect surface; typed executors strict-parse their own schemas and
+	// an injected unknown key would fail them loud.
+	if len(s.Config) > 0 && s.Graph != nil {
+		var inst map[string]any
+		if err := json.Unmarshal(s.Config, &inst); err == nil && inst != nil {
+			for i := range s.Graph.Nodes {
+				n := &s.Graph.Nodes[i]
+				if n.Type != "plugin" || len(n.Config) == 0 {
+					continue
+				}
+				base := map[string]any{}
+				if err := json.Unmarshal(n.Config, &base); err != nil || base == nil {
+					continue // opaque plugin config is left alone
+				}
+				for k, v := range inst {
+					base[k] = v
+				}
+				if merged, err := json.Marshal(base); err == nil {
+					n.Config = merged
+				}
+			}
+		}
+	}
 }
 
 // TemplateRevision is one entry of the TemplateRevisionsAnnotation history

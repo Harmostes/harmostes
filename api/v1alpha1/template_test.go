@@ -383,3 +383,38 @@ func TestApplyTemplateDefaults_GraphInherit(t *testing.T) {
 		t.Fatalf("instance graph must win (standalone graph-native): %+v", wf2.Spec.Graph)
 	}
 }
+
+// KS-6: a graph-native template's instance scope overlays EVERY plugin
+// node's config (per-KEY, same rule as the fixed shape's prepare.config).
+// Typed executors (codegraph, agent, branch) are NOT overlaid — config is
+// the plugin dialect surface.
+func TestApplyTemplateDefaults_GraphConfigOverlay(t *testing.T) {
+	tmplGraph := &GraphSpec{
+		Nodes: []NodeSpec{
+			{ID: "prepare", Type: "plugin", Config: []byte(`{"repo":"default/repo","branch":"main"}`)},
+			{ID: "snapshot", Type: NodeTypeCodeGraph, Config: []byte(`{"repo":"{{ nodes.prepare.outputs.repo }}"}`)},
+		},
+	}
+	tmpl := &WorkflowTemplate{Spec: WorkflowTemplateSpec{Graph: tmplGraph}}
+
+	wf := &Workflow{Spec: WorkflowSpec{Config: json.RawMessage(`{"repo":"Harmostes/harmostes"}`)}}
+	ApplyTemplateDefaults(wf, tmpl)
+
+	var cloneCfg map[string]any
+	if err := json.Unmarshal(wf.Spec.Graph.Nodes[0].Config, &cloneCfg); err != nil {
+		t.Fatalf("clone config: %v", err)
+	}
+	if cloneCfg["repo"] != "Harmostes/harmostes" {
+		t.Errorf("instance scope must overlay plugin node config per KEY, got repo=%v", cloneCfg["repo"])
+	}
+	if cloneCfg["branch"] != "main" {
+		t.Errorf("template field must survive the overlay, got branch=%v", cloneCfg["branch"])
+	}
+	var cgCfg map[string]any
+	if err := json.Unmarshal(wf.Spec.Graph.Nodes[1].Config, &cgCfg); err != nil {
+		t.Fatalf("codegraph config: %v", err)
+	}
+	if cgCfg["repo"] != "{{ nodes.prepare.outputs.repo }}" {
+		t.Errorf("typed executor config must NOT be overlaid, got %v", cgCfg["repo"])
+	}
+}
