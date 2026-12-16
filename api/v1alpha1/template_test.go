@@ -391,7 +391,7 @@ func TestApplyTemplateDefaults_GraphInherit(t *testing.T) {
 func TestApplyTemplateDefaults_GraphConfigOverlay(t *testing.T) {
 	tmplGraph := &GraphSpec{
 		Nodes: []NodeSpec{
-			{ID: "prepare", Type: "plugin", Config: []byte(`{"repo":"default/repo","branch":"main"}`)},
+			{ID: "prepare", Type: "plugin", Config: []byte(`{"name":"clone","configMap":"code-graph-plugins","config":{"repo":"default/repo","branch":"main"}}`)},
 			{ID: "snapshot", Type: NodeTypeCodeGraph, Config: []byte(`{"repo":"{{ nodes.prepare.outputs.repo }}"}`)},
 		},
 	}
@@ -400,15 +400,22 @@ func TestApplyTemplateDefaults_GraphConfigOverlay(t *testing.T) {
 	wf := &Workflow{Spec: WorkflowSpec{Config: json.RawMessage(`{"repo":"Harmostes/harmostes"}`)}}
 	ApplyTemplateDefaults(wf, tmpl)
 
-	var cloneCfg map[string]any
-	if err := json.Unmarshal(wf.Spec.Graph.Nodes[0].Config, &cloneCfg); err != nil {
-		t.Fatalf("clone config: %v", err)
+	var nodeCfg struct {
+		Name      string         `json:"name"`
+		ConfigMap string         `json:"configMap"`
+		Config    map[string]any `json:"config"`
 	}
-	if cloneCfg["repo"] != "Harmostes/harmostes" {
-		t.Errorf("instance scope must overlay plugin node config per KEY, got repo=%v", cloneCfg["repo"])
+	if err := json.Unmarshal(wf.Spec.Graph.Nodes[0].Config, &nodeCfg); err != nil {
+		t.Fatalf("clone node config: %v", err)
 	}
-	if cloneCfg["branch"] != "main" {
-		t.Errorf("template field must survive the overlay, got branch=%v", cloneCfg["branch"])
+	if nodeCfg.Name != "clone" || nodeCfg.ConfigMap != "" {
+		t.Errorf("ref fields must survive the overlay untouched, got name=%q configMap=%q", nodeCfg.Name, nodeCfg.ConfigMap)
+	}
+	if nodeCfg.Config["repo"] != "Harmostes/harmostes" {
+		t.Errorf("instance scope must overlay the .config dialect per KEY, got repo=%v", nodeCfg.Config["repo"])
+	}
+	if nodeCfg.Config["branch"] != "main" {
+		t.Errorf("template dialect field must survive the overlay, got branch=%v", nodeCfg.Config["branch"])
 	}
 	var cgCfg map[string]any
 	if err := json.Unmarshal(wf.Spec.Graph.Nodes[1].Config, &cgCfg); err != nil {
