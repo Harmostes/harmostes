@@ -6,7 +6,6 @@ package ops
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -86,7 +85,7 @@ func TestGraphQueryRefusals(t *testing.T) {
 
 	// Short and non-hex pins (armed pin unset first — the mismatch
 	// refusal from the previous case would mask these).
-	os.Unsetenv("RIG_EXPECTED_SHA")
+	t.Setenv("RIG_EXPECTED_SHA", "") // t.Restore re-arms nothing; empty = unarmed
 	_, err = core.GraphQuery(ctx, GraphQueryInput{Repo: graphTestRepo, SHA: "abc"})
 	wantErr(t, nil, err, "pin floor")
 	_, err = core.GraphQuery(ctx, GraphQueryInput{Repo: graphTestRepo, SHA: "zzzzzzzzzzzz"})
@@ -223,8 +222,7 @@ func TestGraphQueryPinEnvIsReadAtCallTime(t *testing.T) {
 	if _, err := core.GraphQuery(ctx, GraphQueryInput{Repo: graphTestRepo, SHA: graphTestSHA}); err != nil {
 		t.Fatalf("unarmed query: %v", err)
 	}
-	os.Setenv("RIG_EXPECTED_SHA", "ffffffffffff")
-	defer os.Unsetenv("RIG_EXPECTED_SHA")
+	t.Setenv("RIG_EXPECTED_SHA", "ffffffffffff")
 	_, err := core.GraphQuery(ctx, GraphQueryInput{Repo: graphTestRepo, SHA: graphTestSHA})
 	wantErr(t, nil, err, "sha_state=mismatch")
 }
