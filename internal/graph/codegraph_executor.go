@@ -159,7 +159,7 @@ func (e *CodeGraphExecutor) Execute(ctx context.Context, node v1alpha1.NodeSpec,
 	stats, err := codegraph.Import(ctx, st, snap, model.Provenance{
 		Attempt: env.Attempt,
 		Node:    node.ID,
-	})
+	}, cfg.Repo)
 	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
 		return NodeResult{Status: StatusFailed, Feedback: "codegraph: " + err.Error()}, fmt.Errorf("codegraph: %w", err)

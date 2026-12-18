@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -138,8 +139,11 @@ func (c *Core) GraphQuery(ctx context.Context, in GraphQueryInput) (*GraphQueryR
 	}
 
 	scope := codegraph.ScopeFor(in.Repo, sha12)
-	st, err := store.OpenReadOnly(ctx, c.knowledgeDir, scope)
-	if err != nil {
+	scopePath := filepath.Join(c.knowledgeDir, scope+".db")
+	if _, serr := os.Stat(scopePath); serr != nil {
+		if !errors.Is(serr, os.ErrNotExist) {
+			return nil, fmt.Errorf("code-graph scope %q exists but cannot be reached: %v", scope, serr)
+		}
 		// The one refusal with an answer attached: which revisions ARE
 		// reachable for this repo slug. Indistinguishable-from-missing
 		// is not good enough (the rig walk's r28 lesson).
@@ -149,7 +153,24 @@ func (c *Core) GraphQuery(ctx context.Context, in GraphQueryInput) (*GraphQueryR
 		}
 		return nil, fmt.Errorf("no code-graph scope for repo %q at revision %s (would be %q) — ingested revisions: %s; pin one of those (serving another revision's graph is the staleness class this tool exists to refuse)", in.Repo, sha12, scope, strings.Join(avail, ", "))
 	}
+	st, err := store.OpenReadOnly(ctx, c.knowledgeDir, scope)
+	if err != nil {
+		// The path exists but will not open (perm-denied under a
+		// non-root deployment, a directory landed at the scope path, I/O)
+		// — surface the ACTUAL failure, never the "not ingested" guidance.
+		return nil, fmt.Errorf("code-graph scope %q cannot be opened: %v", scope, err)
+	}
 	defer func() { _ = st.Close() }()
+
+	// Identity verification (the slug-fold collision guard): the scope
+	// NAME folds the repo and folds collide — my/org-widgets and
+	// my-org/widgets derive the same scope. The importer stamps the
+	// unfolded identity on every entity; one probe-read verifies it, so
+	// a colliding caller gets a refusal naming the foreign identity
+	// instead of a foreign graph with satisfied-looking provenance.
+	if err := graphVerifyIdentity(ctx, st, in.Repo, scope); err != nil {
+		return nil, err
+	}
 
 	out := &GraphQueryResult{Scope: scope, Repo: in.Repo, Revision: sha12, Op: op}
 	switch op {
@@ -367,4 +388,27 @@ func atoiSafe(s string) (int, bool) {
 		n = n*10 + int(r-'0')
 	}
 	return n, true
+}
+
+// graphVerifyIdentity checks the ingested identity stamp against the
+// caller's repo (one probe-read; the importer stamps ALL entities with
+// the same value, so any one row answers for the scope). Legacy scopes —
+// pre-stamping, ingested before the read surface existed — fail closed:
+// they cannot prove whose graph they are, so they cannot answer.
+func graphVerifyIdentity(ctx context.Context, st *store.ScopeStore, repo, scope string) error {
+	rows, err := st.Entities(ctx, 1)
+	if err != nil {
+		return fmt.Errorf("code-graph scope %q is unreadable: %w", scope, err)
+	}
+	if len(rows) == 0 {
+		return fmt.Errorf("code-graph scope %q holds no entities — the executor refuses empty graphs at import, so this scope predates that gate or was written out-of-band; re-run the code-graph workflow for this revision", scope)
+	}
+	stamped := rows[0].Attributes["ingested_repo"]
+	if stamped == "" {
+		return fmt.Errorf("code-graph scope %q predates identity stamping (no ingested_repo on its entities) — re-run the code-graph workflow for this revision to query it (an unstamped scope cannot prove whose graph it is, and scope-name folds collide)", scope)
+	}
+	if stamped != repo {
+		return fmt.Errorf("code-graph scope %q is the graph of repo %q, not %q — the scope name folds both (%q); pin the repo you mean (the ingested revisions live under %q)", scope, stamped, repo, codegraph.SlugFor(repo), codegraph.SlugFor(stamped))
+	}
+	return nil
 }

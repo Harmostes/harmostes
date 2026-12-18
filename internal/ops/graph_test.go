@@ -9,8 +9,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Harmostes/harmostes/internal/knowledge/codegraph"
+	"os"
+
 	"github.com/Harmostes/harmostes/internal/knowledge/model"
 	"github.com/Harmostes/harmostes/internal/knowledge/store"
 )
@@ -23,6 +26,12 @@ const (
 // graphTestCore imports the vendored snapshot fixture as repo
 // acme/widget@abc1234def0 and returns a knowledge-enabled Core over it.
 func graphTestCore(t *testing.T) *Core {
+	return graphTestCoreRepo(t, graphTestRepo)
+}
+
+// graphTestCoreRepo is the fixture import under an arbitrary canonical
+// identity (the collision test needs the reviewer's exact fold pair).
+func graphTestCoreRepo(t *testing.T, repo string) *Core {
 	t.Helper()
 	dir := t.TempDir()
 	snapDir := filepath.Join("..", "knowledge", "codegraph", "testdata", "snapshot")
@@ -30,11 +39,11 @@ func graphTestCore(t *testing.T) *Core {
 	if err != nil {
 		t.Fatalf("load fixture snapshot: %v", err)
 	}
-	st, err := store.Open(context.Background(), dir, codegraph.ScopeFor(graphTestRepo, graphTestSHA))
+	st, err := store.Open(context.Background(), dir, codegraph.ScopeFor(repo, graphTestSHA))
 	if err != nil {
 		t.Fatalf("open scope: %v", err)
 	}
-	if _, err := codegraph.Import(context.Background(), st, snap, model.Provenance{Attempt: "att-fixture", Node: "snapshot"}); err != nil {
+	if _, err := codegraph.Import(context.Background(), st, snap, model.Provenance{Attempt: "att-fixture", Node: "snapshot"}, repo); err != nil {
 		t.Fatalf("import fixture: %v", err)
 	}
 	if err := st.Close(); err != nil {
@@ -225,4 +234,58 @@ func TestGraphQueryPinEnvIsReadAtCallTime(t *testing.T) {
 	t.Setenv("RIG_EXPECTED_SHA", "ffffffffffff")
 	_, err := core.GraphQuery(ctx, GraphQueryInput{Repo: graphTestRepo, SHA: graphTestSHA})
 	wantErr(t, nil, err, "sha_state=mismatch")
+}
+
+// Fleet review: the slug-fold collision guard. `my/org-widgets` and
+// `my-org/widgets` fold to the same scope NAME — a colliding caller must
+// get a refusal naming the foreign identity, never a foreign graph with
+// satisfied-looking provenance.
+func TestGraphQuerySlugCollisionRefuses(t *testing.T) {
+	// The reviewer's exact fold pair: my-org/widgets and my/org-widgets
+	// both fold to the scope slug my-org-widgets.
+	core := graphTestCoreRepo(t, "my-org/widgets")
+	res, err := core.GraphQuery(context.Background(), GraphQueryInput{
+		Repo: "my/org-widgets",
+		SHA:  graphTestSHA,
+	})
+	wantErr(t, res, err, `is the graph of repo "my-org/widgets"`)
+}
+
+// Legacy scopes (pre-stamping) fail closed: an unstamped scope cannot
+// prove whose graph it is.
+func TestGraphQueryUnstampedScopeRefuses(t *testing.T) {
+	// Hand-build a scope the importer never touched.
+	dir := t.TempDir()
+	st, err := store.Open(context.Background(), dir, codegraph.ScopeFor("legacy/repo", graphTestSHA))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertEntity(context.Background(), model.EntityWrite{
+		ID: "e1", Kind: "module", Name: "m", Attributes: map[string]string{"source": "wiki"},
+		Provenance: model.Provenance{Attempt: "att", Node: "n", InputSHA: "s", At: time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+
+	core := NewWithClientAndKnowledge(nil, "test", nil, dir)
+	_, err = core.GraphQuery(context.Background(), GraphQueryInput{Repo: "legacy/repo", SHA: graphTestSHA})
+	wantErr(t, nil, err, "predates identity stamping")
+}
+
+// Fleet review follow-on: open failures other than missing surface the
+// ACTUAL failure — never the "not ingested, run the workflow" guidance.
+func TestGraphQueryOpenFailureSurfaces(t *testing.T) {
+	dir := t.TempDir()
+	// A DIRECTORY at the scope path: Scopes-style listing would not see
+	// it, but the Stat-first guard must route the failure honestly.
+	if err := os.MkdirAll(filepath.Join(dir, codegraph.ScopeFor("acme/widget", graphTestSHA)+".db"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	core := NewWithClientAndKnowledge(nil, "test", nil, dir)
+	_, err := core.GraphQuery(context.Background(), GraphQueryInput{Repo: graphTestRepo, SHA: graphTestSHA})
+	if err == nil || strings.Contains(err.Error(), "run the code-graph workflow") || strings.Contains(err.Error(), "ingested revisions") {
+		t.Fatalf("open failure must surface as itself, not the missing-scope guidance: %v", err)
+	}
+	wantErr(t, nil, err, "cannot be opened")
 }

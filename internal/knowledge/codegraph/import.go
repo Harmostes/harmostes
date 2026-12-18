@@ -128,9 +128,21 @@ type Stats struct {
 // input, same graph, no ambiguity — so there is no conflict class to
 // adjudicate. Props travel as entity attributes; if a later WP needs
 // predicate-shaped code knowledge, it adds facts with its own vocabulary.
-func Import(ctx context.Context, st *store.ScopeStore, snap *Snapshot, prov model.Provenance) (Stats, error) {
+//
+// repo is the CANONICAL ingested identity (the executor's config.repo),
+// stamped as `ingested_repo` on every entity. The scope NAME folds it
+// (SlugFor), and folds collide — `my/org-widgets` and `my-org/widgets`
+// derive the same scope — so the readable graph needs the UNFOLDED
+// identity for the query layer to verify against; without it, a
+// slug-collision query would serve another repo's graph with provenance
+// reading as satisfied. Fact-level `repo` attributes are enola's
+// multi-repo labels, deliberately separate.
+func Import(ctx context.Context, st *store.ScopeStore, snap *Snapshot, prov model.Provenance, repo string) (Stats, error) {
 	if prov.Attempt == "" || prov.Node == "" {
 		return Stats{}, fmt.Errorf("codegraph: import provenance requires the calling attempt and node (evidence-chain convention) — got attempt=%q node=%q", prov.Attempt, prov.Node)
+	}
+	if repo == "" {
+		return Stats{}, fmt.Errorf("codegraph: import requires the canonical repo identity — the scope name folds it, and folds collide; the unfolded identity is what the query layer verifies against")
 	}
 	provAt, err := time.Parse(time.RFC3339, snap.Receipt.GeneratedAt)
 	if err != nil {
@@ -166,6 +178,7 @@ func Import(ctx context.Context, st *store.ScopeStore, snap *Snapshot, prov mode
 		}
 		attrs["snapshot_id"] = snap.Receipt.SnapshotID
 		attrs["enola_version"] = snap.Receipt.EnolaVersion
+		attrs["ingested_repo"] = repo
 		if err := st.UpsertEntity(ctx, model.EntityWrite{
 			ID:         id,
 			Kind:       f.Kind,
