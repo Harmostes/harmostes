@@ -96,7 +96,7 @@ func TestImportGolden(t *testing.T) {
 	}
 	defer func() { _ = st.Close() }()
 
-	stats, err := Import(context.Background(), st, snap, testProv())
+	stats, err := Import(context.Background(), st, snap, testProv(), "tib/test")
 	if err != nil {
 		t.Fatalf("import: %v", err)
 	}
@@ -154,7 +154,7 @@ func TestImportGolden(t *testing.T) {
 	}
 
 	// Re-import is idempotent: same snapshot again → same counts, no error.
-	stats2, err := Import(context.Background(), st, snap, testProv())
+	stats2, err := Import(context.Background(), st, snap, testProv(), "tib/test")
 	if err != nil {
 		t.Fatalf("re-import: %v", err)
 	}
@@ -349,7 +349,7 @@ func TestImportRefusesCallerlessProvenance(t *testing.T) {
 		t.Fatalf("open scope: %v", err)
 	}
 	defer func() { _ = st.Close() }()
-	if _, err := Import(context.Background(), st, snap, model.Provenance{Node: "snapshot"}); err == nil || !strings.Contains(err.Error(), "attempt and node") {
+	if _, err := Import(context.Background(), st, snap, model.Provenance{Node: "snapshot"}, "acme/widget"); err == nil || !strings.Contains(err.Error(), "attempt and node") {
 		t.Fatalf("callerless import must refuse (evidence-chain convention), got %v", err)
 	}
 	// The snapshot's data lineage is NOT caller-claimable: InputSHA comes
@@ -360,7 +360,7 @@ func TestImportRefusesCallerlessProvenance(t *testing.T) {
 	}
 	defer func() { _ = st2.Close() }()
 	forged := model.Provenance{Attempt: "att-test", Node: "snapshot", InputSHA: "deadbeef"}
-	if _, err := Import(context.Background(), st2, snap, forged); err != nil {
+	if _, err := Import(context.Background(), st2, snap, forged, "tib/test"); err != nil {
 		t.Fatalf("import: %v", err)
 	}
 	if forged.InputSHA != "deadbeef" {

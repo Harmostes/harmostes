@@ -46,6 +46,12 @@ func ScopeFor(repo, sha string) string {
 	return name
 }
 
+// SlugFor is the repo's scope-slug folding (lowercase, non-[a-z0-9] →
+// '-', truncated to the scope grammar) — exported so the READ side
+// (ops.GraphQuery's available-revisions listing) derives the same prefix
+// the WRITE side (ScopeFor) does. One folding, both directions.
+func SlugFor(repo string) string { return repoSlug(repo) }
+
 func repoSlug(repo string) string {
 	s := strings.ToLower(repo)
 	s = strings.Map(func(r rune) rune {
@@ -64,6 +70,15 @@ func repoSlug(repo string) string {
 	// more of the slug inside the 63-char budget.
 	return strings.Join(strings.FieldsFunc(s, func(r rune) bool { return r == '-' }), "-")
 }
+
+// ShortSHA is the revision identity: hex chars only, truncated to 12 —
+// the scope key's suffix. Exported so the READ side (ops.GraphQuery's
+// pin normalization) folds a caller pin EXACTLY as the write side folds
+// the receipt's commit; two identity functions is how scopes stop
+// matching. Garbage folds to "nosha" here — callers that validate pins
+// must reject before calling (the executor refuses commitless receipts,
+// the query layer refuses sub-7 pins).
+func ShortSHA(sha string) string { return shaShort(sha) }
 
 func shaShort(sha string) string {
 	s := strings.ToLower(sha)
@@ -113,9 +128,21 @@ type Stats struct {
 // input, same graph, no ambiguity — so there is no conflict class to
 // adjudicate. Props travel as entity attributes; if a later WP needs
 // predicate-shaped code knowledge, it adds facts with its own vocabulary.
-func Import(ctx context.Context, st *store.ScopeStore, snap *Snapshot, prov model.Provenance) (Stats, error) {
+//
+// repo is the CANONICAL ingested identity (the executor's config.repo),
+// stamped as `ingested_repo` on every entity. The scope NAME folds it
+// (SlugFor), and folds collide — `my/org-widgets` and `my-org/widgets`
+// derive the same scope — so the readable graph needs the UNFOLDED
+// identity for the query layer to verify against; without it, a
+// slug-collision query would serve another repo's graph with provenance
+// reading as satisfied. Fact-level `repo` attributes are enola's
+// multi-repo labels, deliberately separate.
+func Import(ctx context.Context, st *store.ScopeStore, snap *Snapshot, prov model.Provenance, repo string) (Stats, error) {
 	if prov.Attempt == "" || prov.Node == "" {
 		return Stats{}, fmt.Errorf("codegraph: import provenance requires the calling attempt and node (evidence-chain convention) — got attempt=%q node=%q", prov.Attempt, prov.Node)
+	}
+	if repo == "" {
+		return Stats{}, fmt.Errorf("codegraph: import requires the canonical repo identity — the scope name folds it, and folds collide; the unfolded identity is what the query layer verifies against")
 	}
 	provAt, err := time.Parse(time.RFC3339, snap.Receipt.GeneratedAt)
 	if err != nil {
@@ -151,6 +178,7 @@ func Import(ctx context.Context, st *store.ScopeStore, snap *Snapshot, prov mode
 		}
 		attrs["snapshot_id"] = snap.Receipt.SnapshotID
 		attrs["enola_version"] = snap.Receipt.EnolaVersion
+		attrs["ingested_repo"] = repo
 		if err := st.UpsertEntity(ctx, model.EntityWrite{
 			ID:         id,
 			Kind:       f.Kind,

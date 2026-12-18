@@ -11,6 +11,7 @@ import (
 
 	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
 	"github.com/Harmostes/harmostes/internal/knowledge/model"
+	"github.com/Harmostes/harmostes/internal/knowledge/store"
 )
 
 // codegraphFixtureDir is the KS-5 vendored snapshot fixture — a coherent
@@ -190,7 +191,8 @@ func TestCodeGraphExecutorResolvesConfigTemplates(t *testing.T) {
 	t.Setenv("PATH", filepath.Dir(bin)+string(os.PathListSeparator)+"/usr/bin:/bin")
 
 	workdir := t.TempDir()
-	exec := NewCodeGraphExecutor(openCodeGraphStore(t.TempDir()))
+	storeRoot := t.TempDir()
+	exec := NewCodeGraphExecutor(openCodeGraphStore(storeRoot))
 
 	// The documented grammar (#1083) — config strings resolve against the
 	// prepare node's outputs before validation.
@@ -211,6 +213,23 @@ func TestCodeGraphExecutorResolvesConfigTemplates(t *testing.T) {
 	}
 	if res.Outputs["scope"] != "codegraph-tibrezus-harmostes-abc1234def0" {
 		t.Errorf("scope = %v, want the template-resolved repo+SHA slug", res.Outputs["scope"])
+	}
+
+	// KS-8 review round 2: the identity STAMP must carry the RESOLVED
+	// repo too — the raw template text is not an identity, and a
+	// template-text stamp makes every legitimate graph_query refuse.
+	scope, _ := res.Outputs["scope"].(string)
+	st, err := store.OpenReadOnly(context.Background(), storeRoot, scope)
+	if err != nil {
+		t.Fatalf("reopen scope: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+	rows, err := st.Entities(context.Background(), 1)
+	if err != nil || len(rows) == 0 {
+		t.Fatalf("probe entities: %v (%d rows)", err, len(rows))
+	}
+	if got := rows[0].Attributes["ingested_repo"]; got != "tibrezus/Harmostes" {
+		t.Errorf("ingested_repo stamp = %q, want the RESOLVED repo — a template-text stamp refuses every graph_query (the read side compares it against the caller's resolved repo)", got)
 	}
 }
 

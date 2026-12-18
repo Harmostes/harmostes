@@ -13,6 +13,18 @@
  * Degradation: no rig.db in the workspace → the tool reports its absence
  * and the agent navigates with bash as before. The tool is never
  * load-bearing for unsupported languages or missing graphs.
+ *
+ * Cluster sibling (KS-8, ADR-0028 §4): pushed revisions of watched repos
+ * land in the Knowledge Store as codegraph-<repo>-<sha12> scopes, served
+ * by `harmostes mcp`'s graph_query tool with THIS tool's SHA-pin
+ * vocabulary carried to the query layer (RIG_EXPECTED_SHA armed there
+ * serves the pinned revision and refuses mismatched/unchecked pins; an
+ * unknown revision refuses WITH the ingested list). Division of labor:
+ * this extension answers for the REVIEWED checkout (prepare emits the
+ * reviewed revision's graph locally — a PR head is not a pushed SHA);
+ * graph_query answers for pushed revisions of the fleet's repos. When
+ * this tool reports absence and the question is about a pushed revision,
+ * reach for graph_query instead of retrying here.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox"; // pi aliases typebox for extensions — NO npm dep at runtime
@@ -125,7 +137,7 @@ Prefer this over find/grep for ANY "where is X" or "what uses Y" question; drop 
 					content: [
 						{
 							type: "text",
-							text: "no rig.db found (walked $RIG_DB then /workspace/rig.db — full list in details.probed) — this run emitted no graph; navigate with bash.",
+							text: "no rig.db found (walked $RIG_DB then /workspace/rig.db — full list in details.probed) — this run emitted no graph; navigate with bash. If the question is about a PUSHED revision of a watched repo, query the cluster store instead: harmostes mcp graph_query (repo + sha pin — same refusal vocabulary as this tool).",
 						},
 					],
 					// Uniform telemetry shape on absence (#338 r9): same keys as success,

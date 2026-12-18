@@ -23,7 +23,7 @@ import (
 // declarations, return every human-readable gap. Empty = coherent.
 // Kept pure so the polarity can be covered synthetically (below) —
 // the scheme-bound test then just binds the real data.
-func surfaceGaps(kinds map[string]bool, caps []Capability, notSurfaced map[string]string) []string {
+func surfaceGaps(kinds map[string]bool, caps []Capability, notSurfaced map[string]string, nonCRD map[string]string) []string {
 	withCaps := map[string]bool{}
 	for _, c := range caps {
 		withCaps[c.Resource] = true
@@ -37,9 +37,13 @@ func surfaceGaps(kinds map[string]bool, caps []Capability, notSurfaced map[strin
 		}
 	}
 	for r := range withCaps {
-		if !kinds[r] {
-			gaps = append(gaps, "registry tracks "+r+" but the scheme does not register it — remove or rename (the registry tracks the API, not the reverse)")
+		if kinds[r] {
+			continue
 		}
+		if _, nonCRDOK := nonCRD[r]; nonCRDOK {
+			continue
+		}
+		gaps = append(gaps, "registry tracks "+r+" but the scheme does not register it — remove or rename (the registry tracks the API, not the reverse)")
 	}
 	for kind, reason := range notSurfaced {
 		if withCaps[kind] {
@@ -54,6 +58,23 @@ func surfaceGaps(kinds map[string]bool, caps []Capability, notSurfaced map[strin
 			gaps = append(gaps, "NotSurfaced declares "+kind+" without a reason — an invisible decision is not a decision; cite the reviewing PR (ADR-0025)")
 		}
 	}
+	for r, reason := range nonCRD {
+		if _, clash := notSurfaced[r]; clash {
+			gaps = append(gaps, r+" is declared in BOTH nonCRDResources and NotSurfaced — the two declarations contradict each other; pick one (ADR-0025)")
+			continue
+		}
+		if !withCaps[r] {
+			gaps = append(gaps, "nonCRDResources declares "+r+" but no capability uses it — stale declaration, remove it")
+			continue
+		}
+		if kinds[r] {
+			gaps = append(gaps, "nonCRDResources declares "+r+" but the scheme registers it — the declaration is stale (the CRD landed; capabilities stand on their own now), remove it")
+			continue
+		}
+		if reason == "" {
+			gaps = append(gaps, "nonCRDResources declares "+r+" without a reason — an invisible decision is not a decision; cite the reviewing PR (ADR-0025)")
+		}
+	}
 	return gaps
 }
 
@@ -65,22 +86,42 @@ func TestSurfaceGapPolarity(t *testing.T) {
 	kinds := map[string]bool{"Workflow": true, "Widget": true}
 	caps := []Capability{{Resource: "Workflow", Noun: "workflow", Verb: "list"}}
 
+	// storeCaps + "Store" are the nonCRD fixture: Store is NOT a scheme
+	// kind (that is the point of the declaration), so each nonCRD case
+	// carries a capability for it — a declared resource with no
+	// capability fires the stale arm regardless of which violation is
+	// under test, and the fixture must isolate ONE arm.
+	storeCaps := append(caps, Capability{Resource: "Store", Noun: "store", Verb: "query"})
+	// widgetCaps: Widget IS a scheme kind — the stale-kind fixture needs
+	// a capability on it (a declared resource without one fires the stale
+	// arm first, masking the violation under test).
+	widgetCaps := append(caps, Capability{Resource: "Widget", Noun: "widget", Verb: "list"})
 	cases := []struct {
 		name      string
+		caps      []Capability
 		declared  map[string]string
+		nonCRD    map[string]string
 		wantGaps  int
 		wantWords string // a gap mentioning this must exist when wantGaps > 0
 	}{
-		{"residue is red", map[string]string{}, 1, "Widget has NO surface"},
-		{"declaration satisfies the gate", map[string]string{"Widget": "internal machinery — reviewed in #1012"}, 0, ""},
-		{"reasonless declaration is red", map[string]string{"Widget": ""}, 1, "without a reason"},
+		{"residue is red", caps, map[string]string{}, nil, 1, "Widget has NO surface"},
+		{"declaration satisfies the gate", caps, map[string]string{"Widget": "internal machinery — reviewed in #1012"}, nil, 0, ""},
+		{"reasonless declaration is red", caps, map[string]string{"Widget": ""}, nil, 1, "without a reason"},
 		// Widget stays validly declared in the violation cases so exactly
 		// ONE arm fires — the fixture isolates the violated arm.
-		{"stale declaration is red", map[string]string{"Widget": "reviewed in #1012", "Ghost": "reviewed in #1012"}, 1, "stale declaration"},
-		{"declared-but-capable is red", map[string]string{"Workflow": "reviewed in #1012", "Widget": "reviewed in #1012"}, 1, "contradict each other"},
+		{"stale declaration is red", caps, map[string]string{"Widget": "reviewed in #1012", "Ghost": "reviewed in #1012"}, nil, 1, "stale declaration"},
+		{"declared-but-capable is red", caps, map[string]string{"Workflow": "reviewed in #1012", "Widget": "reviewed in #1012"}, nil, 1, "contradict each other"},
+		// nonCRD arms (KS-8): the store domain is tracked without a CRD.
+		// Widget (a kind with no capability here) stays validly declared
+		// so the Store fixture isolates its arm.
+		{"nonCRD declaration satisfies the gate", storeCaps, map[string]string{"Widget": "internal machinery — reviewed in #1012"}, map[string]string{"Store": "filesystem state, not a CR — reviewed in #1076"}, 0, ""},
+		{"nonCRD without reason is red", storeCaps, map[string]string{"Widget": "internal machinery — reviewed in #1012"}, map[string]string{"Store": ""}, 1, "without a reason"},
+		{"nonCRD stale (kind landed) is red", widgetCaps, map[string]string{}, map[string]string{"Widget": "reviewed in #1076"}, 1, "the CRD landed"},
+		{"nonCRD with no capability is red", caps, map[string]string{"Widget": "internal machinery — reviewed in #1012"}, map[string]string{"Ghost": "reviewed in #1076"}, 1, "stale declaration"},
+		{"nonCRD + NotSurfaced clash is red", caps, map[string]string{"Widget": "reviewed in #1012"}, map[string]string{"Widget": "reviewed in #1076"}, 1, "contradict each other"},
 	}
 	for _, tc := range cases {
-		gaps := surfaceGaps(kinds, caps, tc.declared)
+		gaps := surfaceGaps(kinds, tc.caps, tc.declared, tc.nonCRD)
 		if len(gaps) != tc.wantGaps {
 			t.Errorf("%s: got %d gaps, want %d (%q)", tc.name, len(gaps), tc.wantGaps, gaps)
 			continue
@@ -118,7 +159,7 @@ func TestRegistryCoversScheme(t *testing.T) {
 		schemeKinds[gvk.Kind] = true
 	}
 
-	for _, gap := range surfaceGaps(schemeKinds, Capabilities(), NotSurfaced) {
+	for _, gap := range surfaceGaps(schemeKinds, Capabilities(), NotSurfaced, nonCRDResources) {
 		t.Error(gap)
 	}
 }
@@ -142,6 +183,7 @@ func TestRegistryInvariants(t *testing.T) {
 		perResource[c.Resource] = append(perResource[c.Resource], c.Verb)
 	}
 	for r, verbs := range perResource {
+		_, nonCRDDomain := nonCRDResources[r]
 		for v := range floor {
 			found := false
 			for _, vv := range verbs {
@@ -149,8 +191,8 @@ func TestRegistryInvariants(t *testing.T) {
 					found = true
 				}
 			}
-			if !found {
-				t.Errorf("resource %q lacks the %q floor verb (every surfaced resource lists and gets)", r, v)
+			if !found && !nonCRDDomain {
+				t.Errorf("resource %q lacks the %q floor verb (every surfaced resource lists and gets; nonCRD domains declare their own floor with a reason)", r, v)
 			}
 		}
 	}

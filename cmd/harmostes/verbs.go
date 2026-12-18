@@ -5,7 +5,10 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/Harmostes/harmostes/internal/ops"
@@ -41,6 +44,8 @@ func routeVerb(ctx context.Context, noun, verb string, core *ops.Core, g globals
 		return verbConnectionProfileGet(ctx, core, g, positional[0], stdout, stderr)
 	case "agentprofile list":
 		return verbAgentProfileList(ctx, core, g, stdout, stderr)
+	case "graph query":
+		return verbGraphQuery(ctx, core, g, positional, stdout, stderr)
 	case "agentprofile get":
 		return verbAgentProfileGet(ctx, core, g, positional[0], stdout, stderr)
 	default:
@@ -217,4 +222,93 @@ func verbAgentProfileGet(ctx context.Context, core *ops.Core, g globals, name st
 	}
 	printAgentProfileDetail(stdout, a)
 	return 0
+}
+
+// verbGraphQuery — the SHA-pinned code-graph query (KS-8). Positionals:
+// <repo> <sha> [op]; flags --target/--limit/--reverse carry the rest.
+func verbGraphQuery(ctx context.Context, core *ops.Core, g globals, positional []string, stdout, stderr io.Writer) int {
+	in := ops.GraphQueryInput{
+		Target:  g.graphTarget,
+		Limit:   g.graphLimit,
+		Reverse: g.graphReverse,
+	}
+	if len(positional) > 0 {
+		in.Repo = positional[0]
+	}
+	if len(positional) > 1 {
+		in.SHA = positional[1]
+	}
+	if len(positional) > 2 {
+		in.Op = positional[2]
+	}
+	res, err := core.GraphQuery(ctx, in)
+	if err != nil {
+		return fail(stderr, err)
+	}
+	if g.output == "json" {
+		return printJSON(stdout, res)
+	}
+	printGraphQueryTable(stdout, res)
+	return 0
+}
+
+// printGraphQueryTable renders the answer in the table register: identity
+// header (provenance is agent-visible), then the op's rows.
+func printGraphQueryTable(stdout io.Writer, r *ops.GraphQueryResult) {
+	sayf(stdout, "scope %s · %s@%s · op %s", r.Scope, r.Repo, r.Revision, r.Op)
+	if r.KindCounts != nil {
+		kinds := make([]string, 0, len(r.KindCounts))
+		for k := range r.KindCounts {
+			kinds = append(kinds, k)
+		}
+		sort.Strings(kinds)
+		parts := make([]string, 0, len(kinds))
+		for _, k := range kinds {
+			parts = append(parts, fmt.Sprintf("%s×%d", k, r.KindCounts[k]))
+		}
+		sayf(stdout, "entities: %s", strings.Join(parts, ", "))
+		rk := make([]string, 0, len(r.RelationKindCounts))
+		for k := range r.RelationKindCounts {
+			rk = append(rk, k)
+		}
+		sort.Strings(rk)
+		parts = parts[:0]
+		for _, k := range rk {
+			parts = append(parts, fmt.Sprintf("%s×%d", k, r.RelationKindCounts[k]))
+		}
+		sayf(stdout, "relations: %s", strings.Join(parts, ", "))
+	}
+	for _, e := range r.Entities {
+		loc := ""
+		if e.File != "" {
+			loc = fmt.Sprintf(" (%s:%d)", e.File, e.Line)
+		}
+		sayf(stdout, "  %s %s %s%s", e.Kind, e.Name, shortID(e.ID), loc)
+	}
+	if r.Entity != nil {
+		e := r.Entity
+		loc := ""
+		if e.File != "" {
+			loc = fmt.Sprintf(" (%s:%d)", e.File, e.Line)
+		}
+		sayf(stdout, "%s %s %s%s", e.Kind, e.Name, shortID(e.ID), loc)
+		if e.Description != "" {
+			sayf(stdout, "  %s", e.Description)
+		}
+	}
+	for _, ed := range r.Edges {
+		sayf(stdout, "  %s --%s--> %s", shortID(ed.From), ed.Kind, shortID(ed.To))
+	}
+	if r.Truncated {
+		sayf(stdout, "… output capped (raise --limit, max 200)")
+	}
+}
+
+// shortID renders a content-hash id for humans: head + enough tail to
+// stay greppable.
+func shortID(id string) string {
+	if len(id) <= 16 {
+		return id
+	}
+	return id[:8] + "…" + id[len(id)-4:]
 }

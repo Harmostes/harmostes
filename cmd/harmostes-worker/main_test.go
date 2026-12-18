@@ -425,6 +425,31 @@ func TestSpawnEnvRigFreshnessDecisionTable(t *testing.T) {
 			t.Fatal("strictness must arm on a stamped graph — the case that was structurally dead")
 		}
 	})
+
+	// KS-8 review: arming is repo-scoped — the pin carries the reviewed
+	// repo so the MCP query layer can govern only that repo's queries.
+	t.Run("repo-scoped arming — RIG_EXPECTED_REPO rides the sha", func(t *testing.T) {
+		t.Setenv("HARMOSTES_TRIGGER_REPO", "acme/widget")
+		got, _ := capture()
+		found := false
+		for _, kv := range got {
+			if kv == "RIG_EXPECTED_REPO=acme/widget" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("the reviewed repo must ride the armed pin, got %v", got)
+		}
+	})
+	t.Run("repo-scoped arming — no trigger repo, no repo env", func(t *testing.T) {
+		t.Setenv("HARMOSTES_TRIGGER_REPO", "")
+		got, _ := capture()
+		for _, kv := range got {
+			if strings.HasPrefix(kv, "RIG_EXPECTED_REPO") {
+				t.Fatalf("an unidentifiable review must not arm a repo scope, got %v", got)
+			}
+		}
+	})
 }
 
 // #480 r2 t4: the bot review credential can satisfy required_approvals, so

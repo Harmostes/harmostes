@@ -48,19 +48,24 @@ const (
 // Config selects the cluster connection. Empty Kubeconfig/Context defer to
 // the ambient kubeconfig ($KUBECONFIG, ~/.kube/config); empty Namespace
 // defers to the context's namespace. Nothing is defaulted to a deployment
-// value — the caller (or their kubeconfig) decides.
+// value — the caller (or their kubeconfig) decides. KnowledgeDir is the
+// co-located Knowledge Store root (ADR-0028): empty disables the store
+// domain (graph query refuses loudly); it is a mount-local path, never a
+// network location.
 type Config struct {
-	Kubeconfig string
-	Context    string
-	Namespace  string
+	Kubeconfig   string
+	Context      string
+	Namespace    string
+	KnowledgeDir string
 }
 
 // Core is the operations core. Construct with New (real cluster) or
 // NewWithClient (tests / alternate transports).
 type Core struct {
-	c   client.Client
-	ns  string
-	log k8s.PodLogClient
+	c            client.Client
+	ns           string
+	log          k8s.PodLogClient
+	knowledgeDir string
 }
 
 // New builds a Core from the ambient kubeconfig (Config selects overrides)
@@ -111,13 +116,19 @@ func New(cfg Config) (*Core, error) {
 		return string(out), err
 	}}
 
-	return &Core{c: c, ns: ns, log: log}, nil
+	return &Core{c: c, ns: ns, log: log, knowledgeDir: cfg.KnowledgeDir}, nil
 }
 
 // NewWithClient is the test/alternate-transport constructor: a Core over an
 // explicit client (fake in unit tests) and log reader.
 func NewWithClient(c client.Client, namespace string, log k8s.PodLogClient) *Core {
 	return &Core{c: c, ns: namespace, log: log}
+}
+
+// NewWithClientAndKnowledge is the test/alternate-transport constructor
+// with the store domain enabled (graph query needs a co-located root).
+func NewWithClientAndKnowledge(c client.Client, namespace string, log k8s.PodLogClient, knowledgeDir string) *Core {
+	return &Core{c: c, ns: namespace, log: log, knowledgeDir: knowledgeDir}
 }
 
 // Namespace is the namespace every un-namespaced operation runs against.

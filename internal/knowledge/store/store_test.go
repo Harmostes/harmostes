@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -948,5 +949,65 @@ func TestScopesListsScopeFiles(t *testing.T) {
 	}
 	if _, err := Scopes(ctx, dir+"/nope"); err == nil {
 		t.Fatal("missing dir must be a wrapped error, not a panic or empty list")
+	}
+}
+
+// KS-8: the graph_query overview/routes reads — kind census and
+// kind-filtered edge listing.
+func TestEntityAndRelationKindCounts(t *testing.T) {
+	s := openTestScope(t)
+	prov := testProv
+	mustUpsertEntity(t, s, "mod-a", "module", "a", "", prov)
+	mustUpsertEntity(t, s, "mod-b", "module", "b", "", prov)
+	mustUpsertEntity(t, s, "rt-main", "route", "GET /main", "", prov)
+	mustUpsertRelation(t, s, "mod-a", "rt-main", "serves", prov)
+	mustUpsertRelation(t, s, "mod-b", "rt-main", "serves", prov)
+
+	kinds, err := s.EntityKindCounts(context.Background())
+	if err != nil {
+		t.Fatalf("entity kind counts: %v", err)
+	}
+	if kinds["module"] != 2 || kinds["route"] != 1 || len(kinds) != 2 {
+		t.Fatalf("entity kinds = %v, want module:2 route:1", kinds)
+	}
+	rk, err := s.RelationKindCounts(context.Background())
+	if err != nil {
+		t.Fatalf("relation kind counts: %v", err)
+	}
+	if rk["serves"] != 2 || len(rk) != 1 {
+		t.Fatalf("relation kinds = %v, want serves:2", rk)
+	}
+}
+
+func TestRelationsByKindListsCapped(t *testing.T) {
+	s := openTestScope(t)
+	prov := testProv
+	for i := 0; i < 5; i++ {
+		mustUpsertEntity(t, s, fmt.Sprintf("m%d", i), "module", fmt.Sprintf("m%d", i), "", prov)
+		mustUpsertEntity(t, s, fmt.Sprintf("r%d", i), "route", fmt.Sprintf("r%d", i), "", prov)
+		mustUpsertRelation(t, s, fmt.Sprintf("m%d", i), fmt.Sprintf("r%d", i), "serves", prov)
+	}
+	got, err := s.RelationsByKind(context.Background(), "serves", 3)
+	if err != nil {
+		t.Fatalf("relations by kind: %v", err)
+	}
+	if len(got) != 3 || got[0].FromID != "m0" || got[2].FromID != "m2" {
+		t.Fatalf("relations by kind = %d rows (first %s), want 3 capped rows from m0", len(got), got[0].FromID)
+	}
+	if none, err := s.RelationsByKind(context.Background(), "matched-route", 10); err != nil || len(none) != 0 {
+		t.Fatalf("absent kind = %v, %v; want empty, nil", none, err)
+	}
+	if _, err := s.RelationsByKind(context.Background(), "serves", 0); err == nil {
+		t.Fatal("limit 0 must refuse (the cap is caller-owned and enforced)")
+	}
+}
+
+func mustUpsertRelation(t *testing.T, s *ScopeStore, from, to, kind string, prov model.Provenance) {
+	t.Helper()
+	err := s.UpsertRelation(context.Background(), model.RelationWrite{
+		FromID: from, ToID: to, Kind: kind, Provenance: prov,
+	})
+	if err != nil {
+		t.Fatalf("upsert relation %s->%s (%s): %v", from, to, kind, err)
 	}
 }
