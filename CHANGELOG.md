@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.24](https://github.com/Harmostes/harmostes/compare/v1.12.23...v1.12.24) (2026-12-18)
+
+
+### Features
+
+* graph_query — the re-platformed rig query surface (KS-8) ([#1106](https://github.com/Harmostes/harmostes/issues/1106)) ([9763a38](https://github.com/Harmostes/harmostes/commit/9763a389250de88ec03e53abe1d91e6173417715))
+
 ## [1.12.23](https://github.com/Harmostes/harmostes/compare/v1.12.22...v1.12.23) (2026-12-16)
 
 
