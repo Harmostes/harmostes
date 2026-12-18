@@ -107,11 +107,21 @@ func TestUsageAndVersion(t *testing.T) {
 
 // TestRegistryDrivesDispatch: every registry noun accepts its verbs and
 // rejects others — dispatch coverage IS the registry (hand in hand).
+// Verbs are probed by NAME knowledge, not by a fixed floor: nonCRD
+// domains (KS-8's graph) carry verbs other than list/get, and arg
+// validation legitimately exits 2 — the dispatch-coverage signal is the
+// "unknown noun verb" text, not the exit code.
 func TestRegistryDrivesDispatch(t *testing.T) {
 	for _, noun := range ops.Nouns() {
-		code, _, _ := runCLI(t, noun, "list", "-o", "json")
-		if code != 0 {
-			t.Errorf("%s list must work against the fake core (code=%d)", noun, code)
+		for _, verb := range ops.VerbsFor(noun) {
+			_, _, err := runCLI(t, noun, verb)
+			if strings.Contains(err, "unknown "+noun+" verb") {
+				t.Errorf("%s %s is registry-tracked but dispatch rejects it — the dispatcher and the registry have diverged", noun, verb)
+			}
+		}
+		code, _, err := runCLI(t, noun, "explode")
+		if code != 2 || !strings.Contains(err, "unknown "+noun+" verb") {
+			t.Errorf("%s explode must be a usage error naming the registry verbs (code=%d err=%q)", noun, code, err)
 		}
 	}
 }

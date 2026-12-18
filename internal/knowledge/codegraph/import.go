@@ -46,6 +46,12 @@ func ScopeFor(repo, sha string) string {
 	return name
 }
 
+// SlugFor is the repo's scope-slug folding (lowercase, non-[a-z0-9] →
+// '-', truncated to the scope grammar) — exported so the READ side
+// (ops.GraphQuery's available-revisions listing) derives the same prefix
+// the WRITE side (ScopeFor) does. One folding, both directions.
+func SlugFor(repo string) string { return repoSlug(repo) }
+
 func repoSlug(repo string) string {
 	s := strings.ToLower(repo)
 	s = strings.Map(func(r rune) rune {
@@ -64,6 +70,15 @@ func repoSlug(repo string) string {
 	// more of the slug inside the 63-char budget.
 	return strings.Join(strings.FieldsFunc(s, func(r rune) bool { return r == '-' }), "-")
 }
+
+// ShortSHA is the revision identity: hex chars only, truncated to 12 —
+// the scope key's suffix. Exported so the READ side (ops.GraphQuery's
+// pin normalization) folds a caller pin EXACTLY as the write side folds
+// the receipt's commit; two identity functions is how scopes stop
+// matching. Garbage folds to "nosha" here — callers that validate pins
+// must reject before calling (the executor refuses commitless receipts,
+// the query layer refuses sub-7 pins).
+func ShortSHA(sha string) string { return shaShort(sha) }
 
 func shaShort(sha string) string {
 	s := strings.ToLower(sha)

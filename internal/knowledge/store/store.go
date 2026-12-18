@@ -1438,3 +1438,85 @@ func toCandidates(live []model.Fact) []conflicts.Candidate {
 	}
 	return c
 }
+
+// EntityKindCounts returns the entity population per kind — the
+// graph_query overview's shape line (KS-8). One GROUP BY; a scope with
+// no entities returns an empty map, not an error.
+func (s *ScopeStore) EntityKindCounts(ctx context.Context) (map[string]int, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT kind, COUNT(*) FROM entities GROUP BY kind ORDER BY kind`)
+	if err != nil {
+		return nil, fmt.Errorf("knowledge/store: entity kind counts: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]int{}
+	for rows.Next() {
+		var kind string
+		var n int
+		if err := rows.Scan(&kind, &n); err != nil {
+			return nil, fmt.Errorf("knowledge/store: entity kind counts: %w", err)
+		}
+		out[kind] = n
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("knowledge/store: entity kind counts: %w", err)
+	}
+	return out, nil
+}
+
+// RelationKindCounts returns the edge population per kind — the
+// graph_query overview's routes line (KS-8).
+func (s *ScopeStore) RelationKindCounts(ctx context.Context) (map[string]int, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT kind, COUNT(*) FROM relations GROUP BY kind ORDER BY kind`)
+	if err != nil {
+		return nil, fmt.Errorf("knowledge/store: relation kind counts: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]int{}
+	for rows.Next() {
+		var kind string
+		var n int
+		if err := rows.Scan(&kind, &n); err != nil {
+			return nil, fmt.Errorf("knowledge/store: relation kind counts: %w", err)
+		}
+		out[kind] = n
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("knowledge/store: relation kind counts: %w", err)
+	}
+	return out, nil
+}
+
+// RelationsByKind lists edges of one kind, capped (graph_query routes —
+// the matched-route map). The cap is caller-owned and enforced here;
+// rows beyond it are not read.
+func (s *ScopeStore) RelationsByKind(ctx context.Context, kind string, limit int) ([]model.Relation, error) {
+	if limit < 1 {
+		return nil, fmt.Errorf("knowledge/store: relations by kind %s: limit must be ≥ 1 (got %d)", kind, limit)
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT from_id, to_id, kind, description, attributes_json, provenance_json
+		 FROM relations WHERE kind = ? ORDER BY from_id, to_id LIMIT ?`, kind, limit)
+	if err != nil {
+		return nil, fmt.Errorf("knowledge/store: relations by kind %s: %w", kind, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []model.Relation
+	for rows.Next() {
+		var r model.Relation
+		var attrs, prov string
+		if err := rows.Scan(&r.FromID, &r.ToID, &r.Kind, &r.Description, &attrs, &prov); err != nil {
+			return nil, fmt.Errorf("knowledge/store: relations by kind %s: %w", kind, err)
+		}
+		if r.Attributes, err = unmarshalAttributes(attrs); err != nil {
+			return nil, fmt.Errorf("knowledge/store: relations by kind %s: %w", kind, err)
+		}
+		if err := json.Unmarshal([]byte(prov), &r.Provenance); err != nil {
+			return nil, fmt.Errorf("knowledge/store: relations by kind %s provenance: %w", kind, err)
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("knowledge/store: relations by kind %s: %w", kind, err)
+	}
+	return out, nil
+}

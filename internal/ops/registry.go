@@ -67,6 +67,12 @@ var capabilities = []Capability{
 	{Resource: "WorkflowTemplate", Noun: "template", Verb: "get", Args: "<name>",
 		Summary: "one template: description + declared scope params"},
 
+	// KnowledgeScope — the store domain (ADR-0028 §4, KS-8): SHA-pinned
+	// code-graph queries. Scopes are filesystem state, not CRs — declared
+	// in nonCRDResources below (visible, reasoned, reviewable).
+	{Resource: "KnowledgeScope", Noun: "graph", Verb: "query", Args: "<repo> <sha> [op]",
+		Summary: "SHA-pinned code-graph query over the Knowledge Store (overview|entity|search|routes|deps)"},
+
 	// ConnectionProfile — external system bindings (hosts + auth transports)
 	{Resource: "ConnectionProfile", Noun: "connectionprofile", Verb: "list", Args: "",
 		Summary: "external system profiles: host family, API/web base URL, auth transport"},
@@ -146,3 +152,15 @@ func HelpLines() []string {
 // decision). Deliberate, visible, reviewable — never a silent skip.
 // Today the table is empty: every registered resource is surfaced.
 var NotSurfaced = map[string]string{}
+
+// nonCRDResources declares registry-tracked resources that are NOT
+// scheme kinds — the mirror image of NotSurfaced. The store domain
+// (ADR-0028) is filesystem state: capabilities over Knowledge Scopes are
+// surface operations like any other (the CLI, MCP, and docs generate
+// from this one table), but no CRD backs them yet. The declaration is a
+// reasoned, visible decision — same discipline as NotSurfaced — and it
+// goes STALE-RED the day the kind joins the scheme (the declaration must
+// then be removed and the capabilities stand on their own).
+var nonCRDResources = map[string]string{
+	"KnowledgeScope": "store domain is filesystem-scoped (ADR-0028 §2); graph query serves it registry-tracked — the KnowledgeScope CRD lands with the ACL/status work item (#1076)",
+}

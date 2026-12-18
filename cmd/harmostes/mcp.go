@@ -36,6 +36,8 @@ tools (generated from the surface registry — see the CLI Reference):
   workflow_list / workflow_get / workflow_trigger
   attempt_list / attempt_get / attempt_logs / attempt_wait
   template_list / template_get
+  graph_query (needs a co-located store: --knowledge-root or
+              $HARMOSTES_KNOWLEDGE_DIR)
   connectionprofile_list / connectionprofile_get
   agentprofile_list / agentprofile_get
 
@@ -62,6 +64,15 @@ type attemptWaitIn struct {
 	Name           string `json:"name" jsonschema:"the attempt name"`
 	TimeoutSeconds int    `json:"timeoutSeconds,omitempty" jsonschema:"give-up after this many seconds (default 1800)"`
 	PollSeconds    int    `json:"pollSeconds,omitempty" jsonschema:"poll interval in seconds (default 3)"`
+}
+
+type graphQueryIn struct {
+	Repo    string `json:"repo" jsonschema:"canonical repo identity (owner/name) the graph was ingested for"`
+	SHA     string `json:"sha,omitempty" jsonschema:"revision pin (7..40 hex) — required unless RIG_EXPECTED_SHA is armed on the server"`
+	Op      string `json:"op,omitempty" jsonschema:"overview (default) | entity | search | routes | deps"`
+	Target  string `json:"target,omitempty" jsonschema:"entity id (32-hex content hash) or exact name for entity/deps; search term for search"`
+	Limit   int    `json:"limit,omitempty" jsonschema:"row cap (default 40, max 200)"`
+	Reverse bool   `json:"reverse,omitempty" jsonschema:"deps only: incoming edges (blast radius)"`
 }
 
 // ---- tool outputs (thin wrappers where a named envelope helps) ----
@@ -196,6 +207,20 @@ func mcpHandlers(core *ops.Core) map[string]func(*mcp.Server) {
 				"one WorkflowTemplate — description + the declared scope params (the instance-config surface)",
 				func(ctx context.Context, req *mcp.CallToolRequest, in nameIn) (*ops.TemplateDetail, error) {
 					return core.GetTemplate(ctx, in.Name)
+				})
+		},
+		"graph_query": func(server *mcp.Server) {
+			add(server, "graph_query",
+				"SHA-pinned code-graph query over the Knowledge Store (the re-platformed rig surface): overview | entity | search | routes | deps. The scope is derived by the importer's own identity function (codegraph-<repo>-<sha>), so a pin can only ever reach ITS revision's graph. Refusals: no store root (co-located access only), unpinned query, RIG_EXPECTED_SHA mismatch, unknown revision (lists the ingested ones)",
+				func(ctx context.Context, req *mcp.CallToolRequest, in graphQueryIn) (*ops.GraphQueryResult, error) {
+					return core.GraphQuery(ctx, ops.GraphQueryInput{
+						Repo:    in.Repo,
+						SHA:     in.SHA,
+						Op:      in.Op,
+						Target:  in.Target,
+						Limit:   in.Limit,
+						Reverse: in.Reverse,
+					})
 				})
 		},
 		"connectionprofile_list": func(server *mcp.Server) {
