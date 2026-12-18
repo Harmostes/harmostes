@@ -247,7 +247,8 @@ func sha12OrRefuse(sha string) (string, error) {
 		return "", fmt.Errorf("sha %q is shorter than the pin floor (7 hex; full 40 is fine) — a pin must identify a revision", sha)
 	}
 	for _, r := range sha {
-		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f')) {
+		isHex := (r >= '0' && r <= '9') || (r >= 'a' && r <= 'f')
+		if !isHex {
 			return "", fmt.Errorf("sha %q is not hex — the pin is a git revision (7..40 hex chars)", sha)
 		}
 	}
