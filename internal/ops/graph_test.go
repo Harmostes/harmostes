@@ -289,3 +289,46 @@ func TestGraphQueryOpenFailureSurfaces(t *testing.T) {
 	}
 	wantErr(t, nil, err, "cannot be opened")
 }
+
+// KS-8 review: the arming is repo-scoped — RIG_EXPECTED_SHA governs only
+// RIG_EXPECTED_REPO's queries. An armed review session must not dead-end
+// cross-repo reach: other repos fall back to caller-pin-required, and
+// cross-repo pins are served (identity still verified).
+func TestGraphQueryArmingIsRepoScoped(t *testing.T) {
+	core := graphTestCore(t)
+	ctx := context.Background()
+	// Armed for a DIFFERENT repo (the review session's shape) — the
+	// armed sha is whatever that review saw; it must not govern here.
+	t.Setenv("RIG_EXPECTED_SHA", "ffffffffffff")
+	t.Setenv("RIG_EXPECTED_REPO", "other/repo")
+
+	// Cross-repo, caller pins: SERVED (the arming does not govern).
+	res, err := core.GraphQuery(ctx, GraphQueryInput{Repo: graphTestRepo, SHA: graphTestSHA})
+	if err != nil {
+		t.Fatalf("cross-repo pinned query under a foreign arming must serve: %v", err)
+	}
+	if res.Revision != graphTestSHA {
+		t.Fatalf("served %s, want the pinned revision", res.Revision)
+	}
+
+	// Cross-repo, no pin: unarmed semantics (pin required) — not the
+	// armed pin, not a mismatch refusal.
+	_, err = core.GraphQuery(ctx, GraphQueryInput{Repo: graphTestRepo})
+	wantErr(t, nil, err, "pin the revision")
+
+	// The armed repo itself: the arming governs (mismatch on a foreign
+	// pin, armed serve on omission). The armed sha is the reviewed one —
+	// the ingested revision.
+	t.Setenv("RIG_EXPECTED_SHA", graphTestSHA)
+	t.Setenv("RIG_EXPECTED_REPO", graphTestRepo)
+	_, err = core.GraphQuery(ctx, GraphQueryInput{Repo: graphTestRepo, SHA: "ffffffffffff"})
+	wantErr(t, nil, err, "sha_state=mismatch")
+	_ = err
+	t.Setenv("RIG_REQUIRE_SHA", "1")
+	_, err = core.GraphQuery(ctx, GraphQueryInput{Repo: graphTestRepo})
+	wantErr(t, nil, err, "sha_state=unchecked")
+	t.Setenv("RIG_REQUIRE_SHA", "")
+	if _, err = core.GraphQuery(ctx, GraphQueryInput{Repo: graphTestRepo}); err != nil {
+		t.Fatalf("armed repo omission must serve the armed revision: %v", err)
+	}
+}

@@ -118,7 +118,7 @@ func (c *Core) GraphQuery(ctx context.Context, in GraphQueryInput) (*GraphQueryR
 
 	// The SHA-pin contract (the RIG_EXPECTED_SHA analog). One place;
 	// every caller — CLI, MCP — gets the same refusals.
-	sha12, err := graphPin(in.SHA)
+	sha12, err := graphPin(in.Repo, in.SHA)
 	if err != nil {
 		return nil, err
 	}
@@ -234,9 +234,18 @@ func (c *Core) GraphQuery(ctx context.Context, in GraphQueryInput) (*GraphQueryR
 // graphPin enforces the pin contract and normalizes to the 12-hex scope
 // identity (ScopeFor's own shortening; the 12-hex prefix IS the scope
 // key). Vocabulary carried over from the rig-query extension: mismatch
-// | unchecked.
-func graphPin(sha string) (string, error) {
+// | unchecked. The arming is REPO-SCOPED (KS-8 review): RIG_EXPECTED_SHA
+// is injected by the worker next to RIG_EXPECTED_REPO (the reviewed
+// repo), and it governs only that repo's queries — every other repo
+// falls back to caller-pin-required, so an armed review session does
+// not dead-end cross-repo reach (the caller cannot un-arm a server env;
+// a foreign reviewed revision is not an answer either).
+func graphPin(repo, sha string) (string, error) {
 	armed := normalizeSHAPrefix(graphQueryEnvSHA("RIG_EXPECTED_SHA"))
+	armedRepo := graphQueryEnvSHA("RIG_EXPECTED_REPO")
+	if armed != "" && armedRepo != "" && armedRepo != repo {
+		armed = "" // the arming governs another repo; this query pins for itself
+	}
 	require := graphQueryEnvSHA("RIG_REQUIRE_SHA") == "1"
 	sha = strings.ToLower(strings.TrimSpace(sha))
 
@@ -252,8 +261,8 @@ func graphPin(sha string) (string, error) {
 		}
 		return sha12OrRefuse(armed)
 	}
-	if !graphPrefixMatch(armed, sha) {
-		return "", fmt.Errorf("graph sha: %s (rig sha_state=mismatch) — refusing: this query pins another revision than the armed RIG_EXPECTED_SHA; answer from the reviewed revision or drop the pin", sha)
+	if armed != "" && !graphPrefixMatch(armed, sha) {
+		return "", fmt.Errorf("graph sha: %s (rig sha_state=mismatch) — refusing: this query pins another revision than the armed RIG_EXPECTED_SHA (which governs repo %q only); other revisions of THIS repo cannot be served armed — run the reviewed revision or query from an unarmed server", sha, armedRepo)
 	}
 	return sha12OrRefuse(sha)
 }

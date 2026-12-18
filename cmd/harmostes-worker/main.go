@@ -152,6 +152,13 @@ func spawnEnv(base []string, graphPath string, logf func(string, ...any)) []stri
 	}
 	env := append([]string{}, base...)
 	env = append(env, "RIG_EXPECTED_SHA="+sha)
+	// Repo-scoped arming (KS-8): the reviewed pin governs only the
+	// reviewed repo's graph queries — the MCP query layer falls back to
+	// caller-pin-required for every other repo, so arming a review does
+	// NOT dead-end cross-repo reach.
+	if repo := os.Getenv("HARMOSTES_TRIGGER_REPO"); repo != "" {
+		env = append(env, "RIG_EXPECTED_REPO="+repo)
+	}
 	line, degraded := graphPresenceLine(graphPath)
 	if degraded {
 		logf("%s", line)
