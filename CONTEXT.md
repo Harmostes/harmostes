@@ -30,6 +30,13 @@ no layout positions). It renders the Template's fixed shape; edges are
 derived, never drawn — the Canvas is not a tool for authoring kernel topology.
 _Avoid_: Diagram editor, flow designer, drawing tool, wire editor
 
+**Base Revision**:
+The file state (forge blob SHA) an editor's Document was composed against.
+Propose verifies the branch still sits on the Base Revision before splicing;
+a moved branch is a conflict, resolved by re-applying the edits onto the new
+file or forcing them through.
+_Avoid_: ETag, optimistic lock token, merge base
+
 **Ownership Boundary**:
 The rule that each field of a Template Document is writable through exactly
 one authoring surface; surfaces preserve verbatim every field they do not own.
