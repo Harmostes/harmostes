@@ -19,7 +19,7 @@ requirements:
       - file: extensions/review-post/contract.test.ts
         contains: "finding_post: happy path returns the host-issued thread_ref and records it"
       - file: .agents/skills/pr-review/SKILL.md
-        contains: "Post each\nverified finding **immediately** as a native anchored thread — do not\nbatch"
+        contains: "Post each verified finding **immediately** as a native anchored thread — never batch"
 
   - id: PR-REVIEW-2
     enforcement:
