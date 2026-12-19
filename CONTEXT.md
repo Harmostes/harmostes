@@ -211,8 +211,11 @@ The minimal, high-level, cross-project prose layer: the **system of record for t
 _Avoid_: The full knowledge base, archive of operational detail, RAG corpus, store-written projection
 
 **Code Graph**:
-The per-SHA structural graph of a repository, produced deterministically by enola and stored as snapshots in the Knowledge Store. Symbol navigation queries it graph-first; the vector tier never covers symbols. It replaces the RIG standard's static artifacts (ADR-0009, amended).
-_Avoid_: Architecture.md, model.c4, rig.db file, LLM-generated call graphs
+The per-SHA structural graph of a repository, produced deterministically by enola and stored as snapshots in the Knowledge Store. Symbol navigation queries it graph-first; the vector tier never covers symbols. It replaces the RIG standard's static artifacts (ADR-0009, amended): the
+rendered ones (Architecture.md, model.c4, Mermaid views) are retired —
+architecture renders from the store in the UI; the rig.db CI publishing
+itself retires in #1108.
+_Avoid_: LLM-generated call graphs
 
 **Knowledge Scope**:
 The named unit of knowledge permission (per domain, project, or person) in the Knowledge System: a CRD carrying storage ref and Authentik group ACLs (read, write, resolve, administer); agents act through granted Workflow attempts, never with human identity. One SQLite store file per scope.

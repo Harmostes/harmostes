@@ -214,13 +214,6 @@ func Run(ctx context.Context, deps Deps, opts Options) (res Result, err error) {
 		if terr != nil {
 			return failPhase(actx, agentSpan, deps, name, "resolve task template: "+terr.Error(), terr)
 		}
-		// Scope the agent to THIS workflow's project only. A harmostes namespace runs
-		// many Workflows (one per project); without this, a generic task like "sync the
-		// projects under raw/arch/" would have the agent touch every project.
-		task = task + "\n\nSCOPE: this Workflow owns exactly ONE project: " + name + ". Work ONLY on " +
-			"raw/arch/" + name + "/, its model.c4, and wiki/entities/" + name + ".md " +
-			"(plus index.md/log.md). Do NOT read or modify any other project under " +
-			"raw/arch/ — those are owned by other Workflows."
 		maxFixes := wf.Spec.Agent.MaxFixes
 		if maxFixes == 0 {
 			maxFixes = 3

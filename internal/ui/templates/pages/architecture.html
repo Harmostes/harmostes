@@ -1,0 +1,62 @@
+{{define "pages/architecture.html"}}
+{{- /* architecture.html — the code-graph landing (item 9, epic #1076):
+      one row per ingested revision of every watched repo, read straight
+      off the knowledge store. This page is what the retired
+      Architecture.md/model.c4 rendering faked: the graph as it IS, per
+      SHA, stamped with the identity that ingested it. */ -}}
+{{if not .Mounted}}
+<div class="ds-empty">
+	<div class="ds-empty-icon">
+		<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+			<path stroke-linecap="round" stroke-linejoin="round" d="M12 6.253v13m0-13C10.832 5.477 9.169 5 7.5 5H4v13h3.5c1.669 0 3.332.477 4.5 1.253m0-13C13.168 5.477 14.831 5 16.5 5H20v13h-3.5c-1.669 0-3.332.477-4.5 1.253"></path>
+		</svg>
+	</div>
+	<span class="ds-empty-title">Knowledge store not mounted</span>
+	<p class="ds-empty-text">Knowledge store not mounted on the UI — set worker.knowledge in the deployment values.</p>
+</div>
+{{- else if not .Scopes}}
+<div class="ds-empty">
+	<div class="ds-empty-icon">
+		<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+			<path stroke-linecap="round" stroke-linejoin="round" d="M3 3v18h18M7 16l4-6 4 3 5-8"></path>
+		</svg>
+	</div>
+	<span class="ds-empty-title">No Code Graphs Ingested Yet</span>
+	<p class="ds-empty-text">The store holds no code-graph scopes yet. Graphs appear when a code-graph workflow ingests a pushed revision — arm one over a watched repo.</p>
+</div>
+{{- else}}
+<div class="page-content">
+	<div class="ds-section">
+		<p class="ds-empty-text">One row per ingested revision. Code graphs are deterministic per SHA — the identity stamp names the repo that ingested it; the wiki scopes live under <a href="/knowledge" class="ds-link">Knowledge</a>.</p>
+	</div>
+	<div class="ds-table-wrap">
+		<table class="ds-table" data-testid="arch-repo-table">
+			<thead>
+				<tr>
+					<th class="ds-table-th">Scope</th>
+					<th class="ds-table-th">Ingested From</th>
+					<th class="ds-table-th">Revision</th>
+					<th class="ds-table-th">Entities</th>
+					<th class="ds-table-th">Edges</th>
+				</tr>
+			</thead>
+			<tbody>
+				{{- range .Scopes}}
+				<tr data-testid="arch-repo-row-{{.Name}}">
+					<td class="ds-table-td"><a href="/architecture/{{.Name}}" class="ds-link" data-testid="arch-scope-name"><code>{{.Name}}</code></a></td>
+					{{- if .Err}}
+					<td class="ds-table-td" colspan="4" data-testid="arch-repo-unavailable"><span class="chip chip--fail">{{.Err}}</span></td>
+					{{- else}}
+					<td class="ds-table-td">{{if .Repo}}<code data-testid="arch-repo-stamp">{{.Repo}}</code>{{else}}<span class="chip chip--warn" data-testid="arch-repo-unstamped">legacy — unstamped</span>{{end}}</td>
+					<td class="ds-table-td"><code>{{.Revision}}</code></td>
+					<td class="ds-table-td">{{.Entities}}</td>
+					<td class="ds-table-td">{{.Edges}}</td>
+					{{- end}}
+				</tr>
+				{{- end}}
+			</tbody>
+		</table>
+	</div>
+</div>
+{{- end}}
+{{end}}

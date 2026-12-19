@@ -62,7 +62,6 @@ func CompileWorkflow(wf *v1alpha1.Workflow) v1alpha1.GraphSpec {
 					Timeout:   wf.Spec.Agent.Gate.Plugin.Timeout,
 				},
 			},
-			Scope: wikiLintScope(wf.Name),
 		})
 		agentLabel := "agent"
 		if wf.Spec.Agent.Model != "" {
@@ -103,18 +102,6 @@ func CompileWorkflow(wf *v1alpha1.Workflow) v1alpha1.GraphSpec {
 		Nodes: nodes,
 		Edges: edges,
 	}
-}
-
-// wikiLintScope returns the task scope clause for wiki-lint workflows, or
-// empty for other gate types. The scope confines the agent to one project
-// under raw/arch/ so a multi-project namespace doesn't have the agent touch
-// every project. This matches the declarative pipeline's scope injection.
-func wikiLintScope(workflowName string) string {
-	return "SCOPE: this Workflow owns exactly ONE project: " + workflowName +
-		". Work ONLY on raw/arch/" + workflowName +
-		"/, its model.c4, and wiki/entities/" + workflowName +
-		".md (plus index.md/log.md). Do NOT read or modify any other project" +
-		" under raw/arch/ \u2014 those are owned by other Workflows."
 }
 
 // taskRef renders a TaskTemplate as the agent node's task string. When the

@@ -323,6 +323,12 @@ func (s *Server) Routes() http.Handler {
 	pages.HandleFunc("GET /knowledge/{scope}/entities/{id...}", s.handleKnowledgeEntity)
 	pages.HandleFunc("GET /knowledge/{scope}/conflicts", s.handleKnowledgeConflicts)
 
+	// Architecture — the code-graph views (item 9, epic #1076): the UI
+	// renders code graphs from the store, taking over from the retired
+	// Architecture.md/model.c4 rendering (ADR-0028 §4, ADR-0009 amended).
+	pages.HandleFunc("GET /architecture", s.handleArchitecture)
+	pages.HandleFunc("GET /architecture/{scope}", s.handleArchitectureScope)
+
 	// Templates — read-only catalog (WorkflowTemplate CRs discovered from the cluster)
 	pages.HandleFunc("GET /templates", s.handleTemplateList)
 	pages.HandleFunc("GET /templates/new", s.handleTemplateNew) // literal beats {name} — new-file authoring (#1087)
@@ -580,6 +586,10 @@ func pageTitle(page string) string {
 		return "Knowledge Entity"
 	case "pages/knowledge_conflicts.html":
 		return "Knowledge Conflicts"
+	case "pages/architecture.html":
+		return "Architecture"
+	case "pages/architecture_scope.html":
+		return "Architecture Scope"
 	case "pages/error.html":
 		return "Error"
 	default:
@@ -610,6 +620,8 @@ func pageKey(page string) string {
 		return "workflows"
 	case strings.HasPrefix(page, "pages/knowledge"):
 		return "knowledge"
+	case strings.HasPrefix(page, "pages/architecture"):
+		return "architecture"
 	default:
 		return ""
 	}

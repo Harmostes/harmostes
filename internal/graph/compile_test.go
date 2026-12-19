@@ -4,14 +4,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"strings"
 	"testing"
 
 	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
 	"github.com/Harmostes/harmostes/internal/worker"
 )
 
-func TestCompileWorkflowProducesScope(t *testing.T) {
+// TestCompileWorkflowAgentsCompilePlain: the declarative compile leaves
+// agent configs WITHOUT an injected scope clause. The wiki-lint scope
+// producer retired with the arch-sync template (item 9, #1076) — the
+// Scope field itself stays (a generic graph-native knob any template may
+// set), but nothing mints a clause behind a workflow's back anymore.
+func TestCompileWorkflowAgentsCompilePlain(t *testing.T) {
 	enabled := true
 	wf := &v1alpha1.Workflow{
 		Spec: v1alpha1.WorkflowSpec{
@@ -40,7 +44,6 @@ func TestCompileWorkflowProducesScope(t *testing.T) {
 		t.Fatalf("edges = %d, want 2", len(gs.Edges))
 	}
 
-	// The agent node should carry a Scope field confining it to the project.
 	var agentCfg AgentNodeConfig
 	for _, n := range gs.Nodes {
 		if n.Type == "agent" {
@@ -49,11 +52,8 @@ func TestCompileWorkflowProducesScope(t *testing.T) {
 			}
 		}
 	}
-	if agentCfg.Scope == "" {
-		t.Error("agent config Scope is empty, want a project-scoping clause")
-	}
-	if !strings.Contains(agentCfg.Scope, wf.Name) {
-		t.Errorf("Scope does not contain workflow name %q: %q", wf.Name, agentCfg.Scope)
+	if agentCfg.Scope != "" {
+		t.Errorf("agent config Scope = %q, want empty — the compiler no longer mints scope clauses (the wiki-lint producer retired); scoping is a template-author decision via the graph-native config", agentCfg.Scope)
 	}
 }
 

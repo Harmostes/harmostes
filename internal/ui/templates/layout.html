@@ -63,6 +63,13 @@
 				<svg class="ds-sidebar-icon" viewBox="0 0 16 16" fill="currentColor"><path d="M1 2.75A.75.75 0 011.75 2H6a2 2 0 011.5.68V13.5A2 2 0 006 13H1.75a.75.75 0 01-.75-.75V2.75zm14 0A.75.75 0 0014.25 2H10a2 2 0 00-1.5.68V13.5A2 2 0 0110 13h4.25a.75.75 0 00.75-.75V2.75z"></path></svg>
 				Knowledge
 			</a>
+			{{/* Item 9 (#1076): Architecture first-class — the code graphs,
+			     per SHA, read from the store. Takes over from the retired
+			     Architecture.md/model.c4 rendering (ADR-0028 §4). */}}
+			<a href="/architecture" class="ds-sidebar-link {{if eq .PageKey "architecture"}}ds-sidebar-link--active{{end}}" title="The code graphs — per-SHA structure from the knowledge store (read-only)">
+				<svg class="ds-sidebar-icon" viewBox="0 0 16 16" fill="currentColor"><path d="M2 2h4v4H2V2zm8 10h4v2h-4v-2zM4 6v3a1 1 0 001 1h5V6h2v4a1 1 0 01-1 1H5a3 3 0 01-3-3V6h2z"></path></svg>
+				Architecture
+			</a>
 		</nav>
 		<div class="ds-sidebar-footer">
 			<span class="ds-sidebar-version" title="UI build">{{assetVersion}}</span>

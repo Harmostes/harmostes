@@ -695,7 +695,7 @@ export default function (pi: ExtensionAPI) {
 			const ROUND_NOISE = /\([^)]*(?:round|unchanged|narrowed|unaddressed|still open|already minted|do not create)[^)]*\)/gi;
 			const RECURRENCE = /\(\s*\d+(?:st|nd|rd|th)?\s+round|\bround\s+\d+\b|\b(?:unchanged|narrowed|already minted|do not create|recurring)\b/i;
 			const MINT_WORTHY = /\b(?:severe|security|data[- ]?loss|outage|corruption)\b|^mint:|\smint:/im;
-			const GENERATED = /raw\/arch\/|model\.c4|\.mmd|rig\.json|arch[- ]sync|arch graph|update architecture page/i;
+			const GENERATED = /raw\/arch\/|rig\.json/i; // model.c4/.mmd/arch-sync retired (item 9 #1076); raw/arch + rig.json remain until #1108
 			const normTokens = (title: string): string[] =>
 				title
 					.replace(CLASS_PREFIX, "")
@@ -795,7 +795,7 @@ export default function (pi: ExtensionAPI) {
 							num = outcome.num;
 							notes.push(`carry references existing issue #${num} — no re-mint: ${e.title.slice(0, 60)}`);
 						} else if (outcome.outcome === "generated") {
-							note = "carried in the review record — generated artifact, owned by its generator (arch-sync), not the tracker";
+							note = "carried in the review record — generated artifact, owned by its generator, not the tracker";
 							notes.push(`carry SKIPPED mint (generated): ${e.title.slice(0, 60)}`);
 						} else if (outcome.outcome === "recurrence") {
 							note = "carried in the review record — declared recurrence with no covering issue found; raise one manually only if this is genuinely new";
