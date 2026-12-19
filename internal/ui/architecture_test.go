@@ -254,3 +254,57 @@ func TestArchitectureTempDir(t *testing.T) {
 		t.Fatalf("seed scope file: %v", err)
 	}
 }
+
+// Fleet review round 1, finding 1: the ONLY-codegraph-scopes invariant
+// binds BOTH surfaces — a wiki scope reaching /architecture/{scope}
+// would render confident nonsense (the "Revision" line splits the scope
+// name at the last dash and presents the result as a git revision).
+func TestArchitectureScopeRefusesWikiScopes(t *testing.T) {
+	root := t.TempDir()
+	st, err := store.Open(context.Background(), root, "wiki-harmostes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertEntity(context.Background(), model.EntityWrite{
+		ID: "e", Kind: "page", Name: "Home", Provenance: archProv("s"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+	ts := archServer(t, root)
+
+	code, body := archGet(t, ts, "/architecture/wiki-harmostes")
+	if code != 404 {
+		t.Fatalf("wiki scope on /architecture/{scope} = %d, want 404", code)
+	}
+	if !strings.Contains(body, "is not a code graph") || !strings.Contains(body, "/knowledge/wiki-harmostes") {
+		t.Error("the refusal must name the right surface for a scope that EXISTS (it is knowledge-domain, not missing)")
+	}
+}
+
+// Fleet review round 1, finding 2: the per-row degrade must actually
+// fire — a corrupt scope file renders arch-repo-unavailable, never a
+// healthy-looking "legacy — unstamped 0/0" row.
+func TestArchitectureCorruptScopeDegrades(t *testing.T) {
+	root := t.TempDir()
+	archSeedScope(t, root, "codegraph-acme-widget-abc1234def0", "acme/widget", 2)
+	if err := os.WriteFile(filepath.Join(root, "codegraph-wedged-111111111111.db"), []byte("this is not sqlite"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ts := archServer(t, root)
+
+	code, body := archGet(t, ts, "/architecture")
+	if code != 200 {
+		t.Fatalf("GET /architecture = %d (one wedged scope must not fail the page)", code)
+	}
+	if !strings.Contains(body, `data-testid="arch-repo-unavailable"`) {
+		t.Error("the corrupt scope row must carry the unavailable chip — disguised as a legacy graph, an operator would read 'nothing ingested, re-arm'")
+	}
+	if !strings.Contains(body, "unreadable") {
+		t.Error("the degrade chip must name the heal (the knowledgeErrText vocabulary)")
+	}
+	// ...and the healthy sibling still renders with its stamp.
+	if !strings.Contains(body, "acme/widget") {
+		t.Error("the healthy sibling must not be blinded by the wedged scope")
+	}
+}

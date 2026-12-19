@@ -17,6 +17,7 @@ package ui
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 
@@ -119,12 +120,12 @@ func (s *Server) handleArchitecture(w http.ResponseWriter, r *http.Request) {
 func archRow(ctx context.Context, root, name string) archRepoRow {
 	st, err := store.OpenReadOnly(ctx, root, name)
 	if err != nil {
-		return archRepoRow{Name: name, errReason: err.Error()}
+		return archRepoRow{Name: name, Err: knowledgeErrText(err), errReason: err.Error()}
 	}
 	defer func() { _ = st.Close() }()
 	stats, err := st.Stats(ctx)
 	if err != nil {
-		return archRepoRow{Name: name, errReason: err.Error()}
+		return archRepoRow{Name: name, Err: knowledgeErrText(err), errReason: err.Error()}
 	}
 	row := archRepoRow{
 		Name:     name,
@@ -162,13 +163,38 @@ func archRevision(scope string) string {
 	return name
 }
 
+// architectureCheckScope is the scope page's 404 gate: the scope must
+// EXIST (the store's listing — no grammar re-implemented) AND be a
+// codegraph scope. The file header's "only codegraph scopes" invariant
+// binds BOTH surfaces: the generic knowledgeCheckScope would serve a
+// wiki scope here, where the "Revision" line splits the scope name at
+// the last dash and presents the result as a git revision — a wiki
+// scope would render confident nonsense.
+func (s *Server) architectureCheckScope(w http.ResponseWriter, r *http.Request, scope string) bool {
+	if !strings.HasPrefix(scope, codegraphScopePrefix) {
+		if _, mounted, err := s.knowledgeGate(r.Context()); err == nil && mounted {
+			scopes, _ := store.Scopes(r.Context(), s.knowledgeRoot)
+			for _, sc := range scopes {
+				if sc == scope {
+					s.renderErrorStatus(w, r, http.StatusNotFound,
+						"Scope "+scope+" is not a code graph — it lives on the Knowledge surface: /knowledge/"+url.PathEscape(scope))
+					return false
+				}
+			}
+		}
+		s.renderErrorStatus(w, r, http.StatusNotFound, "Code graph not found: "+scope)
+		return false
+	}
+	return s.knowledgeCheckScope(w, r, "pages/architecture_scope.html", scope)
+}
+
 // handleArchitectureScope renders GET /architecture/{scope} — one code
 // graph: the kind census, the route map, and entity search. Entity
 // dossiers stay on the knowledge surface (linked); these pages carry the
 // GRAPH-level views the retired Architecture.md/model.c4 used to fake.
 func (s *Server) handleArchitectureScope(w http.ResponseWriter, r *http.Request) {
 	scope := r.PathValue("scope")
-	if !s.knowledgeCheckScope(w, r, "pages/architecture_scope.html", scope) {
+	if !s.architectureCheckScope(w, r, scope) {
 		return
 	}
 	st, err := store.OpenReadOnly(r.Context(), s.knowledgeRoot, scope)
