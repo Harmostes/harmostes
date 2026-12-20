@@ -695,7 +695,7 @@ export default function (pi: ExtensionAPI) {
 			const ROUND_NOISE = /\([^)]*(?:round|unchanged|narrowed|unaddressed|still open|already minted|do not create)[^)]*\)/gi;
 			const RECURRENCE = /\(\s*\d+(?:st|nd|rd|th)?\s+round|\bround\s+\d+\b|\b(?:unchanged|narrowed|already minted|do not create|recurring)\b/i;
 			const MINT_WORTHY = /\b(?:severe|security|data[- ]?loss|outage|corruption)\b|^mint:|\smint:/im;
-			const GENERATED = /raw\/arch\/|rig\.json/i; // model.c4/.mmd/arch-sync retired (item 9 #1076); raw/arch + rig.json remain until #1108
+			const GENERATED = /raw\/arch\/|rig\.json/i; // model.c4/.mmd/arch-sync retired (item 9 #1076); arch.yml raw/arch publishing retired (#1108) — the regex stays for repos not yet flipped
 			const normTokens = (title: string): string[] =>
 				title
 					.replace(CLASS_PREFIX, "")

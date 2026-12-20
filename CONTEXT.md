@@ -254,7 +254,8 @@ _Avoid_: The full knowledge base, archive of operational detail, RAG corpus, sto
 The per-SHA structural graph of a repository, produced deterministically by enola and stored as snapshots in the Knowledge Store. Symbol navigation queries it graph-first; the vector tier never covers symbols. It replaces the RIG standard's static artifacts (ADR-0009, amended): the
 rendered ones (Architecture.md, model.c4, Mermaid views) are retired —
 architecture renders from the store in the UI; the rig.db CI publishing
-itself retires in #1108.
+retired in #1108 (`arch.yml` removed) — the store holds the per-SHA graph,
+review-time rig.db emission stays.
 _Avoid_: LLM-generated call graphs
 
 **Knowledge Scope**:
