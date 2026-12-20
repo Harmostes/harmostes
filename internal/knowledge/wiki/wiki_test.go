@@ -577,3 +577,30 @@ func pageIDs(s *Snapshot) []string {
 	}
 	return out
 }
+
+// TestParseDottedPageNames: a page whose name contains a dot (v1.2-notes)
+// is a page, not an "asset extension" — path.Ext calls ".2-notes" an
+// extension, which is why the asset filter is a blacklist.
+func TestParseDottedPageNames(t *testing.T) {
+	dir := writeFiles(t, map[string]string{
+		"Home.md":       "# Home\n\n- [notes](./v1.2-notes)\n",
+		"v1.2-notes.md": "# v1.2 notes\n\nBack to [Home](./Home).\n",
+	})
+	snap, err := Parse(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, _ := snap.Page("wiki/Home")
+	var found bool
+	for _, l := range home.Links {
+		if l.TargetID == "wiki/v1.2-notes" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("dotted page link unresolved: %+v (pages %v)", home.Links, pageIDs(snap))
+	}
+	if len(snap.DeadLinks()) != 0 {
+		t.Errorf("dead links = %+v, want none", snap.DeadLinks())
+	}
+}

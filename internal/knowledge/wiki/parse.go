@@ -339,12 +339,34 @@ func normalizeTarget(raw string) (string, bool) {
 	if u, err := url.PathUnescape(s); err == nil {
 		s = u
 	}
-	ext := strings.ToLower(path.Ext(s))
-	if ext != "" && ext != ".md" {
-		// Not a wiki page (image/json/...): not part of the page graph.
+	if assetExts[strings.ToLower(path.Ext(s))] {
+		// A file link (image/json/...): not part of the page graph. Any
+		// other extension — or none — is a page-ish target: a dotted page
+		// name (./v1.2-notes) is a title, not an asset.
 		return "", false
 	}
 	return s, true
+}
+
+// assetExts are the link-target extensions that name FILES, never wiki
+// pages. Deliberately a small blacklist, not "anything that is not .md":
+// a page named v1.2-notes is linked as ./v1.2-notes, and path.Ext calls
+// ".2-notes" an extension.
+var assetExts = map[string]bool{
+	".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".svg": true,
+	".webp": true, ".ico": true, ".pdf": true, ".json": true, ".yaml": true,
+	".yml": true, ".toml": true, ".c4": true, ".txt": true, ".csv": true,
+	".html": true, ".zip": true, ".gz": true, ".tar": true, ".mmd": true,
+	".db": true, ".jsonl": true,
+}
+
+// trimMD strips a markdown extension only — never an arbitrary "extension"
+// that is really part of a dotted page name.
+func trimMD(p string) string {
+	if strings.HasSuffix(strings.ToLower(p), ".md") {
+		return p[:len(p)-3]
+	}
+	return p
 }
 
 // Parse reads a wiki checkout into a Snapshot. dir is the checkout root;
@@ -448,7 +470,7 @@ func Parse(dir, root string) (*Snapshot, error) {
 		if pagesRoot != "" && strings.HasPrefix(rel, pagesRoot+"/") {
 			idPath = strings.TrimPrefix(rel, pagesRoot+"/")
 		}
-		idPath = strings.TrimSuffix(idPath, path.Ext(idPath))
+		idPath = trimMD(idPath)
 		id := EntityIDPrefix + idPath
 
 		page, perr := parsePage(id, rel, string(raw))
@@ -458,8 +480,8 @@ func Parse(dir, root string) (*Snapshot, error) {
 		items = append(items, parsed{page: page, content: raw})
 
 		byPath[rel] = id
-		byPath[strings.TrimSuffix(rel, path.Ext(rel))] = id
-		stem := strings.ToLower(strings.TrimSuffix(path.Base(rel), path.Ext(rel)))
+		byPath[trimMD(rel)] = id
+		stem := strings.ToLower(trimMD(path.Base(rel)))
 		if _, dup := byStem[stem]; !dup {
 			byStem[stem] = id
 		}
@@ -467,7 +489,7 @@ func Parse(dir, root string) (*Snapshot, error) {
 			// also index the path relative to the pages root
 			sub := strings.TrimPrefix(rel, pagesRoot+"/")
 			byPath[sub] = id
-			byPath[strings.TrimSuffix(sub, path.Ext(sub))] = id
+			byPath[trimMD(sub)] = id
 		}
 	}
 
@@ -662,7 +684,7 @@ func resolveLink(l Link, pagePath string, byPath, byStem map[string]string, allF
 		if id, ok := byPath[cleaned]; ok {
 			return id, true
 		}
-		if id, ok := byPath[strings.TrimSuffix(cleaned, path.Ext(cleaned))]; ok {
+		if id, ok := byPath[trimMD(cleaned)]; ok {
 			return id, true
 		}
 		if allFiles[cleaned] {
@@ -673,7 +695,7 @@ func resolveLink(l Link, pagePath string, byPath, byStem map[string]string, allF
 		return "", true
 	}
 	// Bare name: match by basename stem (case-insensitive).
-	stem := strings.ToLower(strings.TrimSuffix(raw, path.Ext(raw)))
+	stem := strings.ToLower(trimMD(raw))
 	if id, ok := byStem[stem]; ok {
 		return id, true
 	}
