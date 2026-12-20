@@ -373,17 +373,23 @@ func TestImportRefusesCallerlessProvenance(t *testing.T) {
 func TestGenerate(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("success writes snapshot dir", func(t *testing.T) {
+	t.Run("single repo default omits the flag (enola refuses it there)", func(t *testing.T) {
 		repo := t.TempDir()
-		// $2 is the repo dir ($1 is the --generate flag).
-		bin := stubBinary(t, t.TempDir(), "#!/bin/sh\nmkdir -p \"$4\"\necho env:$ENOLA_STUB_MARK >> \"$4/seen\"\nexit 0\n")
-		out := filepath.Join(repo, ".enola")
-		got, err := Generate(ctx, bin, repo, out, []string{"PATH=/usr/bin:/bin", "ENOLA_STUB_MARK= enumerated"})
+		// Record the args enola was called with, then write the default dir.
+		bin := stubBinary(t, t.TempDir(), "#!/bin/sh\nprintf '%s "+"\\n"+"' \"$@\" > \""+repo+"/args.txt\"\nmkdir -p \"$2/.enola\"\necho env:$ENOLA_STUB_MARK >> \"$2/.enola/seen\"\nexit 0\n")
+		got, err := Generate(ctx, bin, repo, SnapshotDir(repo), []string{"PATH=/usr/bin:/bin", "ENOLA_STUB_MARK= enumerated"})
 		if err != nil {
 			t.Fatalf("generate: %v", err)
 		}
 		if got != SnapshotDir(repo) {
 			t.Fatalf("snapshot dir = %q, want %q", got, SnapshotDir(repo))
+		}
+		argv, err := os.ReadFile(filepath.Join(repo, "args.txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(argv), "--out") {
+			t.Errorf("single-repo run passed --out (enola refuses it): %q", argv)
 		}
 		b, err := os.ReadFile(filepath.Join(got, "seen"))
 		if err != nil {
@@ -391,6 +397,22 @@ func TestGenerate(t *testing.T) {
 		}
 		if !strings.Contains(string(b), " enumerated") {
 			t.Errorf("env not enumerated through to the child: %q", string(b))
+		}
+	})
+
+	t.Run("explicit non default out passes the flag (cluster mode)", func(t *testing.T) {
+		repo := t.TempDir()
+		out := filepath.Join(t.TempDir(), "snap")
+		bin := stubBinary(t, t.TempDir(), "#!/bin/sh\nprintf '%s "+"\\n"+"' \"$@\" > \""+repo+"/args.txt\"\nmkdir -p \"$4\"\nexit 0\n")
+		if _, err := Generate(ctx, bin, repo, out, []string{"PATH=/usr/bin:/bin"}); err != nil {
+			t.Fatalf("generate: %v", err)
+		}
+		argv, err := os.ReadFile(filepath.Join(repo, "args.txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(argv), "--out") {
+			t.Errorf("explicit target did not pass --out: %q", argv)
 		}
 	})
 

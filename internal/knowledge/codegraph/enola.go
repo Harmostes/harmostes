@@ -28,12 +28,15 @@ const GenerateTimeout = 10 * time.Minute
 // snapshot dir it wrote. A non-zero exit is a refusal (the integration
 // doc's rule: do not ingest files already present from a failed run).
 //
-// outDir is passed as `--out` so the snapshot lands at a caller-chosen,
-// deterministic location — single-repo runs otherwise write <repo>/.enola,
-// while cluster runs (enola auto-detects a folder of ≥2 repos and links
-// them) otherwise scatter to the cluster's default dir; either way the
-// executor must know exactly where the receipt is. The dir must not exist
-// beforehand with content (enola refuses to overwrite a live graph dir).
+// `--out` is a CLUSTER-mode flag: enola refuses it for a single-repository
+// index ("--out names a cluster's directory, and this run indexes one
+// repository, which writes to its own .enola" — found live on the first
+// dev code-graph run). So `--out` is passed only when the caller's target
+// differs from the single-repo default <repo>/.enola — the cluster case,
+// where enola would otherwise scatter to its own default dir. For the
+// single-repo default the flag is omitted and enola writes <repo>/.enola.
+// The dir must not exist beforehand with content (enola refuses to
+// overwrite a live graph dir).
 //
 // Env is ENUMERATED by the caller (never inherited verbatim): the worker's
 // agent-env boundary test mechanically fails any exec spawn that does not
@@ -42,7 +45,13 @@ func Generate(ctx context.Context, bin, repoDir, outDir string, env []string) (s
 	ctx, cancel := context.WithTimeout(ctx, GenerateTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, bin, "--generate", repoDir, "--out", outDir)
+	args := []string{"--generate", repoDir}
+	if outDir != "" && filepath.Clean(outDir) != filepath.Clean(SnapshotDir(repoDir)) {
+		args = append(args, "--out", outDir)
+	} else {
+		outDir = SnapshotDir(repoDir)
+	}
+	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = repoDir
 	cmd.Env = env
 	var stderr strings.Builder
