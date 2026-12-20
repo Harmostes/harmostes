@@ -175,8 +175,13 @@ func TestGoldenUIRBAC(t *testing.T) {
 			}
 			isWorkflowLifecycle := contains(resources, "workflows") &&
 				(v == "create" || v == "update" || v == "patch" || v == "delete")
-			if !isWorkflowLifecycle {
-				t.Errorf("rule %d (resources %v) carries write verb %q — write verbs are granted only to the workflows lifecycle set (create/update/patch/delete)", i, resources, v)
+			// The cluster-native template save path (ADR-0012 amendments
+			// 2026-12-16, #1115): update on workflowtemplates is the ONE
+			// template write verb — the handler refuses repo-delivered CRs
+			// (Flux-owned) before any API call. Create lands with #1112.
+			isTemplateSave := contains(resources, "workflowtemplates") && v == "update"
+			if !isWorkflowLifecycle && !isTemplateSave {
+				t.Errorf("rule %d (resources %v) carries write verb %q — write verbs are granted only to the workflows lifecycle set (create/update/patch/delete) and the cluster-native template save (update)", i, resources, v)
 			}
 		}
 		if contains(resources, "workflows") {
@@ -197,20 +202,32 @@ func TestGoldenUIRBAC(t *testing.T) {
 		t.Fatal("golden Role has no workflows rule")
 	}
 
-	// Template read-only shape (#420): the UI proposes template changes via
-	// MRs against the template's GIT source — it must carry NO write verb on
-	// workflowtemplates. If a write verb appears here, an in-cluster
-	// mutation path for templates exists, and the bridge's contract is
-	// broken. Verbs are exactly get/list (+watch is rejected above).
+	// Template write shape (ADR-0012 amendments 2026-12-16, #1115): the
+	// cluster-native save path grants exactly get/list/update on
+	// workflowtemplates. The update verb is the ONE justified UI writer (the
+	// provenance-class gate refuses repo-delivered CRs before any API
+	// call); create lands with the creation route (#1112), delete/patch are
+	// never granted.
+	templateRuleFound := false
 	for i, r := range role.Rules {
 		if !contains(stringsOf(r["apiGroups"]), "harmostes.dev") || !contains(stringsOf(r["resources"]), "workflowtemplates") {
 			continue
 		}
-		for _, v := range stringsOf(r["verbs"]) {
-			if writeVerbs[v] {
-				t.Errorf("UI Role rule %d grants %q on workflowtemplates — templates are never mutated in-cluster; changes go through the git MR bridge (#420)", i, v)
+		templateRuleFound = true
+		verbs := stringsOf(r["verbs"])
+		for _, want := range []string{"get", "list", "update"} {
+			if !contains(verbs, want) {
+				t.Errorf("UI Role rule %d (workflowtemplates) missing %q — the cluster-native save path needs get/list/update", i, want)
 			}
 		}
+		for _, v := range verbs {
+			if v == "create" || v == "delete" || v == "deletecollection" || v == "patch" {
+				t.Errorf("UI Role rule %d grants %q on workflowtemplates — only update is granted (cluster-native save); create lands with #1112", i, v)
+			}
+		}
+	}
+	if !templateRuleFound {
+		t.Fatal("UI Role has no workflowtemplates rule")
 	}
 
 	// The controller's history recorder (#420) is the ONE justified writer
