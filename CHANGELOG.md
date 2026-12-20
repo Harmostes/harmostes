@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.31](https://github.com/Harmostes/harmostes/compare/v1.12.30...v1.12.31) (2026-12-20)
+
+
+### Features
+
+* **store:** ApplyBatch — one transaction for a whole import ([#1124](https://github.com/Harmostes/harmostes/issues/1124)) ([d9283ae](https://github.com/Harmostes/harmostes/commit/d9283aefe75dffb23b26444a8470cb0f1d9f8b20))
+
 ## [1.12.30](https://github.com/Harmostes/harmostes/compare/v1.12.29...v1.12.30) (2026-12-20)
 
 
