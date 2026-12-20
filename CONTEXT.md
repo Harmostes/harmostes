@@ -8,12 +8,52 @@ Harmostes is a Kubernetes-native orchestration platform for workflows that combi
 A graph-native orchestration definition composed of typed nodes and edges.
 _Avoid_: Pipeline, fixed loop
 
+**Template**:
+The functional anatomy of one problem class, carried as a fixed-shape projection
+onto the kernel graph (prepare → agent → deploy) and universally configurable.
+Templates isolate problems so an agent can tell, from the Template alone, which
+problem it is solving. Templates are authored per provenance class (see below);
+nobody authors raw kernel topology.
+_Avoid_: Archetype catalog, pipeline shape, blueprint
+
+**Cluster-Native Template**:
+The human-driven Template class. Created and edited through the UI (canvas,
+inspector, raw YAML), saved as a WorkflowTemplate CR at the cluster level —
+instant, revisioned by the history recorder, functional the moment it exists.
+Export to a template repository is the explicit promotion step; once Flux
+delivers the exported file, adoption flips the CR into the repo-delivered
+class.
+_Avoid_: Draft template, unmanaged template, in-cluster fork
+
+**Repo-Delivered Template**:
+The agentic-driven Template class. Authored and maintained as code in a
+template repository — the surface agents read and reason over natively — and
+delivered to the cluster by Flux, payload ConfigMaps and CI conformance
+included. The live CR is Flux-owned: editing it in-cluster is refused (the
+reconcile would revert it). Humans change these through the repository; the
+MR-bridge propose remains the human escape hatch.
+_Avoid_: Deployed template (by itself), GitOps template
+
+**Template Document**:
+The authoritative file form of a Template — the single artifact every authoring
+surface reads and writes through (canvas, inspector forms, raw YAML, the MR
+bridge). One Document, many projections; none of them authoritative.
+_Avoid_: Spec copy, rendered config
+
 **Canvas**:
 The authoring projection of a Template — a visual editor whose state is always
 derived from the Template Document and never authoritative. Every edit writes
 through to the Document; the Canvas persists nothing of its own (no sidecar,
-no layout positions).
-_Avoid_: Diagram editor, flow designer, drawing tool
+no layout positions). It renders the Template's fixed shape; edges are
+derived, never drawn — the Canvas is not a tool for authoring kernel topology.
+_Avoid_: Diagram editor, flow designer, drawing tool, wire editor
+
+**Base Revision**:
+The file state (forge blob SHA) an editor's Document was composed against.
+Propose verifies the branch still sits on the Base Revision before splicing;
+a moved branch is a conflict, resolved by re-applying the edits onto the new
+file or forcing them through.
+_Avoid_: ETag, optimistic lock token, merge base
 
 **Ownership Boundary**:
 The rule that each field of a Template Document is writable through exactly
