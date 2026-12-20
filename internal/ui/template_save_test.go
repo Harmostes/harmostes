@@ -332,3 +332,35 @@ func TestTemplateSave_AdminBypassesOwner(t *testing.T) {
 		t.Fatalf("admin save: status = %d, want 200 — body: %s", rec.Code, rec.Body.String())
 	}
 }
+
+// TestTemplateDetail_ClusterNativeWithSource_HidesPropose pins the class gate
+// on the detail page's panels: a cluster-native template that already
+// declares spec.source (the export window — before Flux adopts it) must
+// still be saveable in-cluster and must NOT render the propose escape hatch.
+// The CLASS decides the surface, not the presence of a source.
+func TestTemplateDetail_ClusterNativeWithSource_HidesPropose(t *testing.T) {
+	tmpl := clusterNativeTemplate("exporting-template")
+	tmpl.Spec.Source = &v1alpha1.TemplateSourceSpec{
+		Forge: "github", Repo: "Harmostes/templates", Path: "templates/exporting-template/template.yaml",
+	}
+	s := workflowTestServer(tmpl)
+	s.SetTemplateSource(&TemplateSource{
+		Host: "github", Owner: "Harmostes", Repo: "templates", BaseBranch: "main",
+		Path: "template.yaml", ValuesKey: "templates",
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/templates/exporting-template", nil)
+	req.Header.Set("X-Authentik-Username", "alice")
+	rec := httptest.NewRecorder()
+	s.Routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET detail: status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `data-testid="save-panel"`) {
+		t.Error("cluster-native template with spec.source rendered no save panel")
+	}
+	if strings.Contains(body, `data-testid="propose-panel"`) {
+		t.Error("cluster-native template rendered the propose panel — the class gate must keep the escape hatch on repo-delivered only")
+	}
+}
