@@ -363,4 +363,40 @@ func TestTemplateDetail_ClusterNativeWithSource_HidesPropose(t *testing.T) {
 	if strings.Contains(body, `data-testid="propose-panel"`) {
 		t.Error("cluster-native template rendered the propose panel — the class gate must keep the escape hatch on repo-delivered only")
 	}
+	// #1112: the configured env source is VALUES-mode — a new file has no
+	// values entry to occupy, so the export affordance must be ABSENT (the
+	// route refuses 400 naming document-mode; the page hides the button).
+	if !strings.Contains(body, `data-testid="test-panel"`) {
+		t.Error("cluster-native template rendered no test panel")
+	}
+	if strings.Contains(body, `data-testid="export-panel"`) {
+		t.Error("export panel rendered with a values-mode env source — a new template has no values entry to occupy")
+	}
+}
+
+// TestTemplateDetail_ClusterNativeDocumentSource_ShowsExport: a
+// document-mode env source can host the exported file — the export panel
+// renders and names the target.
+func TestTemplateDetail_ClusterNativeDocumentSource_ShowsExport(t *testing.T) {
+	tmpl := clusterNativeTemplate("exporting-template")
+	s := workflowTestServer(tmpl)
+	s.SetTemplateSource(&TemplateSource{
+		Host: "github", Owner: "Harmostes", Repo: "templates", BaseBranch: "main",
+		Path: "",
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/templates/exporting-template", nil)
+	req.Header.Set("X-Authentik-Username", "alice")
+	rec := httptest.NewRecorder()
+	s.Routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET detail: status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `data-testid="export-panel"`) {
+		t.Error("export panel missing with a document-mode env source")
+	}
+	if !strings.Contains(body, "github:Harmostes/templates") {
+		t.Error("export panel does not name the configured source")
+	}
 }

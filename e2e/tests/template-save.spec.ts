@@ -27,6 +27,10 @@ test('repo-delivered template keeps the propose escape hatch and no in-cluster s
   await expect(page.getByTestId('provenance-chip')).toHaveText('repo: golden-owner/golden-repo');
   await expect(page.getByTestId('propose-panel')).toBeVisible();
   await expect(page.getByTestId('save-panel')).toHaveCount(0);
+  // #1112: Test and Export are cluster-native affordances only — a
+  // repo-delivered template already lives in its repository.
+  await expect(page.getByTestId('test-panel')).toHaveCount(0);
+  await expect(page.getByTestId('export-panel')).toHaveCount(0);
   await expect(page.getByTestId('code-island')).toHaveAttribute('data-readonly', 'true');
 });
 
@@ -41,6 +45,11 @@ test('cluster-native template saves straight to the cluster', async ({ page }) =
   await expect(page.getByTestId('save-panel')).toBeVisible();
   await expect(page.getByTestId('propose-panel')).toHaveCount(0);
   await expect(page.getByTestId('code-island-editable')).toBeVisible();
+  // #1112: the cluster-native affordance set is Save / Test / Export; the
+  // export panel names the configured document-mode template source.
+  await expect(page.getByTestId('test-panel')).toBeVisible();
+  await expect(page.getByTestId('export-panel')).toBeVisible();
+  await expect(page.getByTestId('export-source')).toContainText('github:golden-owner/golden-repo');
 
   // Edit via the inspector (structured form → document mutation), save, and
   // land back on a reloaded page showing the persisted spec.
@@ -84,4 +93,36 @@ test('a stale save conflict surfaces the reload hint', async ({ page }) => {
   await page.getByTestId('save-button').click();
   await expect(page.getByTestId('save-status')).toContainText('rejected:');
   await expect(page.getByTestId('save-status')).toContainText('changed since this page loaded');
+});
+
+test('cluster-native export posts to the export route and links the MR', async ({ page }) => {
+  page.setExtraHTTPHeaders(FIXTURE_USER);
+  let method = '';
+  await page.route('**/templates/scratch-template/export', async (route) => {
+    method = route.request().method();
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ url: 'https://git.example/mr/88', branch: 'harmostes-ui/export-scratch-template-88' }),
+    });
+  });
+  await page.goto('/templates/scratch-template');
+  await islandReady(page, 'code-island', 15000);
+  await expect(page.getByTestId('export-source')).toContainText('github:golden-owner/golden-repo');
+  await page.getByTestId('export-button').click();
+  await expect(page.getByTestId('export-status')).toContainText('merge request opened on branch harmostes-ui/export-scratch-template-88');
+  await expect(page.getByTestId('export-link')).toHaveAttribute('href', 'https://git.example/mr/88');
+  expect(method).toBe('POST');
+});
+
+test('a rejected export surfaces the reason', async ({ page }) => {
+  page.setExtraHTTPHeaders(FIXTURE_USER);
+  await page.route('**/templates/scratch-template/export', async (route) => {
+    await route.fulfill({ status: 409, body: 'templates/scratch-template/template.yaml already exists on the source — the template is already in the repository' });
+  });
+  await page.goto('/templates/scratch-template');
+  await islandReady(page, 'code-island', 15000);
+  await page.getByTestId('export-button').click();
+  await expect(page.getByTestId('export-status')).toContainText('rejected:');
+  await expect(page.getByTestId('export-status')).toContainText('already exists');
 });

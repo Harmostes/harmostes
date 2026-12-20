@@ -1,11 +1,14 @@
 {{define "pages/template_new.html"}}
-{{- /* template_new.html — the new-file authoring page (#1087 slice 5b):
-      a skeleton WorkflowTemplate document in an EDITABLE code island, the
-      canvas projection beside it, a stage palette whose every control is a
-      document mutation, an in-page inspector (canvas card click focuses it —
-      no ?node= navigation, which would destroy the unsaved document), a
-      throwaway-CR test loop, and the propose gate. The island is the single
-      truth; nothing here touches a template CR. */ -}}
+{{- /* template_new.html — the new-file authoring page (#1087 slice 5b;
+      editing arc #1112): a skeleton WorkflowTemplate document in an
+      EDITABLE code island, the canvas projection beside it, a stage
+      palette whose every control is a document mutation, an in-page
+      inspector (canvas card click focuses it — no ?node= navigation, which
+      would destroy the unsaved document), a throwaway-CR test loop, and the
+      Save gate. New templates ALWAYS start cluster-native: Save creates the
+      WorkflowTemplate CR (owner-stamped, provenance labelled); Export to
+      the template repository is the explicit promotion step on its page.
+      The island is the single truth. */ -}}
 {{$d := .}}
 <div class="page-content">
 	<!-- Header -->
@@ -15,7 +18,7 @@
 			<h2 class="tpl-detail-name">New template</h2>
 		</div>
 	</header>
-	<p class="tpl-detail-desc">Author a WorkflowTemplate: name it, shape its pipeline, test it as a throwaway workflow on the cluster, then propose it to the template source as an MR. The document lives in this page until you propose — nothing writes a template CR.</p>
+	<p class="tpl-detail-desc">Author a WorkflowTemplate: name it, shape its pipeline, test it as a throwaway workflow on the cluster, then <strong>Save</strong> it as a cluster-native template — a WorkflowTemplate CR, revisioned and live immediately. Exporting it to the template repository is the explicit promotion step on its page.</p>
 
 	<!-- Identity: the name drives metadata.name in the document (the island
 	     is the one truth — this input is a document mutation like every other
@@ -61,6 +64,7 @@
 		<script defer src="/static/js/code-island-glue.js?v={{assetVersion}}"></script>
 		<script defer src="/static/vendor/canvas-island/canvas-island.js?v={{assetVersion}}"></script>
 		<script defer src="/static/js/canvas-glue.js?v={{assetVersion}}"></script>
+		<script defer src="/static/js/template-test-glue.js?v={{assetVersion}}"></script>
 		<script defer src="/static/js/new-template-glue.js?v={{assetVersion}}"></script>
 		<script>
 			document.addEventListener('DOMContentLoaded', function () {
@@ -144,18 +148,17 @@
 		<span class="inspector-status" data-testid="test-error" role="status"></span>
 	</section>
 
-	{{- if $d.ProposeLabel}}
-	<!-- Propose (#1087 slice 5b / #420 bridge): the island's document becomes
-	     an MR against the environment's template source. Gated client-side on
-	     a valid name + the island's schema verdict; a 409 (the file already
-	     exists on the source, or a branch collision) surfaces verbatim. -->
-	<section class="propose-panel" data-testid="propose-new" aria-label="Propose new template">
-		<h2>Propose</h2>
-		<p class="propose-source" data-testid="propose-new-source">Source of truth: <code>{{$d.ProposeLabel}}</code></p>
-		<button type="button" class="ds-button ds-button--primary" data-testid="propose-new-button">Propose via MR</button>
-		<span class="inspector-status" data-testid="propose-new-status" role="status"></span>
-		<a class="propose-link" data-testid="propose-new-link" hidden></a>
+	<!-- Save (#1112 editing arc): new templates ALWAYS start cluster-native —
+	     Save creates the WorkflowTemplate CR (owner stamped from the
+	     authenticated identity, provenance label, revisioned from the first
+	     save). The 5b propose-new creation shortcut is retired: Export to the
+	     template repository is the explicit promotion step on the saved
+	     template's page. -->
+	<section class="propose-panel save-panel" data-testid="create-panel" aria-label="Save template">
+		<h2>Save template</h2>
+		<p class="propose-source">Cluster-native template — saving creates the WorkflowTemplate CR directly (owner-stamped, revisioned, live immediately).{{if $d.ExportLabel}} Export to the template repository <code>{{$d.ExportLabel}}</code> runs from its page after saving.{{else}} Export to a template repository needs a document-mode template source configured on this deployment.{{end}}</p>
+		<button type="button" class="ds-button ds-button--primary" data-testid="create-button">Save template</button>
+		<span class="inspector-status" data-testid="create-status" role="status"></span>
 	</section>
-	{{- end}}
 </div>
 {{end}}

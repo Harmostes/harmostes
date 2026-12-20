@@ -1,11 +1,14 @@
-// New-template authoring page (#1087 slice 5b): the browser-behavior tier
-// for /templates/new. The goquery component tier pins the DOM contract; this
-// tier proves the GLUE: typing mutates the island document (the single
-// truth), palette controls re-project the canvas, the agent toggle adds and
-// removes the agent node, canvas card clicks focus the inspector IN PAGE (no
-// navigation — that would destroy the unsaved document), the propose gate
-// refuses honestly, and the test loop creates/arms/triggers a REAL throwaway
-// CR in the fixture world (then cleans it up — 5b ships no auto-delete).
+// New-template authoring page (#1087 slice 5b; editing arc #1112): the
+// browser-behavior tier for /templates/new. The goquery component tier pins
+// the DOM contract; this tier proves the GLUE: typing mutates the island
+// document (the single truth), palette controls re-project the canvas, the
+// agent toggle adds and removes the agent node, canvas card clicks focus the
+// inspector IN PAGE (no navigation — that would destroy the unsaved
+// document), Save creates the cluster-native WorkflowTemplate CR and lands
+// on its detail page (Save / Test / Export), and the test loop
+// creates/arms/triggers a REAL throwaway CR in the fixture world (then
+// cleans it up — 5b ships no auto-delete). The retired propose-new shortcut
+// never renders.
 //
 // Tests that need a KNOWN document set it through the island handle (the
 // same call an inspector apply makes), so they do not depend on the
@@ -149,42 +152,103 @@ test('canvas card click focuses the inspector IN PAGE (no navigation)', async ({
   await expect(page.getByTestId('palette-agent-plugin')).toHaveValue('pr-review');
 });
 
-test('propose gate: name required, 409 shown honestly, success shows the MR link', async ({ page }) => {
+test('save gate: name required, 409 shown honestly, success redirects to the template page', async ({ page }) => {
   await gotoNew(page);
 
-  let proposals = 0;
-  await page.route('**/templates/new/propose', async (route) => {
-    proposals++;
-    if (proposals === 1) {
-      await route.fulfill({ status: 409, contentType: 'text/plain; charset=utf-8', body: 'a template named e2e-review already exists on the source' });
+  // The retired propose-new shortcut is gone: Save (cluster-native create)
+  // is the page's save path; Export lives on the saved template's page.
+  await expect(page.getByTestId('propose-new-button')).toHaveCount(0);
+  await expect(page.getByTestId('create-panel')).toBeVisible();
+
+  let saves = 0;
+  await page.route('**/templates/new', async (route) => {
+    if (route.request().method() !== 'POST') {
+      await route.continue();
+      return;
+    }
+    saves++;
+    if (saves === 1) {
+      await route.fulfill({ status: 409, contentType: 'text/plain; charset=utf-8', body: 'A template named "e2e-review" already exists — open its page to edit it' });
       return;
     }
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ url: 'https://git.example/mr/42', branch: 'harmostes-ui/new-e2e-review' }),
+      body: JSON.stringify({ name: 'e2e-review', redirect: '/templates' }),
     });
   });
 
   // Gate 1: unnamed documents are refused client-side — no round-trip.
-  await page.getByTestId('propose-new-button').click();
-  await expect(page.getByTestId('propose-new-status')).toContainText('valid template name is required');
-  expect(proposals).toBe(0);
+  await page.getByTestId('create-button').click();
+  await expect(page.getByTestId('create-status')).toContainText('valid template name is required');
+  expect(saves).toBe(0);
 
   await page.getByTestId('new-name').fill('e2e-review');
 
   // 409: the server's refusal surfaces verbatim, the button stays live.
-  await page.getByTestId('propose-new-button').click();
-  await expect(page.getByTestId('propose-new-status')).toContainText('rejected (409)');
-  await expect(page.getByTestId('propose-new-status')).toContainText('already exists on the source');
+  await page.getByTestId('create-button').click();
+  await expect(page.getByTestId('create-status')).toContainText('rejected (409)');
+  await expect(page.getByTestId('create-status')).toContainText('already exists');
 
-  // Success: the MR link renders.
-  await page.getByTestId('propose-new-button').click();
-  await expect(page.getByTestId('propose-new-status')).toContainText('merge request opened on branch harmostes-ui/new-e2e-review');
-  const link = page.getByTestId('propose-new-link');
-  await expect(link).toBeVisible();
-  expect(await link.getAttribute('href')).toBe('https://git.example/mr/42');
-  expect(proposals).toBe(2);
+  // Success: the glue follows the redirect the route answers.
+  await page.getByTestId('create-button').click();
+  await expect(page).toHaveURL(/\/templates$/);
+  expect(saves).toBe(2);
+});
+
+test('create → detail → test loop → export lands a branch/PR payload', async ({ page }) => {
+  await gotoNew(page);
+
+  // Unique per run — the fixture world is shared and the create is REAL.
+  const stamp = Date.now();
+  const name = `e2e-created-${stamp}`;
+  await page.getByTestId('new-name').fill(name);
+  await page.getByTestId('create-button').click();
+
+  // Save = cluster-native CR create → redirect to the template's detail page.
+  await expect(page).toHaveURL(new RegExp(`/templates/${name}$`));
+  await islandReady(page, 'code-island', 15000);
+
+  // The cluster-native affordance split: Save / Test / Export, no propose.
+  await expect(page.getByTestId('provenance-chip')).toHaveText('ui-authored');
+  await expect(page.getByTestId('save-panel')).toBeVisible();
+  await expect(page.getByTestId('test-panel')).toBeVisible();
+  await expect(page.getByTestId('export-panel')).toBeVisible();
+  await expect(page.getByTestId('export-source')).toContainText('github:golden-owner/golden-repo');
+  await expect(page.getByTestId('propose-panel')).toHaveCount(0);
+
+  // Test loop on the saved template: creates test-<name> (real throwaway CR
+  // in the fixture world), arms it, triggers once and links the workflow.
+  await page.getByTestId('test-run').click();
+  await expect(page.getByTestId('test-status')).toContainText('triggered', { timeout: 15000 });
+  const wfName = `test-${name}`.slice(0, 63);
+  const testLink = page.getByTestId('test-link');
+  await expect(testLink).toBeVisible();
+  expect(await testLink.getAttribute('href')).toBe(`/workflows/${wfName}`);
+  const wfDetail = await page.request.get(`/workflows/${wfName}`, { headers: WRITER_HEADERS });
+  expect(wfDetail.status()).toBe(200);
+
+  // Export: the fixture source names a fictional repo, so the tier
+  // intercepts the route and pins the glue's call + MR link; the forge
+  // payload itself is pinned by the component tier's fake forge.
+  let exportMethod = '';
+  await page.route(`**/templates/${name}/export`, async (route) => {
+    exportMethod = route.request().method();
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ url: 'https://git.example/mr/77', branch: `harmostes-ui/export-${name}-77` }),
+    });
+  });
+  await page.getByTestId('export-button').click();
+  await expect(page.getByTestId('export-status')).toContainText('merge request opened on branch harmostes-ui/export-');
+  await expect(page.getByTestId('export-link')).toHaveAttribute('href', 'https://git.example/mr/77');
+  expect(exportMethod).toBe('POST');
+
+  // Cleanup the throwaway workflow (5b ships no auto-delete; the template
+  // CR stays — the fixture world has no template delete route).
+  const del = await page.request.post(`/workflows/${wfName}/delete`, { headers: WRITER_HEADERS });
+  expect(del.status()).toBeLessThan(400);
 });
 
 test('test loop creates, arms and triggers a real throwaway CR in the fixture world', async ({ page }) => {

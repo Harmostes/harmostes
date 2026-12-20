@@ -122,9 +122,13 @@ func sourceSummaryOf(ts *TemplateSource) *sourceSummary {
 	if ts == nil {
 		return nil
 	}
+	label := ts.Host + ":" + ts.Owner + "/" + ts.Repo
+	if ts.Path != "" {
+		label += " · " + ts.Path
+	}
 	return &sourceSummary{
 		Configured: true,
-		Label:      ts.Host + ":" + ts.Owner + "/" + ts.Repo + " · " + ts.Path,
+		Label:      label,
 	}
 }
 

@@ -101,7 +101,67 @@
 		<button type="button" class="ds-button ds-button--primary" data-testid="save-button">Save</button>
 		<span class="inspector-status" data-testid="save-status" role="status"></span>
 	</section>
+	<!-- Test on cluster (#1112 editing arc): the fast loop — creates
+	     workflow test-<name> from the island's current document (the
+	     throwaway-CR pattern, canvas-test labelled), arms it and triggers
+	     once. Removal is one POST on the workflow's detail page. -->
+	<section class="propose-panel" data-testid="test-panel" aria-label="Test template on cluster">
+		<h2>Test on cluster</h2>
+		<p class="propose-source">Creates workflow <code>test-{{$t.Name}}</code> from this document — created paused, then armed and triggered once. It is never deleted automatically: remove it from the workflow's detail page when done.</p>
+		<button type="button" class="ds-button" data-testid="test-run">Test on cluster</button>
+		<span class="inspector-status" data-testid="test-status" role="status"></span>
+		<a class="propose-link" data-testid="test-link" hidden></a>
+		<span class="inspector-status" data-testid="test-error" role="status"></span>
+	</section>
+	{{- if $t.ExportLabel}}
+	<!-- Export (#1112 editing arc): the SOLE UI path into the template
+	     repository — promotes the SAVED cluster-native template as a new
+	     file (templates/<name>/template.yaml) on the env template source.
+	     Gated on the saved CR: the server renders the document from the CR. -->
+	<section class="propose-panel" data-testid="export-panel" aria-label="Export template to repository">
+		<h2>Export to repository</h2>
+		<p class="propose-source" data-testid="export-source">Export target: <code>{{$t.ExportLabel}}</code> — opens a merge request adding the saved template as a new file; Flux adopts the same-named CR once it lands.</p>
+		<button type="button" class="ds-button ds-button--primary" data-testid="export-button">Export to repository</button>
+		<span class="inspector-status" data-testid="export-status" role="status"></span>
+		<a class="propose-link" data-testid="export-link" hidden></a>
+	</section>
 	{{- end}}
+	<script defer src="/static/js/template-test-glue.js?v={{assetVersion}}"></script>
+	{{- end}}
+	<script>
+		// Export to repository (#1112): posts to the export route (the saved
+		// template's document is rendered server-side) and links the MR.
+		(function () {
+			var button = document.querySelector('[data-testid="export-button"]');
+			if (!button) return;
+			button.addEventListener('click', function () {
+				var status = document.querySelector('[data-testid="export-status"]');
+				var link = document.querySelector('[data-testid="export-link"]');
+				function say(msg) { if (status) status.textContent = msg; }
+				button.disabled = true;
+				say('exporting…');
+				fetch(window.location.pathname.replace(/\/$/, '') + '/export', {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: '{}'
+				}).then(function (resp) {
+					return resp.text().then(function (text) {
+						button.disabled = false;
+						if (!resp.ok) { say('rejected: ' + text.trim()); return; }
+						var out = JSON.parse(text);
+						say('merge request opened on branch ' + out.branch);
+						if (link) {
+							link.href = out.url;
+							link.textContent = 'open the merge request →';
+							link.target = '_blank';
+							link.rel = 'noopener';
+							link.hidden = false;
+						}
+					});
+				}).catch(function (err) { button.disabled = false; say('failed: ' + err); });
+			});
+		})();
+	</script>
 	<script>
 		// Inspector apply: collect CHANGED fields (vs their initial values),
 		// hand them to the structured-edit endpoint, write the transformed

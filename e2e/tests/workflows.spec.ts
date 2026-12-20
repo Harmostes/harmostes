@@ -26,7 +26,11 @@ test('the creation form creates a thin instance and lands on its detail page', a
 
   const form = page.getByTestId('wf-new-form');
   await expect(form).toBeVisible();
-  await expect(page.getByTestId('wf-new-template')).toHaveCount(2); // the fixture catalog: pr-review + scratch-template (cluster-native)
+  // The fixture catalog carries pr-review + scratch-template (cluster-native);
+  // other specs create throwaway cluster-native templates in the shared
+  // world, so assert the seeded names instead of an exact count.
+  await expect(page.locator('[data-testid="wf-new-template"] .tpl-card-name').filter({ hasText: 'pr-review' })).toHaveCount(1);
+  await expect(page.locator('[data-testid="wf-new-template"] .tpl-card-name').filter({ hasText: 'scratch-template' })).toHaveCount(1);
 
   await page.getByTestId('wf-new-name').fill('e2e-created');
   await page.getByTestId('wf-new-submit').click();

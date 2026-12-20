@@ -350,130 +350,55 @@
 		})
 	}
 
-	// ---- Test loop (#1087 canvas throwaway CR) ----
-	// POST /workflows (specShape, no templateRef — mutually exclusive by the
-	// handler's contract) creates the CR DISABLED and canvas-test-labelled;
-	// the lifecycle verbs arm and trigger it. The response to a successful
-	// create is a 303 to the new workflow's page — fetch follows it, so
-	// success reads as resp.ok.
-	function postForm(url, fields) {
-		var body = new URLSearchParams()
-		Object.keys(fields).forEach(function (k) { body.set(k, fields[k]) })
-		return fetch(url, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-			body: body.toString(),
-		})
-	}
-
-	// Error pages are HTML; keep the first line so the status stays one line.
-	function shortText(t) {
-		return String(t).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200)
-	}
-
-	function wireTestLoop() {
-		var button = byTestID('test-run')
-		var status = byTestID('test-status')
-		var error = byTestID('test-error')
-		var link = byTestID('test-link')
+	// ---- Save (#1112 editing arc, POST /templates/new) ----
+	// New templates start cluster-native: Save creates the WorkflowTemplate CR
+	// (owner-stamped, provenance labelled) and lands on its detail page, where
+	// Test / Save / Export live. The 5b propose-new shortcut is retired —
+	// Export (POST /templates/{name}/export) is the sole UI path into the
+	// repository and requires a saved CR.
+	function wireSave() {
+		var button = byTestID('create-button')
 		if (!button) return
-		function sayStatus(m) { if (status) status.textContent = m }
-		function sayError(m) { if (error) error.textContent = m }
-		// Naming: ALWAYS prefix test- (truncated to the 63-char CR limit).
-		// The prefix is what makes the throwaway recognizable in lists and
-		// safe to delete in bulk later — even when the template name itself
-		// already fits workflowNameRe.
-		button.addEventListener('click', function () {
-			sayError('')
-			if (link) link.hidden = true
-			var doc = readDoc()
-			var name = doc && doc.metadata ? String(doc.metadata.name || '') : ''
-			if (!validName(name)) {
-				sayError('a valid template name is required before testing — fix the name field first')
-				return
-			}
-			var wfName = ('test-' + name).slice(0, 63)
-			var spec = (doc && doc.spec) || {}
-			var shape = JSON.stringify({
-				prepare: spec.prepare || {},
-				agent: spec.agent || {},
-				deploy: spec.deploy || {},
-			})
-			button.disabled = true
-			sayStatus('creating…')
-			postForm('/workflows', { name: wfName, specShape: shape, sourceKind: 'schedule' })
-				.then(function (resp) {
-					if (!resp.ok) return resp.text().then(function (t) { throw new Error(shortText(t)) })
-					sayStatus('created (paused) — arming…')
-					return postForm('/workflows/' + encodeURIComponent(wfName) + '/enable', {})
-				})
-				.then(function (resp) {
-					if (!resp.ok) return resp.text().then(function (t) { throw new Error(shortText(t)) })
-					sayStatus('armed — triggering…')
-					return postForm('/workflows/' + encodeURIComponent(wfName) + '/trigger', {})
-				})
-				.then(function (resp) {
-					button.disabled = false
-					if (!resp.ok) return resp.text().then(function (t) { throw new Error(shortText(t)) })
-					sayStatus('triggered — watch the run')
-					if (link) {
-						link.href = '/workflows/' + encodeURIComponent(wfName)
-						link.textContent = wfName + ' →'
-						link.hidden = false
-					}
-				})
-				.catch(function (err) {
-					button.disabled = false
-					sayStatus('')
-					sayError('failed: ' + err.message)
-				})
-		})
-	}
-
-	// ---- Propose (#420 bridge, /templates/new/propose) ----
-	function wirePropose() {
-		var button = byTestID('propose-new-button')
-		if (!button) return
-		var status = byTestID('propose-new-status')
-		var link = byTestID('propose-new-link')
+		var status = byTestID('create-status')
 		function say(msg) { if (status) status.textContent = msg }
 		button.addEventListener('click', function () {
 			var h = island()
 			if (!h || !h.getText) { say('editor not ready'); return }
 			var doc = readDoc()
 			var name = doc && doc.metadata ? String(doc.metadata.name || '') : ''
-			if (!validName(name)) { say('a valid template name is required — fix the name field, then propose'); return }
+			if (!validName(name)) { say('a valid template name is required — fix the name field, then save'); return }
 			// Schema gate (slice 4's rule, same as the detail page): the
 			// server compiles the spec itself, so an invalid document can
 			// only waste a round-trip — refuse it here with the island's
 			// own verdict.
 			var markers = h.markers ? h.markers() : []
 			if (markers.length > 0) {
-				say('refused: schema invalid — ' + markers.length + ' issue' + (markers.length === 1 ? '' : 's') + ' in the Workflow Code; fix the document, then propose again')
+				say('refused: schema invalid — ' + markers.length + ' issue' + (markers.length === 1 ? '' : 's') + ' in the Workflow Code; fix the document, then save again')
 				return
 			}
 			button.disabled = true
-			say('proposing…')
-			fetch('/templates/new/propose', {
+			say('saving…')
+			fetch('/templates/new', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ document: h.getText(), payloadFiles: [] }),
+				body: JSON.stringify({ document: h.getText() }),
 			}).then(function (resp) {
 				return resp.text().then(function (text) {
-					button.disabled = false
-					if (!resp.ok) { say('rejected (' + resp.status + '): ' + shortText(text)); return }
+					if (!resp.ok) { button.disabled = false; say('rejected (' + resp.status + '): ' + shortText(text)); return }
 					var out = JSON.parse(text)
-					say('merge request opened on branch ' + out.branch)
-					if (link) {
-						link.href = out.url
-						link.textContent = 'open the merge request →'
-						link.target = '_blank'
-						link.rel = 'noopener'
-						link.hidden = false
-					}
+					say('saved — opening the template page…')
+					window.location.href = out.redirect || ('/templates/' + encodeURIComponent(out.name || name))
 				})
 			}).catch(function (err) { button.disabled = false; say('failed: ' + err) })
 		})
+	}
+
+	// The test loop's glue lives in template-test-glue.js (shared with the
+	// cluster-native detail page, #1112) — both pages carry test-run/test-status.
+
+	// Error pages are HTML; keep the first line so the status stays one line.
+	function shortText(t) {
+		return String(t).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200)
 	}
 
 	// The island handle materialises asynchronously (schema fetch); poll for
@@ -492,8 +417,7 @@
 		wirePalette()
 		wireAgentToggle()
 		wireInspectorApply()
-		wireTestLoop()
-		wirePropose()
+		wireSave()
 		waitAndSync(80) // ~8s — the schema fetch's own ceiling
 	})
 
