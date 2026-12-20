@@ -1,12 +1,17 @@
-# Architecture Graph — deterministic RIG → C4 → wiki on every merge.
+# Architecture Graph — deterministic rig.db emission on every merge.
 #
-# Three-stage pipeline (the per-push pattern, GitHub-native):
+# Two-stage pipeline (the per-push pattern, GitHub-native):
 #
-#   publish: source → rig.db (+ legacy rig.json export) + model.c4 + Mermaid
-#            + Architecture.md, exposed as a workflow artifact
-#   wiki:    artifact → Architecture.md → harmostes.wiki (the C4 authority)
-#   kb:      artifact → rig.db/rig.json/model.c4/*.mmd → rezuscloud/llm-wiki
+#   publish: source → rig.db (+ legacy rig.json export), exposed as a
+#            workflow artifact
+#   kb:      artifact → rig.db/rig.json → rezuscloud/llm-wiki
 #            raw/arch/harmostes/ (machine graph for agents + pr-review)
+#
+# The RENDERING stages (model.c4, Mermaid views, Architecture.md, the
+# harmostes.wiki push) are RETIRED (item 9, epic #1076 / ADR-0028 §4 +
+# ADR-0009 amendment): architecture renders from the Knowledge Store in
+# the UI (/architecture). The rig.db EMISSION itself stays until #1108
+# (gated on a code-graph instance serving prod SHAs).
 #
 # Triggered by source pushes to main — never by tags (release tags are pushed
 # with GITHUB_TOKEN, which GitHub suppresses as a workflow trigger; the old
@@ -17,7 +22,6 @@
 #                 the pi `rig` tool; never load into context
 #   rig.json      legacy serialization kept for consumers that read it
 #                 directly (harmostes workspace.sh RIG discovery)
-#   Architecture.md  the ONE human-facing page (views + source map + model)
 
 name: Architecture Graph
 
@@ -43,10 +47,9 @@ env:
   TOOLS_DIR: /tmp/arch-tools
   # Deterministic toolchain (review round 1, #225): the graph pipeline is
   # only as reproducible as its tools — pin the exact llm-wiki-core commit
-  # (validated locally for this workflow) and the likec4 version. Bump
-  # deliberately, with a local dry-run.
+  # (validated locally for this workflow). Bump deliberately, with a
+  # local dry-run.
   LWC_SHA: 5c42e0496ec5b7bf195a72e11636c0aa1e522c3a
-  LIKEC4_VERSION: 1.59.2
 
 jobs:
   # ── Stage 1: generate the graph + render the page ────────────────────
@@ -67,14 +70,6 @@ jobs:
           [ "$(git -C "$TOOLS_DIR" rev-parse HEAD)" = "$LWC_SHA" ] \
             || { echo "tool pin mismatch"; exit 1; }
 
-      - name: Setup Node.js 22 + LikeC4 + graphviz
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - run: |
-          npm install -g "likec4@${LIKEC4_VERSION}"
-          sudo apt-get update -qq && sudo apt-get install -y -qq graphviz > /dev/null
-          dot -V
 
       - name: Generate rig.db (canonical graph)
         env:
@@ -98,67 +93,15 @@ jobs:
           print(f"rig.json: {len(rig['components'])} components")
           EOF
 
-      - name: Derive model.c4 + Mermaid views
-        env:
-          PYTHONPATH: ${{ env.TOOLS_DIR }}/.github/actions/repo-map
-        run: |
-          python3 "$TOOLS_DIR/.github/actions/repo-map/rig-to-c4.py" \
-            arch-out/rig.db -o arch-out/model.c4
-          likec4 gen mermaid --use-dot -o arch-out arch-out \
-            || likec4 gen mermaid -o arch-out arch-out
-          echo "Mermaid: $(find arch-out -name '*.mmd' | wc -l) diagram(s)"
-
-      - name: Render Architecture.md
-        env:
-          PYTHONPATH: ${{ env.TOOLS_DIR }}/.github/actions/repo-map
-        run: |
-          python3 "$TOOLS_DIR/.github/actions/repo-map/build-wiki-pages.py" \
-            arch-out \
-            --output-dir wiki-out \
-            --project-name harmostes \
-            --rig-file arch-out/rig.db \
-            --model-file arch-out/model.c4
-          wc -l wiki-out/Architecture.md
-
       - name: Expose graph package
         uses: actions/upload-artifact@v4
         with:
           name: arch-package
           path: |
             arch-out/
-            wiki-out/
           retention-days: 7
 
-  # ── Stage 2: harmostes.wiki carries the generated C4 page ────────────
-  wiki:
-    needs: publish
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Download graph package
-        uses: actions/download-artifact@v4
-        with:
-          name: arch-package
-
-      - name: Get arch-graph tools
-        run: |
-          git clone --depth 1 --filter=blob:none --sparse \
-            https://git.rezus.cloud/tibrez/llm-wiki-core.git "$TOOLS_DIR"
-          cd "$TOOLS_DIR" \
-            && git fetch --depth 1 origin "$LWC_SHA" \
-            && git checkout --quiet FETCH_HEAD \
-            && git sparse-checkout set .github/actions/repo-map
-          [ "$(git -C "$TOOLS_DIR" rev-parse HEAD)" = "$LWC_SHA" ] \
-            || { echo "tool pin mismatch"; exit 1; }
-
-      - name: Push Architecture.md to harmostes.wiki
-        env:
-          WIKI_TOKEN: ${{ secrets.LLM_WIKI_TOKEN }}
-        run: |
-          bash "$TOOLS_DIR/.github/actions/repo-map/push-to-wiki.sh" wiki-out \
-            --commit-message "Update architecture page (arch graph, ${{ github.sha }})"
-
-  # ── Stage 3: llm-wiki instance carries the machine graph ─────────────
+  # ── Stage 2: llm-wiki instance carries the machine graph ─────────────
   kb:
     needs: publish
     runs-on: ubuntu-latest
@@ -179,11 +122,9 @@ jobs:
             "https://x-access-token:${TOKEN}@github.com/rezuscloud/llm-wiki.git" /tmp/kb
           DEST=/tmp/kb/raw/arch/harmostes
           mkdir -p "$DEST"
-          # Replace the deterministic set atomically: stale .mmd from older
-          # graphs must not survive a rename/rename of components.
-          find "$DEST" -maxdepth 1 -name '*.mmd' -delete
-          cp arch-out/rig.db arch-out/rig.json arch-out/model.c4 "$DEST/"
-          cp arch-out/*.mmd "$DEST/"
+          # model.c4/*.mmd are retired (item 9 #1076): the store + the UI
+          # architecture views render; only the machine graph copies.
+          cp arch-out/rig.db arch-out/rig.json "$DEST/"
           cd /tmp/kb
           # Stage first: `git diff --quiet` alone misses untracked files —
           # on the first run every artifact is untracked and the job would
@@ -200,4 +141,4 @@ jobs:
             [ "$attempt" = 3 ] && { echo "kb push failed after retries"; exit 1; }
             git pull --rebase --autostash origin main
           done
-          echo "pushed: raw/arch/harmostes (rig.db + rig.json + model.c4 + $(ls "$DEST"/*.mmd | wc -l) views)"
+          echo "pushed: raw/arch/harmostes (rig.db + rig.json)"

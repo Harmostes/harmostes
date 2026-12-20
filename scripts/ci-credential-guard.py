@@ -25,9 +25,9 @@ least privilege, per #838). A job satisfying NEITHER is a failure scheduled
 on someone's cron, so it fails HERE instead.
 
 SCOPE BOUNDARY (deliberate): the guard reads pushes performed by THIS repo's
-workflow text. A push performed by a tool cloned in at runtime — arch.yml's
-`wiki` job shells out to `push-to-wiki.sh` from the llm-wiki tooling — is that
-tool's contract, not this repo's, and cannot be read from here. Fuzzy-matching
+workflow text. A push performed by a tool cloned in at runtime (a workflow
+step that shells out to cloned tooling) is that tool's contract, not this
+repo's, and cannot be read from here. Fuzzy-matching
 script NAMES would invent coverage the guard cannot verify.
 
 Parsed with a real YAML parser (the same PyYAML the chart job installs): a

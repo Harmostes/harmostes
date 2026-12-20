@@ -1,0 +1,124 @@
+{{define "pages/architecture_scope.html"}}
+{{- /* architecture_scope.html — one code graph (item 9, epic #1076):
+      the kind census, the route map, and entity search. Entity dossiers
+      stay on the knowledge surface; this page carries the graph-level
+      view the retired Architecture.md/model.c4 used to fake. */ -}}
+<div class="page-content">
+	<div class="ds-section">
+		<h1 class="ds-h1" data-testid="arch-scope-title"><code>{{.Scope}}</code></h1>
+		<p class="ds-empty-text">
+			{{if .Repo}}Ingested from <code data-testid="arch-scope-repo">{{.Repo}}</code> · {{end}}revision <code data-testid="arch-scope-revision">{{.Revision}}</code> — deterministic per SHA; re-importing the same tree changes nothing.
+		</p>
+	</div>
+
+	<div class="ds-section">
+		<h2 class="ds-h2">Shape</h2>
+		<p class="ds-empty-text">What the graph IS: entity kinds and edge kinds, counted. Two populations, two tables — pairing them by row would be arithmetic coincidence, not meaning.</p>
+		<div class="ds-table-wrap">
+			<table class="ds-table" data-testid="arch-census-table">
+				<thead>
+					<tr>
+						<th class="ds-table-th">Entity kind</th>
+						<th class="ds-table-th">#</th>
+					</tr>
+				</thead>
+				<tbody>
+					{{- range .EntityKinds}}
+					<tr data-testid="arch-census-row-{{.Kind}}">
+						<td class="ds-table-td">{{.Kind}}</td>
+						<td class="ds-table-td">{{.Count}}</td>
+					</tr>
+					{{- end}}
+				</tbody>
+			</table>
+		</div>
+		<div class="ds-table-wrap">
+			<table class="ds-table" data-testid="arch-edge-census-table">
+				<thead>
+					<tr>
+						<th class="ds-table-th">Edge kind</th>
+						<th class="ds-table-th">#</th>
+					</tr>
+				</thead>
+				<tbody>
+					{{- range .EdgeKinds}}
+					<tr data-testid="arch-edge-census-row-{{.Kind}}">
+						<td class="ds-table-td">{{.Kind}}</td>
+						<td class="ds-table-td">{{.Count}}</td>
+					</tr>
+					{{- end}}
+				</tbody>
+			</table>
+		</div>
+	</div>
+
+	<div class="ds-section">
+		<h2 class="ds-h2">Routes</h2>
+		{{if not .Routes}}
+		<div class="ds-empty" data-testid="arch-routes-empty">
+			<span class="ds-empty-title">No matched routes</span>
+			<p class="ds-empty-text">No matched-route edges in this graph — single-repo snapshots carry none; cluster snapshots link consumer calls to served routes here.</p>
+		</div>
+		{{else}}
+		<div class="ds-table-wrap">
+			<table class="ds-table" data-testid="arch-routes-table">
+				<thead>
+					<tr>
+						<th class="ds-table-th">From (consumer)</th>
+						<th class="ds-table-th">Route</th>
+						<th class="ds-table-th">To (endpoint)</th>
+					</tr>
+				</thead>
+				<tbody>
+					{{- range .Routes}}
+					<tr data-testid="arch-route-row">
+						<td class="ds-table-td"><a href="{{.Href}}" class="ds-link"><code>{{.From}}</code></a></td>
+						<td class="ds-table-td"><span class="chip">matched-route</span></td>
+						<td class="ds-table-td"><code>{{.To}}</code></td>
+					</tr>
+					{{- end}}
+				</tbody>
+			</table>
+			{{if .RoutesTruncated}}<p class="ds-empty-text" data-testid="arch-routes-truncated">…capped at {{len .Routes}} rows — use search below for specific symbols.</p>{{end}}
+		</div>
+		{{end}}
+	</div>
+
+	<div class="ds-section">
+		<h2 class="ds-h2">Entities</h2>
+		<form method="get" action="/architecture/{{.Scope}}" class="ds-form" data-testid="arch-search-form">
+			<input type="search" name="q" value="{{.Query}}" placeholder="Search entities (names and descriptions)…" class="ds-input" data-testid="arch-search-input">
+			<button type="submit" class="ds-btn" data-testid="arch-search-submit">Search</button>
+		</form>
+		{{if .Query}}
+			{{if not .Entities}}
+			<div class="ds-empty" data-testid="arch-search-empty">
+				<span class="ds-empty-title">No matches for “{{.Query}}”</span>
+				<p class="ds-empty-text">Only enola-indexed kinds are in the graph — a miss is not evidence of absence; grep the checkout for anything plausibly unexported.</p>
+			</div>
+			{{else}}
+			<div class="ds-table-wrap">
+				<table class="ds-table" data-testid="arch-entity-table">
+					<thead>
+						<tr>
+							<th class="ds-table-th">Kind</th>
+							<th class="ds-table-th">Name</th>
+							<th class="ds-table-th">Location</th>
+						</tr>
+					</thead>
+					<tbody>
+						{{- range .Entities}}
+						<tr data-testid="arch-entity-row">
+							<td class="ds-table-td">{{.Kind}}</td>
+							<td class="ds-table-td"><a href="{{.Href}}" class="ds-link"><code>{{.Name}}</code></a></td>
+							<td class="ds-table-td">{{if .File}}<code>{{.File}}{{if .Line}}:{{.Line}}{{end}}</code>{{end}}</td>
+						</tr>
+						{{- end}}
+					</tbody>
+				</table>
+			</div>
+			{{end}}
+		{{end}}
+	</div>
+</div>
+{{end}}

@@ -449,7 +449,7 @@ test("carry_file: mint-gate + dedup + reply/resolve; resolve failure keeps the t
 		todos: [
 			{ path: "a.zig", body: "the classifier diffs the base TIP, not the merge base", disposition: "architecture-carry", thread_ref: "forgejo:tibrez/rhesadox#2833:r1407:c60333" },
 			{ path: "b.zig", body: "severe: the gate can pass on a truncated scan — mint this one", disposition: "architecture-carry" },
-			{ path: "c.zig", body: "arch-sync page wording drift (generated artifact)", disposition: "architecture-carry" },
+			{ path: "c.zig", body: "rig.json wording drift (generated artifact, raw/arch/)", disposition: "architecture-carry" },
 		],
 	}));
 	try {
