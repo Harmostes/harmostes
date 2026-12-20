@@ -109,6 +109,22 @@ func Import(ctx context.Context, st *store.ScopeStore, snap *Snapshot, prov mode
 	// cost a fsync each on the scope's network filesystem — the first live
 	// import (443 entities + edges) never finished inside its 12m node bound.
 	entities := make([]model.EntityWrite, 0, len(snap.Facts))
+	// present is the snapshot's own entity-id set: an edge (relations[] or
+	// cluster-matched_routes) whose target is OUTSIDE it dangles the
+	// relations FK — in single-repo mode (the normal code-graph case, a
+	// cluster link's peer repo is not in the snapshot) that is expected,
+	// so the edge is SKIPPED and surfaced in SkippedNoTarget, never
+	// allowed to fail the import (ApplyBatch would roll every entity
+	// back over one cross-repo id).
+	present := make(map[string]bool, len(snap.Facts))
+	for i := range snap.Facts {
+		f := &snap.Facts[i]
+		id := f.ID
+		if id == "" {
+			id = FactID(f.Repo, f.Kind, f.Name, identityFile(f.Repo, f.File, f.RepoPrefixed))
+		}
+		present[id] = true
+	}
 
 	for i := range snap.Facts {
 		f := &snap.Facts[i]
@@ -156,7 +172,7 @@ func Import(ctx context.Context, st *store.ScopeStore, snap *Snapshot, prov mode
 			id = FactID(f.Repo, f.Kind, f.Name, identityFile(f.Repo, f.File, f.RepoPrefixed))
 		}
 		for _, rel := range f.Relations {
-			if rel.TargetID == "" {
+			if rel.TargetID == "" || !present[rel.TargetID] {
 				stats.SkippedNoTarget++
 				continue
 			}
@@ -175,7 +191,7 @@ func Import(ctx context.Context, st *store.ScopeStore, snap *Snapshot, prov mode
 		}
 
 		for _, mr := range matchedRoutesOf(*f) {
-			if mr.ID == "" {
+			if mr.ID == "" || !present[mr.ID] {
 				stats.SkippedNoTarget++
 				continue
 			}
