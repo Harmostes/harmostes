@@ -16,6 +16,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"time"
@@ -324,6 +325,7 @@ type World struct {
 	timeline  *FixTimeline
 	k8sClient ctrlclient.Client
 	namespace string
+	forge     *Forge
 }
 
 // ClearTemplateSource strips a template's spec.source in the fixture world
@@ -348,8 +350,20 @@ func (w *World) Server() *ui.Server { return w.server }
 // row before the hub wake re-renders), then dev identity. Production mounts
 // bare Routes() and never composes either wrapper (both are fixture-only).
 func (w *World) Routes() http.Handler {
-	return DevIdentity(daprStoreIngest(w.timeline, w.server.Routes()))
+	base := DevIdentity(daprStoreIngest(w.timeline, w.server.Routes()))
+	// Fixture-only seams (#1113): the in-process forge's mutation/read
+	// hooks under /__fixture/forge/*. Never mounted in production — the
+	// fixture package is the only consumer of Routes().
+	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/__fixture/forge/") && w.handleFixture(rw, r) {
+			return
+		}
+		base.ServeHTTP(rw, r)
+	})
 }
+
+// Forge returns the fixture's in-process fake repository (test seam).
+func (w *World) Forge() *Forge { return w.forge }
 
 // daprStoreIngest grows the fixture's fake timeline store from the cloud
 // events production's ingress receives. In the fixture there is no Dapr
@@ -420,13 +434,18 @@ func NewWorld(namespace string, logger *slog.Logger, chartDir string) (*World, e
 	// path — dev-identity writes are on by construction here (the production
 	// binary never enables them; see Server.SetDevWriteEnabled).
 	server.SetDevWriteEnabled(true)
-	// Template MR bridge (#420): the fixture world proposes against a
-	// fictional source — the e2e tier intercepts the route, so only the
-	// panel's DOM and the glue run; a real POST fails honestly at the forge.
+	// Template MR bridge (#420, #1113): the fixture world serves
+	// golden-owner/golden-repo from an in-process fake forge, so the e2e
+	// tier exercises the REAL propose/Base-Revision HTTP paths (no route
+	// interception needed) and can mutate the source between editor load and
+	// propose through the /__fixture/forge/* seams.
+	forge := newForge(templateDocumentYAML(world.template))
+	forgeSrv := httptest.NewServer(forge.Handler())
 	server.SetTemplateSource(&ui.TemplateSource{
-		Host: "github", Owner: "golden-owner", Repo: "golden-repo",
-		BaseBranch: "main", Path: "template.yaml",
+		Host: "github", Owner: ForgeRepoOwner, Repo: ForgeRepoName,
+		BaseBranch: "main", Path: "template.yaml", APIBase: forgeSrv.URL,
 	})
+	server.SetSourceToken(ForgeToken)
 	// Event Timeline (ADR-0012 §4): the seeded fake reader (no sidecar here) —
 	// kept as a *FixTimeline so Routes()' ingest middleware can grow it.
 	tl := NewTimelineReader()
@@ -439,7 +458,7 @@ func NewWorld(namespace string, logger *slog.Logger, chartDir string) (*World, e
 		return nil, err
 	}
 	server.SetKnowledgeRoot(knowledgeDir)
-	return &World{server: server, timeline: tl, k8sClient: k8sClient, namespace: namespace}, nil
+	return &World{server: server, timeline: tl, k8sClient: k8sClient, namespace: namespace, forge: forge}, nil
 }
 
 // chartWorld holds what the fixture loads from the repo's chart directory:

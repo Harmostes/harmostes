@@ -15,8 +15,8 @@ const (
 )
 
 type diffLine struct {
-	Kind diffLineKind
-	Text string
+	Kind diffLineKind `json:"kind"`
+	Text string       `json:"text"`
 }
 
 // lineDiff computes a side-by-side-able unified diff of two documents by

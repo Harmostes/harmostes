@@ -58,7 +58,10 @@ func proposeBody(t *testing.T, document, payloadFiles string) string {
 // exists, the ref fast-forwards.
 func TestComponent_Propose_MultifileOneCommit(t *testing.T) {
 	ts, forge := newProposeServer(t)
-	payloads := `[{"path":"tasks/pr-review.txt","content":"fetch the PR\nreview the diff\nverdict: ship it\n","create":true}]`
+	// The payload edit carries its Base Revision (#1113): the fake forge's
+	// tasks/pr-review.txt blob sha is "fileblob" — an update whose base
+	// matches is conflict-free.
+	payloads := `[{"path":"tasks/pr-review.txt","content":"fetch the PR\nreview the diff\nverdict: ship it\n","create":false,"baseSha":"fileblob"}]`
 	code, body := postProposeWithPayloads(t, ts, "pr-review", editedDocument, payloads)
 	if code != http.StatusOK {
 		t.Fatalf("propose status = %d: %s", code, firstLine(body))

@@ -30,11 +30,25 @@ import (
 // author's call, not the console's.
 var payloadRoots = []string{"tasks", "plugins"}
 
-// sourceEntryOf is the forge client's directory-listing projection.
+// sourceEntryOf is the forge client's directory-listing projection. The
+// blob identity rides BOTH host spellings: GitHub's contents array carries
+// `sha`, GitLab's repository tree carries `id` — blobSHA() is the one
+// reader (Base Revision capture, #1113).
 type sourceEntry struct {
 	Name string `json:"name"`
 	Path string `json:"path"`
 	Type string `json:"type"`
+	SHA  string `json:"sha"`
+	ID   string `json:"id"`
+}
+
+// blobSHA is the entry's content-addressed blob identity ("" when the host
+// gave none — a directory, or a truncated listing).
+func (e sourceEntry) blobSHA() string {
+	if e.SHA != "" {
+		return e.SHA
+	}
+	return e.ID
 }
 
 // resolveTemplateSourceForRead resolves the live CR's spec.source into a
@@ -148,7 +162,7 @@ func (s *Server) renderPayloadRoot(w http.ResponseWriter, name, dir string, entr
 	}
 	for _, e := range entries {
 		href := "/templates/" + url.PathEscape(name) + "/source-file?path=" + url.QueryEscape(e.Path)
-		b.WriteString(`<details class="payload-file" data-testid="payload-file"><summary hx-get="` + href + `" hx-trigger="click once" hx-target="this" hx-swap="outerHTML">` + e.Path + `</summary></details>`)
+		b.WriteString(`<details class="payload-file" data-testid="payload-file" data-base-sha="` + html.EscapeString(e.blobSHA()) + `"><summary hx-get="` + href + `" hx-trigger="click once" hx-target="this" hx-swap="outerHTML">` + e.Path + `</summary></details>`)
 	}
 	b.WriteString(`</details>`)
 	_, err := w.Write([]byte(b.String()))

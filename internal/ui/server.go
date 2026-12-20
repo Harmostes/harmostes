@@ -337,10 +337,12 @@ func (s *Server) Routes() http.Handler {
 	pages.HandleFunc("GET /templates/{name}/revisions", s.handleTemplateRevisions)
 	pages.HandleFunc("POST /templates/{name}/propose", s.handleTemplatePropose)
 	pages.HandleFunc("POST /templates/{name}/save", s.handleTemplateSave)              // cluster-native save (ADR-0012 2026-12-16)
+	pages.HandleFunc("POST /templates/{name}/revert", s.handleTemplateRevert)          // cluster-native revision revert — a new CR write (#1114)
 	pages.HandleFunc("POST /templates/{name}/export", s.handleTemplateExport)          // cluster-native export — the sole UI path into the repo (#1112)
 	pages.HandleFunc("POST /templates/new/propose", s.handleTemplateNewProposeRetired) // literal beats {name} — retired 5b creation shortcut (410, #1112)
 	pages.HandleFunc("GET /templates/{name}/source-files", s.handleTemplateSourceFiles)
 	pages.HandleFunc("GET /templates/{name}/source-file", s.handleTemplateSourceFile)
+	pages.HandleFunc("GET /templates/{name}/source-base", s.handleTemplateSourceBase) // Base Revision capture — the SHAs the editor loads (#1113)
 	pages.HandleFunc("GET /workflows/{name}", s.handleWorkflowDetail)
 	pages.HandleFunc("GET /workflows/{name}/runs/{job}", s.handleWorkflowRunRedirect)
 
