@@ -86,6 +86,12 @@ type templateDetailView struct {
 	Saveable      bool // mayWrite && cluster-native && head revision (the base document rides the page itself)
 	Editable      bool // the code island mounts editable (same gate as Saveable)
 	RepoDelivered bool // the propose panel's class gate (escape hatch stays on repo-delivered)
+	// ExportLabel names the environment's template source when Export can
+	// work for this template (cluster-native + document-mode env source);
+	// non-empty = the export panel renders. Empty = the export surface is
+	// absent (no source configured or values-mode — a new file has no
+	// values entry to occupy), not a broken button (#1112).
+	ExportLabel string
 }
 
 // revOption is one entry of the version switcher.
@@ -250,6 +256,14 @@ func (s *Server) handleTemplateDetail(w http.ResponseWriter, r *http.Request) {
 	// place (a CR write), at the head revision only, by a writer who owns
 	// the template (the server re-checks the owner gate on the route).
 	saveable := mayWrite && !historical && prov.Class == provenanceClusterNative
+	// The export target (#1112): Export is the sole UI path into the template
+	// repository and promotes the SAVED cluster-native template. Only a
+	// document-mode environment source can host a new file (values-mode
+	// refuses with 400 naming document-mode) — absent otherwise.
+	exportLabel := ""
+	if saveable && s.templateSource != nil && s.templateSource.ValuesKey == "" {
+		exportLabel = sourceSummaryOf(s.templateSource).Label
+	}
 	data := templateDetailView{
 		Name:          tmpl.Name,
 		Description:   spec.Description,
@@ -292,6 +306,7 @@ func (s *Server) handleTemplateDetail(w http.ResponseWriter, r *http.Request) {
 		Saveable:      saveable,
 		Editable:      saveable,
 		RepoDelivered: prov.Class == provenanceRepoDelivered,
+		ExportLabel:   exportLabel,
 	}
 	s.render(w, r, "pages/template_detail.html", data)
 }
@@ -420,18 +435,21 @@ type templateNewView struct {
 	// contextual JS escaper would otherwise emit a quoted string literal,
 	// and JSON.parse would hand the glue a string, not an array.
 	PluginsJSON template.JS
-	// ProposeLabel names the environment's template source (the MR target);
-	// empty = no source configured — the propose surface is absent, not an
-	// error (the detail page's exact posture, #420).
-	ProposeLabel string
+	// ExportLabel names the environment's template source when it is
+	// document-mode — the shape Export can use (a new file lands at
+	// templates/<name>/template.yaml). Empty = no export surface (unset or
+	// values-mode source); the save panel then says what is missing.
+	ExportLabel string
 }
 
 // handleTemplateNew renders the authoring page for a NEW WorkflowTemplate
-// (GET /templates/new, #1087 slice 5b). No CR is read or written: the page
-// hands the skeleton document to the client, and the only cluster write is
-// the test loop's throwaway workflow (created via POST /workflows specShape,
-// always disabled and canvas-test-labelled). Persistence is the propose
-// bridge's — an MR against the environment's template source.
+// (GET /templates/new, #1087 slice 5b; editing arc #1112). The page hands
+// the skeleton document to the client; the only cluster write FROM THE PAGE
+// is the Save route's cluster-native WorkflowTemplate CR create
+// (POST /templates/new — owner-stamped, provenance labelled) plus the test
+// loop's throwaway workflow (POST /workflows specShape, always disabled and
+// canvas-test-labelled). Export to the template repository is the explicit
+// promotion step on the saved template's page.
 func (s *Server) handleTemplateNew(w http.ResponseWriter, r *http.Request) {
 	// The page exists to author: a read-only identity has nothing to do here
 	// (same posture as the workflow creation form — the library CTA is
@@ -441,13 +459,13 @@ func (s *Server) handleTemplateNew(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	label := ""
-	if s.templateSource != nil {
+	if s.templateSource != nil && s.templateSource.ValuesKey == "" {
 		label = sourceSummaryOf(s.templateSource).Label
 	}
 	s.render(w, r, "pages/template_new.html", templateNewView{
-		Document:     s.skeletonTemplateDocument(""),
-		PluginsJSON:  pluginsJSON(s.templatePluginVocabulary(r)),
-		ProposeLabel: label,
+		Document:    s.skeletonTemplateDocument(""),
+		PluginsJSON: pluginsJSON(s.templatePluginVocabulary(r)),
+		ExportLabel: label,
 	})
 }
 

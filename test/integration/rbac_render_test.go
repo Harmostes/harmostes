@@ -175,11 +175,12 @@ func TestGoldenUIRBAC(t *testing.T) {
 			}
 			isWorkflowLifecycle := contains(resources, "workflows") &&
 				(v == "create" || v == "update" || v == "patch" || v == "delete")
-			// The cluster-native template save path (ADR-0012 amendments
-			// 2026-12-16, #1115): update on workflowtemplates is the ONE
-			// template write verb — the handler refuses repo-delivered CRs
-			// (Flux-owned) before any API call. Create lands with #1112.
-			isTemplateSave := contains(resources, "workflowtemplates") && v == "update"
+			// The cluster-native template write path (ADR-0012 amendments
+			// 2026-12-16, #1115/#1112): create + update on
+			// workflowtemplates are the ONLY template write verbs — the
+			// handlers refuse repo-delivered CRs (Flux-owned) before any API
+			// call. Delete/patch are never granted.
+			isTemplateSave := contains(resources, "workflowtemplates") && (v == "update" || v == "create")
 			if !isWorkflowLifecycle && !isTemplateSave {
 				t.Errorf("rule %d (resources %v) carries write verb %q — write verbs are granted only to the workflows lifecycle set (create/update/patch/delete) and the cluster-native template save (update)", i, resources, v)
 			}
@@ -202,12 +203,12 @@ func TestGoldenUIRBAC(t *testing.T) {
 		t.Fatal("golden Role has no workflows rule")
 	}
 
-	// Template write shape (ADR-0012 amendments 2026-12-16, #1115): the
-	// cluster-native save path grants exactly get/list/update on
-	// workflowtemplates. The update verb is the ONE justified UI writer (the
-	// provenance-class gate refuses repo-delivered CRs before any API
-	// call); create lands with the creation route (#1112), delete/patch are
-	// never granted.
+	// Template write shape (ADR-0012 amendments 2026-12-16, #1115/#1112):
+	// the cluster-native authoring path grants exactly get/list/create/update
+	// on workflowtemplates. create is the new-file Save route (#1112) and
+	// update is the existing-template Save route (#1115); both handlers
+	// refuse repo-delivered CRs before any API call. delete/patch are never
+	// granted (verbs are granted only when a route needs them).
 	templateRuleFound := false
 	for i, r := range role.Rules {
 		if !contains(stringsOf(r["apiGroups"]), "harmostes.dev") || !contains(stringsOf(r["resources"]), "workflowtemplates") {
@@ -215,14 +216,14 @@ func TestGoldenUIRBAC(t *testing.T) {
 		}
 		templateRuleFound = true
 		verbs := stringsOf(r["verbs"])
-		for _, want := range []string{"get", "list", "update"} {
+		for _, want := range []string{"get", "list", "create", "update"} {
 			if !contains(verbs, want) {
-				t.Errorf("UI Role rule %d (workflowtemplates) missing %q — the cluster-native save path needs get/list/update", i, want)
+				t.Errorf("UI Role rule %d (workflowtemplates) missing %q — the cluster-native authoring path needs get/list/create/update", i, want)
 			}
 		}
 		for _, v := range verbs {
-			if v == "create" || v == "delete" || v == "deletecollection" || v == "patch" {
-				t.Errorf("UI Role rule %d grants %q on workflowtemplates — only update is granted (cluster-native save); create lands with #1112", i, v)
+			if v == "delete" || v == "deletecollection" || v == "patch" {
+				t.Errorf("UI Role rule %d grants %q on workflowtemplates — only create+update are granted (cluster-native authoring); delete/patch stay out", i, v)
 			}
 		}
 	}

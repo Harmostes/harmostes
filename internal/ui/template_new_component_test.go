@@ -87,6 +87,7 @@ var templateNewTestIDs = []string{
 	"agent-toggle",
 	"inspector-new", "inspector-new-empty", "inspector-new-node", "inspector-apply",
 	"test-loop", "test-run", "test-status", "test-link", "test-error",
+	"create-panel", "create-button", "create-status",
 }
 
 func TestComponent_TemplateNew_RendersEditableSkeletonPage(t *testing.T) {
@@ -115,16 +116,32 @@ func TestComponent_TemplateNew_RendersEditableSkeletonPage(t *testing.T) {
 		testID(t, doc, id)
 	}
 
-	// The glue script is page-local; the page must reference it.
+	// The glue script is page-local; the page must reference it (the test
+	// loop's glue is the shared template-test-glue.js — also on the detail
+	// page for cluster-native templates).
 	if doc.Find(`script[src*="new-template-glue.js"]`).Length() != 1 {
 		t.Error("new-template-glue.js not referenced — the page's behavior is missing")
 	}
+	if doc.Find(`script[src*="template-test-glue.js"]`).Length() != 1 {
+		t.Error("template-test-glue.js not referenced — the shared test loop glue is missing")
+	}
 
-	// No source configured: the propose surface is absent (the detail page's
-	// exact posture) and the vocabulary element is absent — its absence IS
-	// the "no vocabulary" state, the pickers render as free-text inputs.
-	if doc.Find(`[data-testid="propose-new-button"]`).Length() != 0 {
-		t.Error("propose panel rendered with no template source configured")
+	// The 5b propose-new creation shortcut is RETIRED (#1112): new templates
+	// always start cluster-native — Save creates the CR. The save panel
+	// renders regardless of a template source (saving needs none); with no
+	// source the panel says export needs a document-mode source, and the
+	// vocabulary element is absent — its absence IS the "no vocabulary"
+	// state, the pickers render as free-text inputs.
+	for _, retired := range []string{"propose-new-button", "propose-new", "propose-new-status", "propose-new-link", "propose-new-source"} {
+		if n := doc.Find(`[data-testid="` + retired + `"]`).Length(); n != 0 {
+			t.Errorf("retired propose-new hook %q rendered — the creation shortcut must stay retired (#1112)", retired)
+		}
+	}
+	if n := doc.Find(`[data-testid="create-panel"]`).Length(); n != 1 {
+		t.Error("save panel missing with no template source configured — Save only needs the cluster")
+	}
+	if txt := testID(t, doc, "create-panel").Text(); strings.Contains(txt, "Export to the template repository github:") {
+		t.Error("no source configured, yet the save panel names an export target")
 	}
 	if doc.Find(`input[type="text"][data-testid="palette-prepare-plugin"]`).Length() != 1 {
 		t.Error("palette prepare picker is not a free-text input — the degraded form must be an input")
@@ -175,8 +192,17 @@ func TestComponent_TemplateNew_VocabularyEmbedded(t *testing.T) {
 	if !strings.Contains(txt, "pr-review") || !strings.Contains(txt, "wiki-fetch") {
 		t.Errorf("embedded vocabulary = %q, want the plugins/ file names (pr-review, wiki-fetch)", txt)
 	}
-	if testID(t, doc, "propose-new-button").Length() != 1 {
-		t.Error("propose panel missing with a template source configured")
+	// Save only needs the cluster (the panel always renders); a document-mode
+	// source names the export target, and the retired propose-new shortcut
+	// stays gone.
+	if testID(t, doc, "create-panel").Length() != 1 {
+		t.Error("save panel missing with a template source configured")
+	}
+	if panel := testID(t, doc, "create-panel").Text(); !strings.Contains(panel, "github:golden-owner/golden-repo") {
+		t.Errorf("save panel must name the export target when a document-mode source is configured: %q", panel)
+	}
+	if doc.Find(`[data-testid="propose-new-button"]`).Length() != 0 {
+		t.Error("retired propose-new shortcut rendered with a template source configured")
 	}
 }
 

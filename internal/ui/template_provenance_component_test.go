@@ -7,6 +7,7 @@ package ui_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -79,6 +80,15 @@ func TestComponent_TemplateDetail_ProvenanceClasses(t *testing.T) {
 	if n := repo.Find(`[data-testid="propose-panel"]`).Length(); n != 1 {
 		t.Error("repo-delivered template lost the propose escape hatch")
 	}
+	if n := repo.Find(`[data-testid="save-panel"]`).Length(); n != 0 {
+		t.Error("repo-delivered template rendered a save panel — in-cluster edits would be reverted by Flux")
+	}
+	if n := repo.Find(`[data-testid="export-panel"]`).Length(); n != 0 {
+		t.Error("repo-delivered template rendered the export panel — it already lives in the repository")
+	}
+	if n := repo.Find(`[data-testid="test-panel"]`).Length(); n != 0 {
+		t.Error("repo-delivered template rendered the cluster test panel — Test belongs to the cluster-native class")
+	}
 	if ro, _ := testIDSelection(t, repo, "code-island").Attr("data-readonly"); ro != "true" {
 		t.Errorf("repo-delivered code island data-readonly = %q, want true", ro)
 	}
@@ -99,6 +109,28 @@ func TestComponent_TemplateDetail_ProvenanceClasses(t *testing.T) {
 	if n := cn.Find(`[data-testid="propose-panel"]`).Length(); n != 0 {
 		t.Error("cluster-native template rendered the propose panel — saving is its path, not the MR bridge")
 	}
+	// #1112: the cluster-native affordance set is Save / Test / Export —
+	// test-panel (the throwaway-CR fast loop), export-panel (the sole UI
+	// path into the repository, naming the configured document-mode
+	// source), plus the shared test-loop glue.
+	if n := cn.Find(`[data-testid="test-panel"]`).Length(); n != 1 {
+		t.Error("cluster-native template rendered no test panel")
+	}
+	if n := cn.Find(`[data-testid="test-run"]`).Length(); n != 1 {
+		t.Error("cluster-native template rendered no test-run button")
+	}
+	if n := cn.Find(`[data-testid="export-panel"]`).Length(); n != 1 {
+		t.Fatal("cluster-native template rendered no export panel (the fixture source is document-mode)")
+	}
+	if n := cn.Find(`[data-testid="export-button"]`).Length(); n != 1 {
+		t.Error("cluster-native template rendered no export button")
+	}
+	if src := testIDSelection(t, cn, "export-source"); src.Length() != 1 || !strings.Contains(src.Text(), "github:golden-owner/golden-repo") {
+		t.Errorf("export-source must name the env template source, got %q", src.Text())
+	}
+	if n := cn.Find(`script[src*="template-test-glue.js"]`).Length(); n != 1 {
+		t.Error("cluster-native detail page does not reference the shared test-loop glue")
+	}
 	if _, has := testIDSelection(t, cn, "code-island").Attr("data-readonly"); has {
 		t.Error("cluster-native code island must mount editable (no data-readonly attribute)")
 	}
@@ -115,8 +147,80 @@ func TestComponent_TemplateDetail_ProvenanceClasses(t *testing.T) {
 	if n := hist.Find(`[data-testid="save-panel"]`).Length(); n != 0 {
 		t.Error("historical revision rendered the save panel")
 	}
+	if n := hist.Find(`[data-testid="test-panel"]`).Length(); n != 0 {
+		t.Error("historical revision rendered the test panel — the fast loop runs the head document")
+	}
+	if n := hist.Find(`[data-testid="export-panel"]`).Length(); n != 0 {
+		t.Error("historical revision rendered the export panel — export promotes the saved head")
+	}
 	if ro, _ := testIDSelection(t, hist, "code-island").Attr("data-readonly"); ro != "true" {
 		t.Errorf("historical revision code island data-readonly = %q, want true", ro)
+	}
+}
+
+// TestComponent_TemplateCreate_Flow exercises the new-file creation path end
+// to end against the fixture world: POST /templates/new creates the
+// cluster-native CR (owner stamped, provenance labelled), and the detail
+// page it redirects to renders the cluster-native affordance set — Save,
+// Test, Export. The retired propose-new shortcut never appears.
+func TestComponent_TemplateCreate_Flow(t *testing.T) {
+	ts := newFixtureServer(t)
+	doc := `apiVersion: harmostes.dev/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: fresh-template
+spec:
+  description: fresh via the component tier
+  prepare:
+    plugin:
+      name: workspace
+  agent:
+    gate:
+      plugin:
+        name: noop
+  deploy:
+    plugin:
+      name: noop
+`
+	body, _ := json.Marshal(map[string]string{"document": doc})
+	req, err := http.NewRequest(http.MethodPost, ts.URL+"/templates/new", strings.NewReader(string(body)))
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Harmostes-Dev-User", "fixture-user")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("POST create: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("create: status = %d, want 200", resp.StatusCode)
+	}
+	var out map[string]string
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatalf("decode create response: %v", err)
+	}
+	if out["redirect"] != "/templates/fresh-template" {
+		t.Errorf("redirect = %q, want /templates/fresh-template", out["redirect"])
+	}
+
+	detail := getAsFixtureUser(t, ts, out["redirect"])
+	if chip := testIDSelection(t, detail, "provenance-chip"); chip.Length() != 1 {
+		t.Fatal("created template detail missing provenance chip")
+	} else if got, _ := chip.Attr("data-provenance"); got != "cluster-native" {
+		t.Errorf("created template class = %q, want cluster-native", got)
+	}
+	for _, id := range []string{"save-panel", "test-panel", "export-panel", "test-run", "export-button"} {
+		if n := detail.Find(fmt.Sprintf(`[data-testid="%s"]`, id)).Length(); n != 1 {
+			t.Errorf("created template detail hook %q count = %d, want 1", id, n)
+		}
+	}
+	if n := detail.Find(`[data-testid="propose-panel"]`).Length(); n != 0 {
+		t.Error("created cluster-native template rendered the propose panel")
+	}
+	if txt := detail.Find("#code-island-source").Text(); !strings.Contains(txt, "fresh via the component tier") {
+		t.Errorf("detail document lacks the created spec: %.120q", txt)
 	}
 }
 

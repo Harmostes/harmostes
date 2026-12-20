@@ -72,16 +72,16 @@ rules:
   - apiGroups: ["harmostes.dev"]
     resources: ["attempts"]
     verbs: ["get", "list"]
-  # Read workflow templates (the creation form's catalog; resolution reads)
-  # and update them for the cluster-native save path (ADR-0012 amendments
-  # 2026-12-16, #1115): the UI writes WorkflowTemplate CRs whose provenance
-  # label marks them cluster-native (human-driven); repo-delivered templates
-  # are Flux-owned and refused before any API call in the save handler.
-  # `create` lands with the creation route (#1112); delete/patch stay out —
-  # verbs are granted only when a route needs them.
+  # Read workflow templates (the creation form's catalog; resolution reads),
+  # create them for new-file authoring (#1112) and update them for the
+  # cluster-native save path (ADR-0012 amendments 2026-12-16, #1115): the UI
+  # writes WorkflowTemplate CRs whose provenance label marks them
+  # cluster-native (human-driven); repo-delivered templates are Flux-owned
+  # and refused before any API call in the create/save/export handlers.
+  # delete/patch stay out — verbs are granted only when a route needs them.
   - apiGroups: ["harmostes.dev"]
     resources: ["workflowtemplates"]
-    verbs: ["get", "list", "update"]
+    verbs: ["get", "list", "create", "update"]
   # Read jobs (run history, filtered by owner label)
   - apiGroups: ["batch"]
     resources: ["jobs"]
