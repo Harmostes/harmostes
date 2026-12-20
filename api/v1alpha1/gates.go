@@ -46,7 +46,9 @@ func ObjectiveKindForGate(gateName string) string {
 // whose nodes carry no entry here keeps documentation-sync (the fixed-shape
 // pipeline's fallback).
 var GraphObjectiveKinds = map[string]string{
-	"codegraph": ObjectiveKindCodeGraph,
+	NodeTypeCodeGraph:     ObjectiveKindCodeGraph,
+	NodeTypeWikiImport:    ObjectiveKindWikiMaintenance,
+	NodeTypeStoreValidate: ObjectiveKindWikiMaintenance,
 }
 
 // ObjectiveKindForGraph returns the Objective Kind for a graph-native

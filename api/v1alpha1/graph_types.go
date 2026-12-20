@@ -114,6 +114,18 @@ const (
 	// per-(repo,SHA) Knowledge Scope (KS-6, ADR-0028 §4). Deterministic:
 	// same tree, same graph, same scope.
 	NodeTypeCodeGraph = "codegraph"
+	// NodeTypeWikiImport parses a checked-out wiki repo deterministically
+	// (file → entity, wikilink/See-Also → edge, frontmatter → attributes,
+	// catalog → catalog) and imports it into the repo's wiki scope
+	// (KS item 10, ADR-0028 §3). Deterministic: same checkout, same
+	// snapshot, same digest.
+	NodeTypeWikiImport = "wiki-import"
+	// NodeTypeStoreValidate is the graph-grounded wiki gate: it parses the
+	// same checkout and verifies the scope's graph against it — dead links,
+	// orphans, uncatalogued pages, ontology fit, store consistency. A
+	// violation is a RED node with the findings as feedback (the gate
+	// contract), not a system error.
+	NodeTypeStoreValidate = "store-validate"
 )
 
 // GraphHasKnowledgeNodes reports whether the graph declares at least one
@@ -127,7 +139,8 @@ func GraphHasKnowledgeNodes(g *GraphSpec) bool {
 	}
 	for i := range g.Nodes {
 		switch g.Nodes[i].Type {
-		case NodeTypeKnowledgeWrite, NodeTypeKnowledgeRead, NodeTypeCodeGraph:
+		case NodeTypeKnowledgeWrite, NodeTypeKnowledgeRead, NodeTypeCodeGraph,
+			NodeTypeWikiImport, NodeTypeStoreValidate:
 			return true
 		}
 	}
