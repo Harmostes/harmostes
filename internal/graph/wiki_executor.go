@@ -153,14 +153,11 @@ func (e *WikiImportExecutor) Execute(ctx context.Context, node v1alpha1.NodeSpec
 		return NodeResult{Status: StatusFailed, Feedback: err.Error()}, err
 	}
 	references := make([]v1alpha1.EvidenceReference, 0, len(rows))
-	identifiers := make([]string, 0, len(rows))
 	for _, r := range rows {
-		id := r.Kind + ":" + r.Ref
-		identifiers = append(identifiers, id)
 		references = append(references, v1alpha1.EvidenceReference{
 			Binding:    scopeName,
 			Kind:       v1alpha1.EvidenceKindKnowledgeMutation,
-			Identifier: id,
+			Identifier: r.Kind + ":" + r.Ref,
 		})
 	}
 
