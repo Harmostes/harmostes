@@ -35,7 +35,6 @@ spec:
     label: needs-review
 `
 
-
 // spliceDocSpec parses a template document's spec through the typed shape.
 func spliceDocSpec(t *testing.T, doc string) (v1alpha1.WorkflowTemplateSpec, string) {
 	t.Helper()
