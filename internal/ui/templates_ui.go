@@ -86,6 +86,16 @@ type templateDetailView struct {
 	Saveable      bool // mayWrite && cluster-native && head revision (the base document rides the page itself)
 	Editable      bool // the code island mounts editable (same gate as Saveable)
 	RepoDelivered bool // the propose panel's class gate (escape hatch stays on repo-delivered)
+	// Revertable is the revision-revert gate (#1114): writing a recorded
+	// revision's spec back as the new head is a cluster-native CR write —
+	// only on a historical revision view (there is nothing to revert to at
+	// the head) and only for the cluster-native class.
+	Revertable bool
+	// Authorable gates the document undo/redo stack (#1114): any
+	// non-historical page a writer can edit — the inspector mutates the
+	// document and Save (cluster-native) or Propose (repo-delivered)
+	// persists it. Historical and read-only views have nothing to undo.
+	Authorable bool
 	// ExportLabel names the environment's template source when Export can
 	// work for this template (cluster-native + document-mode env source);
 	// non-empty = the export panel renders. Empty = the export surface is
@@ -264,6 +274,10 @@ func (s *Server) handleTemplateDetail(w http.ResponseWriter, r *http.Request) {
 	if saveable && s.templateSource != nil && s.templateSource.ValuesKey == "" {
 		exportLabel = sourceSummaryOf(s.templateSource).Label
 	}
+	// Revision revert (#1114): a historical revision of a cluster-native
+	// template offers "revert to this revision" — a new CR write appending
+	// a revision (the ?rev=N switcher machinery is the history).
+	revertable := mayWrite && historical && prov.Class == provenanceClusterNative
 	data := templateDetailView{
 		Name:          tmpl.Name,
 		Description:   spec.Description,
@@ -306,6 +320,8 @@ func (s *Server) handleTemplateDetail(w http.ResponseWriter, r *http.Request) {
 		Saveable:      saveable,
 		Editable:      saveable,
 		RepoDelivered: prov.Class == provenanceRepoDelivered,
+		Revertable:    revertable,
+		Authorable:    mayWrite && !historical,
 		ExportLabel:   exportLabel,
 	}
 	s.render(w, r, "pages/template_detail.html", data)

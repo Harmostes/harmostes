@@ -92,18 +92,63 @@ const SourceTokenEnv = "HARMOSTES_TEMPLATE_SOURCE_TOKEN"
 
 // proposeRequest is the JSON body the template page posts: the island's
 // current document (same shape templateYAML renders), plus any payload file
-// edits riding the same proposal (#1077 slice 3c).
+// edits riding the same proposal (#1077 slice 3c), plus the editor's Base
+// Revision (#1113): the forge blob SHAs of the files it was composed
+// against and, on a conflict, the chosen resolution.
 type proposeRequest struct {
 	Document     string               `json:"document"`
 	PayloadFiles []proposePayloadFile `json:"payloadFiles"`
+	// BaseSHA is the forge blob SHA of the template document the editor
+	// loaded (its Base Revision). Empty = no base recorded (a degraded page
+	// or a legacy client) — the conflict check is skipped.
+	BaseSHA string `json:"baseSha,omitempty"`
+	// BaseDocument is the document the editor started from (the page's
+	// rendered copy). Re-apply computes the user's path-addressed edits
+	// (BaseDocument → Document) from it and applies them onto the new file.
+	BaseDocument string `json:"baseDocument,omitempty"`
+	// Resolve is the conflict resolution: "" = detect only (409 on a moved
+	// file), "reapply" = splice the user's edits onto the new file (the
+	// default resolution), "force" = apply the whole document anyway
+	// (accepts the silent merge).
+	Resolve string `json:"resolve,omitempty"`
 }
 
 // proposePayloadFile is one payload edit: path whitelisted (payloadPathOk),
 // content committed verbatim in the same tree-commit as the document splice.
+// BaseSHA carries the file's Base Revision for updates (empty = no base
+// recorded); creations assert absence by Create=true.
 type proposePayloadFile struct {
 	Path    string `json:"path"`
 	Content string `json:"content"`
 	Create  bool   `json:"create"`
+	BaseSHA string `json:"baseSha,omitempty"`
+}
+
+// Per-file statuses of the Base Revision check (#1113).
+const (
+	conflictStatusOK      = "ok"
+	conflictStatusChanged = "changed"
+	conflictStatusExists  = "exists"
+	conflictStatusMissing = "missing"
+)
+
+// conflictFile is one file's entry in a Base Revision conflict report:
+// the per-file status plus the current-vs-base diff lines for a moved file.
+type conflictFile struct {
+	Path       string     `json:"path"`
+	Status     string     `json:"status"`
+	BaseSHA    string     `json:"baseSha,omitempty"`
+	CurrentSHA string     `json:"currentSha,omitempty"`
+	Diff       []diffLine `json:"diff,omitempty"`
+}
+
+// conflictResponse is the 409 JSON body when the source moved under the
+// editor: the stale files named per-file with the structured document diff
+// (yamldiff.go) of current-vs-base.
+type conflictResponse struct {
+	Conflict bool           `json:"conflict"`
+	Message  string         `json:"message"`
+	Files    []conflictFile `json:"files"`
 }
 
 // proposeResponse carries the created MR/PR — the page links to it.
@@ -236,21 +281,136 @@ func (s *Server) handleTemplatePropose(w http.ResponseWriter, r *http.Request) {
 		currentSpec, rootPath = spec, []string{ts.ValuesKey, name}
 	}
 
-	// The patch plan (#1077 slice 1): the MINIMAL set of leaf-addressed
-	// edits turning the live file into the proposal. Review diffs show
-	// exactly the edited fields, in the file's own order — the whole-spec
-	// rewrite (and its reorder noise, live on templates#3) is gone.
-	patches := specDiff(currentSpec, doc.Spec)
+	// ── Base Revision gate (#1113) ─────────────────────────────────────
+	// The editor recorded the forge blob SHAs it loaded (Base Revision).
+	// Any file that moved since is a conflict: the whole propose fails with
+	// a per-file report (no partial commits) unless the caller chose a
+	// resolution. Cluster-native saves never come here — the apiserver's
+	// resourceVersion guards those CR writes (see template_save.go).
+	resolve := strings.TrimSpace(req.Resolve)
+	if resolve != "" && resolve != "reapply" && resolve != "force" {
+		s.renderErrorStatus(w, r, http.StatusBadRequest, "resolve must be \"reapply\" or \"force\"")
+		return
+	}
+	report := []conflictFile{{
+		Path: ts.Path, Status: conflictStatusOK,
+		BaseSHA: req.BaseSHA, CurrentSHA: blobSHA,
+	}}
+	docMoved := req.BaseSHA != "" && req.BaseSHA != blobSHA
+	if docMoved {
+		report[0].Status = conflictStatusChanged
+	}
+	// Payload files are checked per file: a create's base is ABSENCE (the
+	// target must not exist), an update's base is its blob SHA (when
+	// recorded). Each entry rides the report either way (per-file status).
+	type payloadState struct {
+		pf         proposePayloadFile
+		currentRaw []byte
+	}
+	payloadStates := make([]payloadState, 0, len(req.PayloadFiles))
+	for _, pf := range req.PayloadFiles {
+		cf := conflictFile{Path: pf.Path, BaseSHA: pf.BaseSHA, Status: conflictStatusOK}
+		curSHA, curRaw, gerr := forge.getFile(ctx, pf.Path, ts.BaseBranch)
+		switch {
+		case pf.Create:
+			if gerr == nil {
+				cf.Status = conflictStatusExists
+				cf.CurrentSHA = curSHA
+				payloadStates = append(payloadStates, payloadState{pf: pf, currentRaw: curRaw})
+			} else if !forgeMissing(gerr) {
+				s.renderErrorStatus(w, r, http.StatusBadGateway, "Cannot read "+pf.Path+" on "+ts.Host+": "+gerr.Error())
+				return
+			}
+		default:
+			if forgeMissing(gerr) {
+				cf.Status = conflictStatusMissing
+			} else if gerr != nil {
+				s.renderErrorStatus(w, r, http.StatusBadGateway, "Cannot read "+pf.Path+" on "+ts.Host+": "+gerr.Error())
+				return
+			} else {
+				cf.CurrentSHA = curSHA
+				if pf.BaseSHA != "" && curSHA != pf.BaseSHA {
+					cf.Status = conflictStatusChanged
+				}
+				payloadStates = append(payloadStates, payloadState{pf: pf, currentRaw: curRaw})
+			}
+		}
+		report = append(report, cf)
+	}
+	conflict := false
+	for _, cf := range report {
+		if cf.Status != conflictStatusOK {
+			conflict = true
+			break
+		}
+	}
+	if conflict && resolve == "" {
+		// Current-vs-base diff for every moved file, best effort: the
+		// conflict itself (per-file status + SHAs) never depends on the
+		// old blob still being fetchable.
+		if docMoved {
+			report[0].Diff = docConflictDiff(ctx, forge, documentMode, ts.ValuesKey, name, req.BaseSHA, currentSpec)
+		}
+		for i := range payloadStates {
+			if report[i+1].Status != conflictStatusChanged {
+				continue
+			}
+			baseRaw, berr := forge.getBlob(ctx, payloadStates[i].pf.BaseSHA)
+			if berr != nil {
+				continue
+			}
+			report[i+1].Diff = lineDiff(string(baseRaw), string(payloadStates[i].currentRaw))
+		}
+		stale := make([]string, 0, len(report))
+		for _, cf := range report {
+			if cf.Status != conflictStatusOK {
+				stale = append(stale, cf.Path)
+			}
+		}
+		msg := fmt.Sprintf("The source moved since this page loaded — %s changed on the base branch; re-apply your edits onto the new file or force the proposal", strings.Join(stale, ", "))
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(conflictResponse{Conflict: true, Message: msg, Files: report})
+		return
+	}
+
+	// The splice base: normal/force diff the CURRENT file's spec against
+	// the proposal (the pre-#1113 engine; Force is exactly this against the
+	// moved file). Re-apply diffs the BASE document against the proposal —
+	// the user's path-addressed edits — and applies those patches onto the
+	// new file, so upstream changes to untouched paths survive.
+	baseSpec := currentSpec
+	if resolve == "reapply" {
+		if strings.TrimSpace(req.BaseDocument) == "" {
+			s.renderErrorStatus(w, r, http.StatusBadRequest, "resolve=reapply requires baseDocument — the document the editor started from (the patch base for re-applying the edits)")
+			return
+		}
+		var baseDoc templateDocument
+		if err := sigsyaml.Unmarshal([]byte(req.BaseDocument), &baseDoc); err != nil || baseDoc.Kind != "WorkflowTemplate" || baseDoc.Metadata.Name != name {
+			s.renderErrorStatus(w, r, http.StatusBadRequest, "baseDocument is not this template's document — the editor must send the document it was rendered from")
+			return
+		}
+		baseSpec = baseDoc.Spec
+	}
+
+	updated, patches, err := proposalSplice(string(currentRaw), rootPath, baseSpec, doc.Spec)
 	if len(patches) == 0 {
 		s.renderErrorStatus(w, r, http.StatusBadRequest, "The document is identical to the committed template — nothing to propose")
 		return
 	}
-	updated, err := applySpecPatches(string(currentRaw), rootPath, patches)
 	if err != nil {
 		s.renderErrorStatus(w, r, http.StatusConflict, err.Error())
 		return
 	}
-	oldSpecYAML, newSpecYAML := canonicalSpecYAML(currentSpec), canonicalSpecYAML(doc.Spec)
+	// The MR body diff shows what the commit ACTUALLY changes: the current
+	// file's spec against the spliced result (for Force/normal that is the
+	// proposed document; for Re-apply it is the merged result, whose
+	// untouched upstream paths are not the proposed document's values).
+	newSpec := doc.Spec
+	if merged, serr := specOfUpdated(updated, documentMode, ts.ValuesKey, name); serr == nil {
+		newSpec = merged
+	}
+	oldSpecYAML, newSpecYAML := canonicalSpecYAML(currentSpec), canonicalSpecYAML(newSpec)
 
 	branch := fmt.Sprintf("harmostes-ui/%s-%d", name, time.Now().UnixNano()%1_000_000)
 	commitMsg := fmt.Sprintf("templates(%s): propose via harmostes UI\n\nAuthored in the harmostes UI by %s; applies the edited\ntemplate to %s (ADR-0012 §5: git stays the source of\ntruth — the cluster receives this through Flux reconciliation).", name, id.Username, ts.Path)
@@ -426,6 +586,7 @@ type forgeClient interface {
 	getFile(ctx context.Context, path, ref string) (blobSHA string, content []byte, err error)
 	listDir(ctx context.Context, dir, ref string) ([]sourceEntry, error)
 	createBranch(ctx context.Context, name, sha string) error
+	getBlob(ctx context.Context, sha string) ([]byte, error)
 	commitFile(ctx context.Context, path, branch, message string, content []byte, blobSHA string) error
 	commitFiles(ctx context.Context, files []bridgeFileEdit, branch, message string) error
 	openMR(ctx context.Context, branch, title, body string) (string, error)
@@ -545,6 +706,32 @@ func (g *githubClient) commitFile(ctx context.Context, path, branch, message str
 		"sha":     blobSHA,
 	}
 	return g.do(ctx, http.MethodPut, "/repos/"+g.ts.Owner+"/"+g.ts.Repo+"/contents/"+path, body, nil)
+}
+
+// getBlob reads an old blob by its SHA — the Base Revision conflict diff
+// (current-vs-base) needs the file as of the SHA the editor loaded (#1113).
+func (g *githubClient) getBlob(ctx context.Context, sha string) ([]byte, error) {
+	var out struct {
+		Content  string `json:"content"`
+		Encoding string `json:"encoding"`
+	}
+	if err := g.do(ctx, http.MethodGet, "/repos/"+g.ts.Owner+"/"+g.ts.Repo+"/git/blobs/"+url.PathEscape(sha), nil, &out); err != nil {
+		return nil, err
+	}
+	return decodeForgeBlob(out.Content, out.Encoding)
+}
+
+// decodeForgeBlob decodes a git-blob payload: base64 by default, raw when
+// the host says so.
+func decodeForgeBlob(content, encoding string) ([]byte, error) {
+	if encoding == "" || encoding == "base64" {
+		b, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(content, "\n", ""))
+		if err != nil {
+			return nil, fmt.Errorf("decode blob content: %w", err)
+		}
+		return b, nil
+	}
+	return []byte(content), nil
 }
 
 // commitFiles lands every edit as ONE commit via the git data API: blob
@@ -673,6 +860,7 @@ func (g *gitlabClient) branchHead(ctx context.Context, branch string) (string, e
 func (g *gitlabClient) getFile(ctx context.Context, path, ref string) (string, []byte, error) {
 	var out struct {
 		Content string `json:"content"`
+		BlobID  string `json:"blob_id"`
 	}
 	p := "/projects/" + g.project() + "/repository/files/" + url.PathEscape(path) + "?ref=" + url.QueryEscape(ref)
 	if err := g.do(ctx, http.MethodGet, p, nil, &out); err != nil {
@@ -682,7 +870,23 @@ func (g *gitlabClient) getFile(ctx context.Context, path, ref string) (string, [
 	if err != nil {
 		return "", nil, fmt.Errorf("decode file content: %w", err)
 	}
-	return "", content, nil // GitLab commits address the file by path, no blob sha
+	// blob_id is the GitLab twin of GitHub's blob sha — the Base Revision
+	// identity (#1113). Older fixtures/mocks omit it: "" (no compare).
+	return out.BlobID, content, nil
+}
+
+// getBlob reads an old blob by its sha — the Base Revision conflict diff
+// needs the file as of the SHA the editor loaded (#1113).
+func (g *gitlabClient) getBlob(ctx context.Context, sha string) ([]byte, error) {
+	var out struct {
+		Content  string `json:"content"`
+		Encoding string `json:"encoding"`
+	}
+	p := "/projects/" + g.project() + "/repository/blobs/" + url.PathEscape(sha)
+	if err := g.do(ctx, http.MethodGet, p, nil, &out); err != nil {
+		return nil, err
+	}
+	return decodeForgeBlob(out.Content, out.Encoding)
 }
 
 // listDir reads one directory's entries via the repository tree API.

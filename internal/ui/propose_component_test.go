@@ -59,6 +59,57 @@ type fakeForge struct {
 	gitCommitBody  map[string]any
 	patchRefBody   map[string]any
 	patchRefBranch string
+
+	// Base Revision conflict seams (#1113): the mutable main state of
+	// template.yaml + payload file, and the old-blob store the
+	// current-vs-base diff reads. Empty values keep the pre-#1113 defaults
+	// (blobSHA / committedTemplateFile / fileblob).
+	currentSHA     string
+	currentContent string
+	payloadSHA     string
+	payloadContent string
+}
+
+func (f *fakeForge) tmplSHA() string {
+	if f.currentSHA != "" {
+		return f.currentSHA
+	}
+	return f.blobSHA
+}
+
+func (f *fakeForge) tmplContent() string {
+	if f.currentContent != "" {
+		return f.currentContent
+	}
+	return committedTemplateFile
+}
+
+func (f *fakeForge) payloadBlobSHA() string {
+	if f.payloadSHA != "" {
+		return f.payloadSHA
+	}
+	return "fileblob"
+}
+
+func (f *fakeForge) payloadBlobContent() string {
+	if f.payloadContent != "" {
+		return f.payloadContent
+	}
+	return "fetch the PR\nreview the diff\npost the verdict\n"
+}
+
+// blobBySHA resolves a blob the conflict diff may ask for: the current and
+// previous template.yaml contents and the payload file.
+func (f *fakeForge) blobBySHA(sha string) (string, bool) {
+	switch sha {
+	case f.tmplSHA():
+		return f.tmplContent(), true
+	case f.blobSHA:
+		return committedTemplateFile, true
+	case f.payloadBlobSHA():
+		return f.payloadBlobContent(), true
+	}
+	return "", false
 }
 
 func (f *fakeForge) handler() http.Handler {
@@ -71,13 +122,25 @@ func (f *fakeForge) handler() http.Handler {
 	mux.HandleFunc("GET /repos/golden-owner/golden-repo/contents/template.yaml", func(w http.ResponseWriter, r *http.Request) {
 		f.assertAuth(r)
 		f.calls = append(f.calls, "get-contents")
-		b64 := encodeB64(committedTemplateFile)
-		write(w, `{"sha":"`+f.blobSHA+`","content":"`+b64+`"}`)
+		b64 := encodeB64(f.tmplContent())
+		write(w, `{"sha":"`+f.tmplSHA()+`","content":"`+b64+`"}`)
+	})
+	// Base Revision conflict diff (#1113): old blobs stay resolvable by sha.
+	mux.HandleFunc("GET /repos/golden-owner/golden-repo/git/blobs/", func(w http.ResponseWriter, r *http.Request) {
+		f.assertAuth(r)
+		f.calls = append(f.calls, "get-blob")
+		sha := strings.TrimPrefix(r.URL.Path, "/repos/golden-owner/golden-repo/git/blobs/")
+		content, ok := f.blobBySHA(sha)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		write(w, `{"content":"`+encodeB64(content)+`","encoding":"base64"}`)
 	})
 	// Payload drawer (#1077 slice 3b): dir listings + one payload file.
 	mux.HandleFunc("GET /repos/golden-owner/golden-repo/contents/tasks", func(w http.ResponseWriter, r *http.Request) {
 		f.assertAuth(r)
-		write(w, `[{"name":"pr-review.txt","path":"tasks/pr-review.txt","type":"file"}]`)
+		write(w, `[{"name":"pr-review.txt","path":"tasks/pr-review.txt","type":"file","sha":"`+f.payloadBlobSHA()+`"}]`)
 	})
 	mux.HandleFunc("GET /repos/golden-owner/golden-repo/contents/plugins", func(w http.ResponseWriter, r *http.Request) {
 		f.assertAuth(r)
@@ -85,7 +148,7 @@ func (f *fakeForge) handler() http.Handler {
 	})
 	mux.HandleFunc("GET /repos/golden-owner/golden-repo/contents/tasks/pr-review.txt", func(w http.ResponseWriter, r *http.Request) {
 		f.assertAuth(r)
-		write(w, `{"sha":"fileblob","content":"`+encodeB64("fetch the PR\nreview the diff\npost the verdict\n")+`"}`)
+		write(w, `{"sha":"`+f.payloadBlobSHA()+`","content":"`+encodeB64(f.payloadBlobContent())+`"}`)
 	})
 	mux.HandleFunc("POST /repos/golden-owner/golden-repo/git/refs", func(w http.ResponseWriter, r *http.Request) {
 		f.assertAuth(r)

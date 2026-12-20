@@ -26,6 +26,44 @@
 	</nav>
 	{{- end}}
 
+	{{- if $t.Revertable}}
+	<!-- Revision revert (#1114): writing a recorded revision's spec back as
+	     the new head — a cluster-native CR write (the history recorder appends
+	     a new revision; recorded history is never rewritten). Only on a
+	     historical revision of a cluster-native template. -->
+	<section class="propose-panel revert-panel" data-testid="revert-panel" aria-label="Revert to revision">
+		<h2>Revert to r{{$t.Rev}}</h2>
+		<p class="propose-source">Writes r{{$t.Rev}}'s spec back as the head — a new revision is appended by the history recorder; the recorded history is never rewritten.</p>
+		<button type="button" class="ds-button ds-button--primary" data-testid="revert-button" data-rev="{{$t.Rev}}" data-revert-url="/templates/{{$t.Name}}/revert">Revert to r{{$t.Rev}}</button>
+		<span class="inspector-status" data-testid="revert-status" role="status"></span>
+	</section>
+	<script>
+		(function () {
+			var button = document.querySelector('[data-testid="revert-button"]');
+			if (!button) return;
+			button.addEventListener('click', function () {
+				var status = document.querySelector('[data-testid="revert-status"]');
+				function say(msg) { if (status) status.textContent = msg; }
+				button.disabled = true;
+				say('reverting…');
+				fetch(button.getAttribute('data-revert-url'), {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({ rev: Number(button.getAttribute('data-rev')) })
+				}).then(function (resp) {
+					return resp.text().then(function (text) {
+						button.disabled = false;
+						if (!resp.ok) { say('rejected: ' + text.trim()); return; }
+						var out = JSON.parse(text);
+						say('reverted — reloading…');
+						window.location.href = out.redirect || window.location.pathname;
+					});
+				}).catch(function (err) { button.disabled = false; say('failed: ' + err); });
+			});
+		})();
+	</script>
+	{{- end}}
+
 	<!-- Pipeline graph (dynamic — adapts to any topology) -->
 	<section class="tpl-section">
 		<h3 class="tpl-section-heading">Pipeline</h3>
@@ -92,6 +130,20 @@
 		<button type="button" class="ds-button ds-button--primary" data-testid="propose-button">Propose via MR</button>
 		<span class="inspector-status" data-testid="propose-status" role="status"></span>
 		<a class="propose-link" data-testid="propose-link" hidden></a>
+		<!-- Base Revision conflict panel (#1113): hidden until the propose
+		     route answers 409 (the source file moved since the editor
+		     loaded). The JS fills conflict-files with per-file status +
+		     the current-vs-base diff lines, then offers the two ruled
+		     resolutions: Re-apply (the user's path-addressed edits spliced
+		     onto the new file) or Force (the document applied anyway). -->
+		<div class="conflict-panel" data-testid="conflict-panel" hidden>
+			<h3>Source moved since this page loaded</h3>
+			<p class="propose-source" data-testid="conflict-heading"></p>
+			<div data-testid="conflict-files"></div>
+			<button type="button" class="ds-button ds-button--primary" data-testid="conflict-reapply">Re-apply onto the new file</button>
+			<button type="button" class="ds-button" data-testid="conflict-force">Force — apply my document anyway</button>
+			<span class="inspector-status" data-testid="conflict-status" role="status"></span>
+		</div>
 	</section>
 	{{- end}}
 	{{- if $t.Saveable}}
@@ -242,6 +294,7 @@
 					return resp.text().then(function (text) {
 						button.disabled = false;
 						if (!resp.ok) { say('rejected: ' + text.trim()); return; }
+						if (window.harmostesDocUndo) window.harmostesDocUndo.clear();
 						say('saved — reloading…');
 						window.location.reload();
 					});
@@ -250,52 +303,137 @@
 		})();
 	</script>
 	<script>
-		// Propose via MR (#420): the island's current document goes to the
-		// bridge as a PROPOSAL — branch + commit + merge request on the
-		// template's git source. The cluster never sees a write; the token
-		// never leaves the server. History updates when Flux reconciles the
-		// merged change, and the version switcher reads it from there.
+		// Propose via MR (#420; Base Revision conflict contract #1113): the
+		// island's current document goes to the bridge as a PROPOSAL — branch
+		// + commit + merge request on the template's git source. The cluster
+		// never sees a write; the token never leaves the server. At editor
+		// load the page records the forge blob SHAs of the files it renders
+		// (the Base Revision); a 409 conflict renders the per-file diff and
+		// the two resolutions — Re-apply (edits spliced onto the new file)
+		// or Force (whole document applied anyway).
 		(function () {
 			var button = document.querySelector('[data-testid="propose-button"]');
 			if (!button) return;
-			button.addEventListener('click', function () {
+			var panel = document.querySelector('[data-testid="propose-panel"]');
+			var status = document.querySelector('[data-testid="propose-status"]');
+			var link = document.querySelector('[data-testid="propose-link"]');
+			var conflictPanel = document.querySelector('[data-testid="conflict-panel"]');
+			var conflictHeading = document.querySelector('[data-testid="conflict-heading"]');
+			var conflictFiles = document.querySelector('[data-testid="conflict-files"]');
+			var conflictStatus = document.querySelector('[data-testid="conflict-status"]');
+			var reapplyBtn = document.querySelector('[data-testid="conflict-reapply"]');
+			var forceBtn = document.querySelector('[data-testid="conflict-force"]');
+			function say(msg) { if (status) status.textContent = msg; }
+			function sayConflict(msg) { if (conflictStatus) conflictStatus.textContent = msg; }
+
+			// Base Revision capture: record the forge blob SHAs of the
+			// template document + every payload file the editor renders.
+			var basePromise = fetch(window.location.pathname.replace(/\/$/, '') + '/source-base', { headers: { Accept: 'application/json' } })
+				.then(function (resp) { if (!resp.ok) throw new Error('source-base ' + resp.status); return resp.json(); })
+				.then(function (base) {
+					window.harmostesProposeBase = base;
+					if (panel) panel.setAttribute('data-base-recorded', 'true');
+					return base;
+				})
+				.catch(function () { window.harmostesProposeBase = null; return null; });
+
+			function baseDocument() {
+				var src = document.getElementById('code-island-source');
+				return src ? src.content.textContent.trim() + '\n' : '';
+			}
+			function showConflict(out) {
+				if (!conflictPanel) { say('rejected: ' + (out.message || 'the source moved')); return; }
+				say('conflict — the source moved since this page loaded');
+				if (conflictHeading) conflictHeading.textContent = out.message || '';
+				if (conflictFiles) {
+					conflictFiles.innerHTML = '';
+					(out.files || []).forEach(function (f) {
+						var block = document.createElement('div');
+						block.className = 'conflict-file';
+						block.setAttribute('data-testid', 'conflict-file');
+						block.setAttribute('data-status', f.status);
+						var head = document.createElement('div');
+						head.className = 'conflict-file-head';
+						head.textContent = f.path + ' — ' + f.status + (f.baseSha ? ' (base ' + String(f.baseSha).slice(0, 8) + ' → ' + String(f.currentSha || '').slice(0, 8) + ')' : '');
+						block.appendChild(head);
+						if (f.diff && f.diff.length) {
+							var pre = document.createElement('pre');
+							pre.className = 'ydiff';
+							pre.setAttribute('data-testid', 'conflict-diff');
+							f.diff.forEach(function (line) {
+								var span = document.createElement('span');
+								span.className = 'ydiff-line ydiff-line--' + line.kind;
+								span.setAttribute('data-testid', 'conflict-diff-line');
+								span.setAttribute('data-diff', line.kind);
+								span.textContent = (line.kind === 'added' ? '+ ' : line.kind === 'removed' ? '- ' : '  ') + line.text + '\n';
+								pre.appendChild(span);
+							});
+							block.appendChild(pre);
+						}
+						conflictFiles.appendChild(block);
+					});
+				}
+				sayConflict('');
+				conflictPanel.hidden = false;
+			}
+			function postPropose(resolve) {
 				var island = window.harmostesCodeIsland;
-				var status = document.querySelector('[data-testid="propose-status"]');
-				var link = document.querySelector('[data-testid="propose-link"]');
-				function say(msg) { if (status) status.textContent = msg; }
 				if (!island || !island.getText) { say('editor not ready'); return; }
 				// Schema gate (slice 4): the server compiles the spec itself
 				// (graph.CompileTemplate is the authority), so an invalid
 				// document can only waste a round-trip — refuse it here with
-				// the island's own verdict. No disable dance: the button stays
-				// live, the user fixes the document and clicks again.
+				// the island's own verdict.
 				var markers = island.markers ? island.markers() : [];
 				if (markers.length > 0) {
 					say('refused: schema invalid — ' + markers.length + ' issue' + (markers.length === 1 ? '' : 's') + ' in the Workflow Code; fix the document, then propose again');
 					return;
 				}
 				button.disabled = true;
-				say('proposing…');
-				fetch(window.location.pathname.replace(/\/$/, '') + '/propose', {
-					method: 'POST',
-					headers: { 'Content-Type': 'application/json' },
-					body: JSON.stringify({ document: island.getText() })
-				}).then(function (resp) {
-					return resp.text().then(function (text) {
+				if (reapplyBtn) reapplyBtn.disabled = true;
+				if (forceBtn) forceBtn.disabled = true;
+				say(resolve ? (resolve === 'reapply' ? 're-applying your edits onto the new file…' : 'forcing your document onto the new file…') : 'proposing…');
+				basePromise.then(function (base) {
+					var body = { document: island.getText(), baseDocument: baseDocument() };
+					if (base && base.document) body.baseSha = base.document;
+					if (resolve) body.resolve = resolve;
+					fetch(window.location.pathname.replace(/\/$/, '') + '/propose', {
+						method: 'POST',
+						headers: { 'Content-Type': 'application/json' },
+						body: JSON.stringify(body)
+					}).then(function (resp) {
+						return resp.text().then(function (text) {
+							button.disabled = false;
+							if (reapplyBtn) reapplyBtn.disabled = false;
+							if (forceBtn) forceBtn.disabled = false;
+							if (resp.status === 409) {
+								var parsed = null;
+								try { parsed = JSON.parse(text); } catch (e) { parsed = null; }
+								if (parsed && parsed.conflict) { showConflict(parsed); return; }
+							}
+							if (!resp.ok) { say('rejected: ' + text); return; }
+							var out = JSON.parse(text);
+							if (conflictPanel) conflictPanel.hidden = true;
+							if (window.harmostesDocUndo) window.harmostesDocUndo.clear();
+							say('merge request opened on branch ' + out.branch);
+							if (link) {
+								link.href = out.url;
+								link.textContent = 'open the merge request →';
+								link.target = '_blank';
+								link.rel = 'noopener';
+								link.hidden = false;
+							}
+						});
+					}).catch(function (err) {
 						button.disabled = false;
-						if (!resp.ok) { say('rejected: ' + text); return; }
-						var out = JSON.parse(text);
-						say('merge request opened on branch ' + out.branch);
-						if (link) {
-							link.href = out.url;
-							link.textContent = 'open the merge request →';
-							link.target = '_blank';
-							link.rel = 'noopener';
-							link.hidden = false;
-						}
+						if (reapplyBtn) reapplyBtn.disabled = false;
+						if (forceBtn) forceBtn.disabled = false;
+						say('failed: ' + err);
 					});
-				}).catch(function (err) { button.disabled = false; say('failed: ' + err); });
-			});
+				});
+			}
+			button.addEventListener('click', function () { postPropose(''); });
+			if (reapplyBtn) reapplyBtn.addEventListener('click', function () { postPropose('reapply'); });
+			if (forceBtn) forceBtn.addEventListener('click', function () { postPropose('force'); });
 		})();
 	</script>
 
@@ -306,6 +444,10 @@
 	     tokens.css via the glue. -->
 	<section class="tpl-section">
 		<h3 class="tpl-section-heading">Workflow Code {{if $t.Editable}}<span class="chip chip--neutral" data-testid="code-island-editable">editable — saves to the cluster</span>{{else}}<span class="chip chip--neutral" data-testid="code-island-readonly">read-only</span>{{end}}
+			{{if $t.Authorable}}<span class="doc-undo" data-testid="doc-undo" role="group" aria-label="Document undo">
+				<button type="button" data-testid="undo-button" disabled title="Undo the last document edit (page-lifetime; never touches the cluster)">Undo</button>
+				<button type="button" data-testid="redo-button" disabled title="Redo the undone document edit">Redo</button>
+			</span>{{end}}
 			<span class="view-toggle" data-testid="view-toggle" role="group" aria-label="Document view">
 				<button type="button" class="view-toggle-btn view-toggle--on" data-testid="view-toggle-code" data-view-toggle="code" aria-pressed="true">Code</button>
 				<button type="button" class="view-toggle-btn" data-testid="view-toggle-canvas" data-view-toggle="canvas" aria-pressed="false">Canvas</button>
@@ -324,6 +466,7 @@
 		<template id="code-island-source">{{.YAML}}</template>
 		<script defer src="/static/vendor/code-island/code-island.js?v={{assetVersion}}"></script>
 		<script defer src="/static/js/code-island-glue.js?v={{assetVersion}}"></script>
+		<script defer src="/static/js/document-undo.js?v={{assetVersion}}"></script>
 		<script defer src="/static/vendor/canvas-island/canvas-island.js?v={{assetVersion}}"></script>
 		<script defer src="/static/js/canvas-glue.js?v={{assetVersion}}"></script>
 		<script>
@@ -333,6 +476,19 @@
 				var src = document.getElementById('code-island-source');
 				harmostesMountCodeIsland(el, src.content.textContent.trim() + '\n',
 					'{{.ModelPath}}', 'workflowtemplate', 'harmostes://workflowtemplate');
+			});
+			// Document undo stack (#1114): page-lifetime snapshot stack over
+			// the Document text, wired to the async island handle + buttons.
+			document.addEventListener('DOMContentLoaded', function () {
+				if (!window.HarmostesDocumentUndo) return;
+				var u = document.querySelector('[data-testid="undo-button"]');
+				var r = document.querySelector('[data-testid="redo-button"]');
+				if (!u && !r) return;
+				window.harmostesDocUndo = window.HarmostesDocumentUndo.install({
+					handle: function () { return window.harmostesCodeIsland; },
+					undoButton: u,
+					redoButton: r
+				});
 			});
 		</script>
 	</section>

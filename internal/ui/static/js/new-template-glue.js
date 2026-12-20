@@ -386,10 +386,26 @@
 				return resp.text().then(function (text) {
 					if (!resp.ok) { button.disabled = false; say('rejected (' + resp.status + '): ' + shortText(text)); return }
 					var out = JSON.parse(text)
+					if (window.harmostesDocUndo) window.harmostesDocUndo.clear()
 					say('saved — opening the template page…')
 					window.location.href = out.redirect || ('/templates/' + encodeURIComponent(out.name || name))
 				})
 			}).catch(function (err) { button.disabled = false; say('failed: ' + err) })
+		})
+	}
+
+	// ---- Document undo stack (#1114) ----
+	// Page-lifetime snapshot stack over the Document text: every control on
+	// this page mutates the document through setText, so the island's
+	// onChange hook feeds ONE stack; undo/redo set the document back (never
+	// cluster state — a throwaway test CR stays). Cleared on a successful
+	// Save (the page navigates away right after).
+	function wireUndo() {
+		if (!window.HarmostesDocumentUndo) return
+		window.harmostesDocUndo = window.HarmostesDocumentUndo.install({
+			handle: function () { return window.harmostesCodeIsland },
+			undoButton: byTestID('undo-button'),
+			redoButton: byTestID('redo-button'),
 		})
 	}
 
@@ -418,6 +434,7 @@
 		wireAgentToggle()
 		wireInspectorApply()
 		wireSave()
+		wireUndo()
 		waitAndSync(80) // ~8s — the schema fetch's own ceiling
 	})
 
@@ -426,5 +443,7 @@
 	window.harmostesNewTemplate = {
 		sync: syncFromDoc,
 		focus: focusInspector,
+		undo: function () { if (window.harmostesDocUndo) window.harmostesDocUndo.undo() },
+		redo: function () { if (window.harmostesDocUndo) window.harmostesDocUndo.redo() },
 	}
 })()

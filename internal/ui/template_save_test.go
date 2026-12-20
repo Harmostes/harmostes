@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	goquery "github.com/PuerkitoBio/goquery"
+
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	sigsyaml "sigs.k8s.io/yaml"
@@ -356,20 +358,26 @@ func TestTemplateDetail_ClusterNativeWithSource_HidesPropose(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET detail: status = %d, want 200", rec.Code)
 	}
-	body := rec.Body.String()
-	if !strings.Contains(body, `data-testid="save-panel"`) {
+	// Parse the DOM rather than substring-match the body: the page's own
+	// scripts mention these selectors, so Contains would see the script
+	// text (the #1113 conflict script queries the propose panel by testid).
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(rec.Body.String()))
+	if err != nil {
+		t.Fatalf("parse detail page: %v", err)
+	}
+	if doc.Find(`[data-testid="save-panel"]`).Length() != 1 {
 		t.Error("cluster-native template with spec.source rendered no save panel")
 	}
-	if strings.Contains(body, `data-testid="propose-panel"`) {
+	if doc.Find(`[data-testid="propose-panel"]`).Length() != 0 {
 		t.Error("cluster-native template rendered the propose panel — the class gate must keep the escape hatch on repo-delivered only")
 	}
 	// #1112: the configured env source is VALUES-mode — a new file has no
 	// values entry to occupy, so the export affordance must be ABSENT (the
 	// route refuses 400 naming document-mode; the page hides the button).
-	if !strings.Contains(body, `data-testid="test-panel"`) {
+	if doc.Find(`[data-testid="test-panel"]`).Length() != 1 {
 		t.Error("cluster-native template rendered no test panel")
 	}
-	if strings.Contains(body, `data-testid="export-panel"`) {
+	if doc.Find(`[data-testid="export-panel"]`).Length() != 0 {
 		t.Error("export panel rendered with a values-mode env source — a new template has no values entry to occupy")
 	}
 }
@@ -392,11 +400,14 @@ func TestTemplateDetail_ClusterNativeDocumentSource_ShowsExport(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET detail: status = %d, want 200", rec.Code)
 	}
-	body := rec.Body.String()
-	if !strings.Contains(body, `data-testid="export-panel"`) {
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(rec.Body.String()))
+	if err != nil {
+		t.Fatalf("parse detail page: %v", err)
+	}
+	if doc.Find(`[data-testid="export-panel"]`).Length() != 1 {
 		t.Error("export panel missing with a document-mode env source")
 	}
-	if !strings.Contains(body, "github:Harmostes/templates") {
+	if !strings.Contains(doc.Text(), "github:Harmostes/templates") {
 		t.Error("export panel does not name the configured source")
 	}
 }

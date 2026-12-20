@@ -2425,6 +2425,51 @@ code, pre {
 .propose-source { margin: 0; font-size: 0.85rem; color: var(--text-muted, #666); flex-basis: 100%; }
 .propose-link { font-weight: 500; }
 
+/* Base Revision conflict panel (#1113): the 409 answer renders per-file
+   status + the current-vs-base diff; the two ruled resolutions sit beside.
+   [hidden] needs an explicit rule: display:flex would otherwise win over
+   the UA hidden style and the panel would never hide. */
+.conflict-panel {
+	flex-basis: 100%;
+	margin-top: var(--space-3, 0.75rem);
+	padding: var(--space-4, 1rem);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--bg-alt);
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-3, 0.75rem);
+}
+.conflict-panel[hidden] { display: none; }
+.conflict-panel h3 { margin: 0; font-size: 0.95rem; flex-basis: 100%; }
+.conflict-file { flex-basis: 100%; }
+.conflict-file-head { font-family: var(--font-mono); font-size: 0.8rem; margin-bottom: 0.25rem; }
+.conflict-file .ydiff { margin: 0; max-height: 18rem; overflow: auto; }
+
+/* Document undo/redo stack (#1114): page-lifetime snapshot buttons beside
+   the Workflow Code toggle; disabled until an edit lands and again after a
+   successful save/propose clears the stack. */
+.doc-undo {
+	display: inline-flex;
+	gap: 0.25rem;
+	margin-left: 0.5rem;
+	vertical-align: middle;
+}
+.doc-undo button {
+	font-family: var(--font-display);
+	font-size: 0.6875rem;
+	text-transform: uppercase;
+	letter-spacing: 0.05em;
+	background: transparent;
+	color: var(--fg-muted);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	padding: 0.25rem 0.6rem;
+	cursor: pointer;
+}
+.doc-undo button:disabled { opacity: 0.45; cursor: default; }
+
 /* ===== Template Canvas (ADR-0012 canvas amendment, #1077 slice 2) ===== */
 /* The canvas⇄code toggle: one Document, two projections (kestra's
    editor⇄topology duality). Segmented control in the section heading. */
