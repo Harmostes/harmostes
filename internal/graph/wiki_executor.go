@@ -250,9 +250,9 @@ func (e *StoreValidateExecutor) Type() string           { return v1alpha1.NodeTy
 func (e *StoreValidateExecutor) Deterministic() bool    { return true }
 func (e *StoreValidateExecutor) ExecutionClass() string { return ExecutionClassWorkload }
 
-// storeValidateFeedbackCap bounds the findings listed in the node's
-// feedback (the envelope's payload carries the full list — actually the
-// outputs carry counts; the feedback names the first N).
+// storeValidateFeedbackCap bounds how many findings the gate lists in
+// its feedback string; the outputs carry the counts, the feedback names
+// the first N and says how many more there are.
 const storeValidateFeedbackCap = 25
 
 func (e *StoreValidateExecutor) Execute(ctx context.Context, node v1alpha1.NodeSpec, env NodeEnv) (NodeResult, error) {

@@ -730,3 +730,24 @@ func TestValidateStaleEntityAndFactBearingGhost(t *testing.T) {
 		t.Errorf("stale-entity violation missing or gate green: %v", rep.Violations)
 	}
 }
+
+// TestParseCodeSpansAndTildeFences: link syntax quoted in inline code or
+// in ~~~ fences is not a link; a `# ` heading inside a fence is not the
+// page title.
+func TestParseCodeSpansAndTildeFences(t *testing.T) {
+	dir := writeFiles(t, map[string]string{
+		"Home.md": "~~~md\n[[Ghost3]]\n# Not the title\n~~~\n\n# Home\n\nUse `[[Ghost]]` or `[x](./Ghost2)` syntax.\n\nReal [Page](./Page).\n",
+		"Page.md": "# Page\n\nText.\n",
+	})
+	snap, err := Parse(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, _ := snap.Page("wiki/Home")
+	if len(home.Links) != 1 || home.Links[0].TargetID != "wiki/Page" {
+		t.Errorf("home links = %+v, want only the real page link", home.Links)
+	}
+	if home.Name != "Home" {
+		t.Errorf("home name = %q, want Home (the fenced '# Not the title' must not win)", home.Name)
+	}
+}

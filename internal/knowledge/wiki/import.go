@@ -76,6 +76,13 @@ type Stats struct {
 // reports it. Dead links never become edges (the store enforces both
 // endpoints); they are surfaced as DeadLinks and reported by Validate.
 //
+// Ownership: the structural relation kinds (links/see-also/catalogues)
+// belong to the wiki importer in a wiki scope — an edge of those kinds
+// written by another node (knowledge-write) would be pruned at the next
+// import (each prune is logged in the audit chain). Two concurrent
+// imports on one scope serialize at SQLite's transaction level; the
+// later writer wins and Validate surfaces any drift as store-drift.
+//
 // prov carries the CALLING node's identity — Attempt and Node are
 // required, At is required (the store's mutation log timestamps with it).
 // InputSHA is OVERWRITTEN from the snapshot digest — data lineage is the

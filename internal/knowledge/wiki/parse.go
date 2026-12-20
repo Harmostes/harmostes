@@ -248,13 +248,14 @@ func flattenFrontmatter(m map[string]any) map[string]string {
 	return attrs
 }
 
-// stripFences drops fenced code blocks (``` …) so link syntax inside code
-// samples is never parsed as a link.
+// stripFences drops fenced code blocks (``` or ~~~ …) so link syntax
+// inside code samples is never parsed as a link.
 func stripFences(content string) string {
 	var b strings.Builder
 	inFence := false
 	for _, line := range strings.Split(content, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
 			inFence = !inFence
 			continue
 		}
@@ -263,6 +264,39 @@ func stripFences(content string) string {
 		}
 		b.WriteString(line)
 		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// stripInlineCode blanks inline code spans (`…`, “…“) so link syntax
+// quoted as code is never parsed as a link. Simple scanner: a run of n
+// backticks opens a span closed by the next run of exactly n backticks.
+func stripInlineCode(line string) string {
+	var b strings.Builder
+	i := 0
+	for i < len(line) {
+		if line[i] != '`' {
+			b.WriteByte(line[i])
+			i++
+			continue
+		}
+		// count opening backticks
+		n := 0
+		for i+n < len(line) && line[i+n] == '`' {
+			n++
+		}
+		delim := line[i : i+n]
+		rest := line[i+n:]
+		j := strings.Index(rest, delim)
+		if j < 0 {
+			// unclosed: literal text
+			b.WriteString(delim)
+			i += n
+			continue
+		}
+		// skip the span entirely (replace with a space so tokens do not glue)
+		b.WriteByte(' ')
+		i += n + j + n
 	}
 	return b.String()
 }
@@ -296,6 +330,7 @@ func seeAlsoSection(lines []string) (start, end int, ok bool) {
 func rawTargets(lines []string) []rawTarget {
 	var out []rawTarget
 	for i, line := range lines {
+		line = stripInlineCode(line)
 		for _, m := range wikilinkRX.FindAllStringSubmatch(line, -1) {
 			out = append(out, rawTarget{line: i, raw: strings.TrimSpace(m[1])})
 		}
@@ -577,9 +612,9 @@ func parsePage(id, relPath, content string) (Page, error) {
 	}
 
 	lines := strings.Split(body, "\n")
-	// Title: first "# " heading (firstParagraph skips headings, so the
-	// line stays in place).
-	for _, line := range lines {
+	// Title: first "# " heading OUTSIDE a code fence (firstParagraph skips
+	// headings, so the line stays in place).
+	for _, line := range strings.Split(stripFences(body), "\n") {
 		if m := h1RX.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
 			if p.Name == "" {
 				p.Name = strings.TrimSpace(m[1])
