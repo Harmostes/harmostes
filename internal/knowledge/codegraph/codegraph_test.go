@@ -437,3 +437,64 @@ func TestGenerate(t *testing.T) {
 		}
 	})
 }
+
+// TestImportSkipsDanglingEdges: a matched-route / relation target outside
+// the snapshot (single-repo mode: the cluster link's peer repo is not
+// indexed here) must be SKIPPED and surfaced — never fail the import
+// (with ApplyBatch a FK error would roll every entity back). Fleet review
+// of the ApplyBatch PR: matched_routes[].id was used without a membership
+// check against snap.Facts.
+func TestImportSkipsDanglingEdges(t *testing.T) {
+	ctx := context.Background()
+	commit := "abc1234def0abc1234def0abc1234def0abc1234d"
+	snap := &Snapshot{
+		Receipt: Receipt{
+			SnapshotID: "snap-dangling", EnolaVersion: "0.5.8",
+			GeneratedAt: "2026-12-20T12:00:00Z",
+		},
+		FactsSHA: "sha-dangling",
+		Facts: []Fact{
+			{
+				ID: "client-route-1", Kind: "route", Name: "/api/orders",
+				File: "src/client.ts", Repo: "consumer",
+				Props: map[string]any{
+					"matched_routes": []map[string]any{{
+						"id": "server-route-absent", "method": "GET",
+						"name": "/api/orders", "repo": "server",
+					}},
+				},
+				Relations: []Relation{
+					{Kind: "calls", Target: "ghost", TargetID: "absent-entity"},
+					{Kind: "declares", Target: "Order", TargetID: "client-route-2"},
+				},
+			},
+			{
+				ID: "client-route-2", Kind: "class", Name: "Order",
+				File: "src/order.ts", Repo: "consumer",
+			},
+		},
+	}
+	snap.Receipt.Git.Commit = commit
+	st, err := store.Open(ctx, t.TempDir(), ScopeFor("acme/widget", commit))
+	if err != nil {
+		t.Fatalf("open scope: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	stats, err := Import(ctx, st, snap, testProv(), "acme/widget")
+	if err != nil {
+		t.Fatalf("import with dangling edges must skip, not fail: %v", err)
+	}
+	if stats.Entities != 2 {
+		t.Errorf("entities = %d, want 2 (both facts landed)", stats.Entities)
+	}
+	if stats.SkippedNoTarget != 0 {
+		t.Errorf("skipped-no-target = %d, want 0 (the dangling edges carry ids; none is a format gap)", stats.SkippedNoTarget)
+	}
+	if stats.SkippedOutOfSnapshot != 2 {
+		t.Errorf("skipped-out-of-snapshot = %d, want 2 (the dangling matched-route + the dangling relation)", stats.SkippedOutOfSnapshot)
+	}
+	if stats.Relations != 1 {
+		t.Errorf("relations = %d, want 1 (the in-snapshot edge only)", stats.Relations)
+	}
+}

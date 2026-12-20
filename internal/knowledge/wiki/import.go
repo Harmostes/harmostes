@@ -128,7 +128,8 @@ func Import(ctx context.Context, st *store.ScopeStore, snap *Snapshot, prov mode
 	stats.Pages = len(snap.Pages)
 
 	// Pass 1 — entities (links resolve against the full page set, so
-	// every relation endpoint exists after this pass).
+	// every relation endpoint exists once the batch's entity half lands).
+	entities := make([]model.EntityWrite, 0, len(snap.Pages))
 	for i := range snap.Pages {
 		p := &snap.Pages[i]
 		attrs := make(map[string]string, len(p.Attributes)+3)
@@ -140,17 +141,14 @@ func Import(ctx context.Context, st *store.ScopeStore, snap *Snapshot, prov mode
 		if p.Catalog {
 			attrs[AttrCatalog] = "true"
 		}
-		if err := st.UpsertEntity(ctx, model.EntityWrite{
+		entities = append(entities, model.EntityWrite{
 			ID:          p.ID,
 			Kind:        p.Kind,
 			Name:        p.Name,
 			Description: p.Description,
 			Attributes:  attrs,
 			Provenance:  prov,
-		}); err != nil {
-			return stats, fmt.Errorf("wiki: upsert entity %s: %w", p.ID, err)
-		}
-		stats.Entities++
+		})
 	}
 
 	// Pass 2 — resolved links become relations; structural kinds are
@@ -159,6 +157,7 @@ func Import(ctx context.Context, st *store.ScopeStore, snap *Snapshot, prov mode
 	for _, k := range StructuralKinds {
 		keep[k] = map[string]bool{}
 	}
+	var relations []model.RelationWrite
 	for i := range snap.Pages {
 		p := &snap.Pages[i]
 		for _, l := range p.Links {
@@ -175,18 +174,23 @@ func Import(ctx context.Context, st *store.ScopeStore, snap *Snapshot, prov mode
 				continue
 			}
 			keep[l.Kind][store.RelationKey(p.ID, l.TargetID)] = true
-			if err := st.UpsertRelation(ctx, model.RelationWrite{
+			relations = append(relations, model.RelationWrite{
 				FromID:     p.ID,
 				ToID:       l.TargetID,
 				Kind:       l.Kind,
 				Attributes: map[string]string{AttrIngestedRepo: repo},
 				Provenance: prov,
-			}); err != nil {
-				return stats, fmt.Errorf("wiki: upsert relation %s -%s-> %s: %w", p.ID, l.Kind, l.TargetID, err)
-			}
+			})
 			stats.Relations++
 		}
 	}
+
+	// One transaction for the whole page+edge set (ApplyBatch): per-row
+	// commits cost a fsync each on the scope's network filesystem.
+	if err := st.ApplyBatch(ctx, entities, relations); err != nil {
+		return stats, fmt.Errorf("wiki: apply import batch: %w", err)
+	}
+	stats.Entities = len(entities)
 
 	// Pass 3 — replace, don't append: edges of the structural kinds that
 	// the snapshot no longer contains are pruned (a removed link must

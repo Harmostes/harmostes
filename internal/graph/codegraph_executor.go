@@ -180,17 +180,21 @@ func (e *CodeGraphExecutor) Execute(ctx context.Context, node v1alpha1.NodeSpec,
 	// treat a high count as a signal. The Feedback names it too, so a
 	// green node with a partial parse is visible in the timeline.
 	outputs := NodeOutputs{
-		"scope":       scope,
-		"revision":    snap.Receipt.Git.Commit,
-		"factsSHA":    snap.FactsSHA,
-		"entities":    fmt.Sprintf("%d", stats.Entities),
-		"relations":   fmt.Sprintf("%d", stats.Relations),
-		"routes":      fmt.Sprintf("%d", stats.MatchedRoutes),
-		"skipped":     fmt.Sprintf("%d", stats.SkippedNoTarget),
-		"parseErrors": fmt.Sprintf("%d", stats.ParseErrors),
+		"scope":         scope,
+		"revision":      snap.Receipt.Git.Commit,
+		"factsSHA":      snap.FactsSHA,
+		"entities":      fmt.Sprintf("%d", stats.Entities),
+		"relations":     fmt.Sprintf("%d", stats.Relations),
+		"routes":        fmt.Sprintf("%d", stats.MatchedRoutes),
+		"skipped":       fmt.Sprintf("%d", stats.SkippedNoTarget),
+		"outOfSnapshot": fmt.Sprintf("%d", stats.SkippedOutOfSnapshot),
+		"parseErrors":   fmt.Sprintf("%d", stats.ParseErrors),
 	}
 	feedback := fmt.Sprintf("codegraph: %s@%s → %s (%d entities, %d relations, %d routes)",
 		repo, shortSHA(snap.Receipt.Git.Commit), scope, stats.Entities, stats.Relations, stats.MatchedRoutes)
+	if stats.SkippedOutOfSnapshot > 0 {
+		feedback += fmt.Sprintf(" [%d out-of-snapshot edges skipped]", stats.SkippedOutOfSnapshot)
+	}
 	if stats.ParseErrors > 0 {
 		feedback += fmt.Sprintf(" [%d parse errors surfaced]", stats.ParseErrors)
 	}

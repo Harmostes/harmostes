@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -83,6 +84,14 @@ func TestCodeGraphExecutorImportsVerifiedSnapshot(t *testing.T) {
 	}
 	if res.Outputs["entities"] != "6" {
 		t.Errorf("entities = %v, want 6 (the fixture's fact count)", res.Outputs["entities"])
+	}
+	// Regression guard for the scope-gap counter: the golden fixture's one
+	// skipped edge is the empty-target_id FORMAT gap, and its cross-repo
+	// matched-route is present in the snapshot — outOfSnapshot must be 0
+	// (a misroute that folds every edge into the scope-gap counter would
+	// show up here).
+	if res.Outputs["outOfSnapshot"] != "0" {
+		t.Errorf("outOfSnapshot = %v, want 0 (no edge targets an entity outside the golden snapshot)", res.Outputs["outOfSnapshot"])
 	}
 
 	// The store rows carry the CALLING node's identity — the evidence
@@ -302,4 +311,78 @@ func TestCodeGraphExecutorRefusesCommitlessSnapshot(t *testing.T) {
 func sha256hex(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// Fleet review round 3: the out-of-snapshot scope-gap counter must be
+// SURFACED at the node boundary (outputs + feedback suffix), like the
+// parse-error count — nothing asserted it reached the operator.
+func TestCodeGraphExecutorSurfacesOutOfSnapshotEdges(t *testing.T) {
+	workdir := t.TempDir()
+	repoDir := filepath.Join(workdir, "repo")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Craft a valid snapshot (receipt hash matches facts.jsonl) whose one
+	// route fact carries a matched_route to an absent peer — the
+	// single-repo cluster-link case.
+	snapDir := filepath.Join(workdir, "snap")
+	if err := os.MkdirAll(snapDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fixtureDir, err := filepath.Abs(codegraphFixtureDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts, err := os.ReadFile(filepath.Join(fixtureDir, "facts.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts = append(facts, []byte(`{"kind":"route","name":"/api/ghost","file":"consumer/src/ghost.ts","line":3,"repo":"consumer","id":"danglingroute0000000000000000000001","props":{"method":"GET","matched_routes":[{"id":"peer-not-here","method":"GET","name":"/api/ghost","repo":"server","confidence":"high"}]}}`+"\n")...)
+	if err := os.WriteFile(filepath.Join(snapDir, "facts.jsonl"), facts, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var receipt map[string]any
+	rawReceipt, err := os.ReadFile(filepath.Join(fixtureDir, "receipt.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(rawReceipt, &receipt); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(facts)
+	receipt["output_hashes"].(map[string]any)["facts.jsonl"] = "sha256:" + hex.EncodeToString(sum[:])
+	patched, err := json.Marshal(receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(snapDir, "receipt.json"), patched, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// A stub enola that only exits 0: the out dir already holds the snapshot.
+	binDir := t.TempDir()
+	bin := filepath.Join(binDir, "enola")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+"/usr/bin:/bin")
+
+	exec := NewCodeGraphExecutor(openCodeGraphStore(t.TempDir()))
+	res, err := exec.Execute(context.Background(), codegraphNode(`{"repo":"tibrezus/Harmostes","dir":"`+repoDir+`","out":"`+snapDir+`"}`), NodeEnv{
+		Workdir: workdir,
+		Attempt: "att-oos",
+		Inputs:  map[string]NodeOutputs{},
+	})
+	if err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if res.Status != StatusGreen {
+		t.Fatalf("status = %s: %s", res.Status, res.Feedback)
+	}
+	if res.Outputs["outOfSnapshot"] != "1" {
+		t.Errorf("outOfSnapshot = %v, want 1 (the dangling matched-route)", res.Outputs["outOfSnapshot"])
+	}
+	if !strings.Contains(res.Feedback, "1 out-of-snapshot edges skipped") {
+		t.Errorf("feedback must name the out-of-snapshot edges, got %q", res.Feedback)
+	}
 }
