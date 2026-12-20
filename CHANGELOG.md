@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.30](https://github.com/Harmostes/harmostes/compare/v1.12.29...v1.12.30) (2026-12-20)
+
+
+### Features
+
+* **ui:** Base Revision conflict contract + undo stack + revision revert ([#1113](https://github.com/Harmostes/harmostes/issues/1113), [#1114](https://github.com/Harmostes/harmostes/issues/1114)) ([#1125](https://github.com/Harmostes/harmostes/issues/1125)) ([d5c8dc1](https://github.com/Harmostes/harmostes/commit/d5c8dc10a5a034bddb8ea22aecccd0e2d9af7d3d))
+
 ## [1.12.29](https://github.com/Harmostes/harmostes/compare/v1.12.28...v1.12.29) (2026-12-20)
 
 
