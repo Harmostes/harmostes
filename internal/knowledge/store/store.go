@@ -1621,3 +1621,99 @@ func (s *ScopeStore) PruneRelations(ctx context.Context, kind string, keep map[s
 // RelationKey is the store's relation identity join key for keep-sets
 // (PruneRelations and its callers must derive it the same way).
 func RelationKey(from, to string) string { return from + "\x00" + to }
+
+// EntitiesWithAttribute returns every entity that carries a non-empty
+// value for the given attribute key, ordered by ID. A scope-wide
+// invariant read (the wiki importer's ghost pass and the validator's
+// store→snapshot direction), so it is NOT subject to the page-list cap.
+func (s *ScopeStore) EntitiesWithAttribute(ctx context.Context, key string) ([]model.Entity, error) {
+	if key == "" {
+		return nil, errors.New("knowledge/store: entities with attribute: key is required")
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, kind, name, description, attributes_json, created_at, updated_at
+		 FROM entities ORDER BY id`)
+	if err != nil {
+		return nil, fmt.Errorf("knowledge/store: entities with attribute %s: %w", key, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []model.Entity
+	for rows.Next() {
+		var e model.Entity
+		var attrs, created, updated string
+		if err := rows.Scan(&e.ID, &e.Kind, &e.Name, &e.Description, &attrs, &created, &updated); err != nil {
+			return nil, fmt.Errorf("knowledge/store: entities with attribute %s: %w", key, err)
+		}
+		m, err := unmarshalAttributes(attrs)
+		if err != nil {
+			return nil, fmt.Errorf("knowledge/store: entities with attribute %s: %w", key, err)
+		}
+		if m[key] == "" {
+			continue
+		}
+		e.Attributes = m
+		if e.CreatedAt, err = parseTime(created); err != nil {
+			return nil, fmt.Errorf("knowledge/store: entities with attribute %s: %w", key, err)
+		}
+		if e.UpdatedAt, err = parseTime(updated); err != nil {
+			return nil, fmt.Errorf("knowledge/store: entities with attribute %s: %w", key, err)
+		}
+		out = append(out, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("knowledge/store: entities with attribute %s: %w", key, err)
+	}
+	return out, nil
+}
+
+// DeleteEntity removes one entity row and everything the schema ties to
+// it: its relations and vectors cascade here (FK / explicit), its FTS
+// row goes with it. It REFUSES to delete an entity that facts still
+// reference — facts are never deleted (ADR-0028 §5.2); retract or
+// adjudicate them first, and the entity stays as the durable subject.
+// The deletion is an audited mutation (entity.delete under prov).
+func (s *ScopeStore) DeleteEntity(ctx context.Context, id string, prov model.Provenance) error {
+	if id == "" {
+		return errors.New("knowledge/store: delete entity: id is required")
+	}
+	if err := checkProvenance(prov); err != nil {
+		return err
+	}
+	n, err := s.countFacts(ctx, id)
+	if err != nil {
+		return fmt.Errorf("knowledge/store: delete entity %s: %w", id, err)
+	}
+	if n > 0 {
+		return fmt.Errorf("knowledge/store: delete entity %s: %d fact(s) reference it — facts are never deleted (ADR-0028 §5.2); the entity stays", id, n)
+	}
+	tx, err := s.beginWrite(ctx, "delete entity "+id)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM entities_fts WHERE entity_id = ?`, id); err != nil {
+		return fmt.Errorf("knowledge/store: delete entity %s fts: %w", id, err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM vectors WHERE ref_kind = 'entity.description' AND ref_id = ?`, id); err != nil {
+		return fmt.Errorf("knowledge/store: delete entity %s vectors: %w", id, err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM entities WHERE id = ?`, id); err != nil {
+		return fmt.Errorf("knowledge/store: delete entity %s: %w", id, err)
+	}
+	if err := logMutation(ctx, tx, "entity.delete", id, prov); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("knowledge/store: delete entity %s: %w", id, err)
+	}
+	return nil
+}
+
+// countFacts reports how many fact rows reference an entity as subject.
+func (s *ScopeStore) countFacts(ctx context.Context, id string) (int, error) {
+	var n int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM facts WHERE subject_id = ?`, id).Scan(&n); err != nil {
+		return 0, err
+	}
+	return n, nil
+}

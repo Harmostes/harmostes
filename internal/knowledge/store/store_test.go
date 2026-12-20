@@ -1011,3 +1011,88 @@ func mustUpsertRelation(t *testing.T, s *ScopeStore, from, to, kind string, prov
 		t.Fatalf("upsert relation %s->%s (%s): %v", from, to, kind, err)
 	}
 }
+
+// TestDeleteEntityRefusesFactBearingAndCleansTiers: an entity with facts
+// is never deleted (ADR-0028 §5.2) — the call refuses and the row stays;
+// a fact-less entity's delete takes its relations, FTS row, vectors and
+// audit row with it.
+func TestDeleteEntityRefusesFactBearingAndCleansTiers(t *testing.T) {
+	ctx := context.Background()
+	s := openTestScope(t)
+	seed := func(id string) {
+		if err := s.UpsertEntity(ctx, model.EntityWrite{
+			ID: id, Kind: "page", Name: id, Description: "ghost page",
+			Attributes: map[string]string{"ingested_repo": "acme/wiki"}, Provenance: testProv,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seed("wiki/Ghost")
+	seed("wiki/Kept")
+	if err := s.UpsertRelation(ctx, model.RelationWrite{
+		FromID: "wiki/Kept", ToID: "wiki/Ghost", Kind: "links", Provenance: testProv,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutVector(ctx, "entity.description", "wiki/Ghost", []float32{0.5, 0.5}, testProv); err != nil {
+		t.Fatal(err)
+	}
+
+	// Fact-less ghost: delete cleans every tier and logs entity.delete.
+	if err := s.DeleteEntity(ctx, "wiki/Ghost", testProv); err != nil {
+		t.Fatalf("delete ghost: %v", err)
+	}
+	if _, err := s.Entity(ctx, "wiki/Ghost"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("ghost entity still present: %v", err)
+	}
+	rows, err := s.EntitiesWithAttribute(ctx, "ingested_repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range rows {
+		if e.ID == "wiki/Ghost" {
+			t.Error("ghost still listed by EntitiesWithAttribute")
+		}
+	}
+	hits, err := s.SearchEntities(ctx, "ghost page", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range hits {
+		if h.ID == "wiki/Ghost" {
+			t.Error("ghost FTS row survived the delete")
+		}
+	}
+	muts, err := s.MutationsFor(ctx, testProv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sawDelete bool
+	for _, m := range muts {
+		if m.Kind == "entity.delete" && m.Ref == "wiki/Ghost" {
+			sawDelete = true
+		}
+	}
+	if !sawDelete {
+		t.Error("entity.delete audit row missing")
+	}
+
+	// Fact-bearing entity: refuse and keep the row.
+	if err := s.UpsertEntity(ctx, model.EntityWrite{
+		ID: "wiki/Ghost2", Kind: "page", Name: "Ghost2", Provenance: testProv,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddFact(ctx, model.FactWrite{
+		SubjectID: "wiki/Ghost2", Predicate: "p", Object: "o",
+		Origin: model.OriginWiki, Provenance: testProv,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteEntity(ctx, "wiki/Ghost2", testProv); err == nil {
+		t.Fatal("DeleteEntity deleted a fact-bearing entity — facts are never deleted")
+	}
+	if _, err := s.Entity(ctx, "wiki/Ghost2"); err != nil {
+		t.Errorf("fact-bearing entity gone after refused delete: %v", err)
+	}
+}

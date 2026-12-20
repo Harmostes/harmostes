@@ -162,18 +162,20 @@ func (e *WikiImportExecutor) Execute(ctx context.Context, node v1alpha1.NodeSpec
 	}
 
 	outputs := NodeOutputs{
-		"scope":      scopeName,
-		"repo":       repo,
-		"revision":   revision,
-		"inputSHA":   snap.ContentSHA,
-		"pages":      fmt.Sprintf("%d", stats.Pages),
-		"entities":   fmt.Sprintf("%d", stats.Entities),
-		"relations":  fmt.Sprintf("%d", stats.Relations),
-		"links":      fmt.Sprintf("%d", stats.Links),
-		"seeAlso":    fmt.Sprintf("%d", stats.SeeAlso),
-		"catalogues": fmt.Sprintf("%d", stats.Catalogues),
-		"deadLinks":  fmt.Sprintf("%d", stats.DeadLinks),
-		"pruned":     fmt.Sprintf("%d", stats.Pruned),
+		"scope":           scopeName,
+		"repo":            repo,
+		"revision":        revision,
+		"inputSHA":        snap.ContentSHA,
+		"pages":           fmt.Sprintf("%d", stats.Pages),
+		"entities":        fmt.Sprintf("%d", stats.Entities),
+		"relations":       fmt.Sprintf("%d", stats.Relations),
+		"links":           fmt.Sprintf("%d", stats.Links),
+		"seeAlso":         fmt.Sprintf("%d", stats.SeeAlso),
+		"catalogues":      fmt.Sprintf("%d", stats.Catalogues),
+		"deadLinks":       fmt.Sprintf("%d", stats.DeadLinks),
+		"pruned":          fmt.Sprintf("%d", stats.Pruned),
+		"removedEntities": fmt.Sprintf("%d", stats.RemovedEntities),
+		"staleEntities":   fmt.Sprintf("%d", stats.StaleEntities),
 	}
 	feedback := fmt.Sprintf("wiki-import: %s → %s (%d pages, %d relations; %d links, %d see-also, %d catalogues",
 		repo, scopeName, stats.Pages, stats.Relations, stats.Links, stats.SeeAlso, stats.Catalogues)
@@ -182,6 +184,12 @@ func (e *WikiImportExecutor) Execute(ctx context.Context, node v1alpha1.NodeSpec
 	}
 	if stats.Pruned > 0 {
 		feedback += fmt.Sprintf("; %d stale edges pruned", stats.Pruned)
+	}
+	if stats.RemovedEntities > 0 {
+		feedback += fmt.Sprintf("; %d ghost entities removed", stats.RemovedEntities)
+	}
+	if stats.StaleEntities > 0 {
+		feedback += fmt.Sprintf("; %d stale entities kept (facts reference them)", stats.StaleEntities)
 	}
 	feedback += ")"
 
@@ -313,8 +321,8 @@ func (e *StoreValidateExecutor) Execute(ctx context.Context, node v1alpha1.NodeS
 	var fb strings.Builder
 	fmt.Fprintf(&fb, "store-validate: %s (%s): %d pages, %d violation(s)", repo, scopeName, rep.Pages, len(rep.Violations))
 	if !green {
-		fmt.Fprintf(&fb, " — %d dead link(s), %d orphan(s), %d uncatalogued, %d store drift",
-			rep.DeadLinks, rep.Orphans, rep.Uncatalogued, rep.StoreDrift)
+		fmt.Fprintf(&fb, " — %d dead link(s), %d orphan(s), %d uncatalogued, %d store drift, %d stale entities",
+			rep.DeadLinks, rep.Orphans, rep.Uncatalogued, rep.StoreDrift, rep.StaleEntities)
 		limit := len(rep.Violations)
 		if limit > storeValidateFeedbackCap {
 			limit = storeValidateFeedbackCap
@@ -330,13 +338,14 @@ func (e *StoreValidateExecutor) Execute(ctx context.Context, node v1alpha1.NodeS
 	return NodeResult{
 		Status: status,
 		Outputs: NodeOutputs{
-			"scope":        scopeName,
-			"green":        green,
-			"violations":   fmt.Sprintf("%d", len(rep.Violations)),
-			"deadLinks":    fmt.Sprintf("%d", rep.DeadLinks),
-			"orphans":      fmt.Sprintf("%d", rep.Orphans),
-			"uncatalogued": fmt.Sprintf("%d", rep.Uncatalogued),
-			"storeDrift":   fmt.Sprintf("%d", rep.StoreDrift),
+			"scope":         scopeName,
+			"green":         green,
+			"violations":    fmt.Sprintf("%d", len(rep.Violations)),
+			"deadLinks":     fmt.Sprintf("%d", rep.DeadLinks),
+			"orphans":       fmt.Sprintf("%d", rep.Orphans),
+			"uncatalogued":  fmt.Sprintf("%d", rep.Uncatalogued),
+			"storeDrift":    fmt.Sprintf("%d", rep.StoreDrift),
+			"staleEntities": fmt.Sprintf("%d", rep.StaleEntities),
 		},
 		Feedback: fb.String(),
 	}, nil

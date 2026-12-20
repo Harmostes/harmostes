@@ -2,6 +2,7 @@ package wiki
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -602,5 +603,130 @@ func TestParseDottedPageNames(t *testing.T) {
 	}
 	if len(snap.DeadLinks()) != 0 {
 		t.Errorf("dead links = %+v, want none", snap.DeadLinks())
+	}
+}
+
+// TestImportPrunesGhostEntities: a page deleted or renamed out of the
+// wiki must leave the scope on re-import — the same replace contract as
+// edges (fleet review round 1, blocking: entities were upsert-once, so
+// ghosts accumulated forever and the gate was blind to them).
+func TestImportPrunesGhostEntities(t *testing.T) {
+	dir := writeFiles(t, map[string]string{
+		"Home.md": "# Home\n\n- [A](./A)\n- [B](./B)\n",
+		"A.md":    "# A\n\nhi\n",
+		"B.md":    "# B\n\nBack to [A](./A).\n",
+	})
+	snap, err := Parse(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, _ := openWikiScope(t, "acme/wiki")
+	ctx := context.Background()
+	if _, err := Import(ctx, st, snap, testProv(), "acme/wiki"); err != nil {
+		t.Fatal(err)
+	}
+	// Delete B.md from the wiki and drop the link to it.
+	if err := os.Remove(filepath.Join(dir, "B.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Home.md"), []byte("# Home\n\n- [A](./A)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	snap2, err := Parse(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stats, err := Import(ctx, st, snap2, testProv(), "acme/wiki")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.RemovedEntities != 1 {
+		t.Errorf("removed entities = %d, want 1 (wiki/B ghost)", stats.RemovedEntities)
+	}
+	if _, err := st.Entity(ctx, "wiki/B"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("ghost entity wiki/B still present (err=%v)", err)
+	}
+	// The FTS row must go with the entity (a stale lexical hit would be
+	// a ghost the search tier still serves).
+	hits, err := st.SearchEntities(ctx, "Back to", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range hits {
+		if h.ID == "wiki/B" {
+			t.Errorf("ghost leaked through FTS search: %+v", h)
+		}
+	}
+	rep, err := Validate(ctx, st, snap2, "acme/wiki")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rep.Green() {
+		t.Errorf("re-import after page deletion not green: %v", rep.Violations)
+	}
+}
+
+// TestValidateStaleEntityAndFactBearingGhost: a fact-bearing ghost is
+// never deleted (facts are never deleted, ADR-0028 §5.2) — it stays in
+// the scope and the gate reports it as stale-entity; the validator also
+// catches store-only ghosts nobody pruned.
+func TestValidateStaleEntityAndFactBearingGhost(t *testing.T) {
+	dir := writeFiles(t, map[string]string{
+		"Home.md": "# Home\n\n- [A](./A)\n- [B](./B)\n",
+		"A.md":    "# A\n\nhi\n",
+		"B.md":    "# B\n\nBack to [A](./A).\n",
+	})
+	snap, err := Parse(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, _ := openWikiScope(t, "acme/wiki")
+	ctx := context.Background()
+	if _, err := Import(ctx, st, snap, testProv(), "acme/wiki"); err != nil {
+		t.Fatal(err)
+	}
+	// A fact references wiki/B.
+	if _, err := st.AddFact(ctx, model.FactWrite{
+		SubjectID: "wiki/B", Predicate: "note", Object: "enriched claim",
+		Origin: model.OriginEnriched, Provenance: testProv(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Delete B.md from the wiki and the link to it.
+	if err := os.Remove(filepath.Join(dir, "B.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Home.md"), []byte("# Home\n\n- [A](./A)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	snap2, err := Parse(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stats, err := Import(ctx, st, snap2, testProv(), "acme/wiki")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.StaleEntities != 1 || stats.RemovedEntities != 0 {
+		t.Errorf("stale=%d removed=%d, want 1/0 (the fact-bearing ghost must stay)", stats.StaleEntities, stats.RemovedEntities)
+	}
+	if _, err := st.Entity(ctx, "wiki/B"); err != nil {
+		t.Errorf("fact-bearing ghost was deleted: %v (facts are never deleted)", err)
+	}
+	rep, err := Validate(ctx, st, snap2, "acme/wiki")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.StaleEntities != 1 {
+		t.Errorf("stale entities = %d, want 1", rep.StaleEntities)
+	}
+	found := false
+	for _, v := range rep.Violations {
+		if v.Kind == ViolationStaleEntity {
+			found = true
+		}
+	}
+	if !found || rep.Green() {
+		t.Errorf("stale-entity violation missing or gate green: %v", rep.Violations)
 	}
 }

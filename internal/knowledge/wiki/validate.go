@@ -37,6 +37,11 @@ const (
 	// ViolationStoreDrift: the store's structural edges for a page differ
 	// from the snapshot's (a missing or stale relation row).
 	ViolationStoreDrift = "store-drift"
+	// ViolationStaleEntity: a wiki entity exists in the scope that no
+	// snapshot page accounts for — a deleted or renamed page's ghost
+	// (kept only when facts still reference it; the importer prunes
+	// fact-less ghosts on re-import).
+	ViolationStaleEntity = "stale-entity"
 )
 
 // Violation is one finding. Deterministic and ordered (by page, then kind,
@@ -60,12 +65,13 @@ func (v Violation) String() string {
 // Report is the validation's outcome: the violation list plus the counts
 // the gate surfaces as node outputs.
 type Report struct {
-	Pages        int
-	DeadLinks    int
-	Orphans      int
-	Uncatalogued int
-	StoreDrift   int
-	Violations   []Violation
+	Pages         int
+	DeadLinks     int
+	Orphans       int
+	Uncatalogued  int
+	StoreDrift    int
+	StaleEntities int
+	Violations    []Violation
 }
 
 // Green reports whether the graph passed: zero violations.
@@ -221,6 +227,26 @@ func Validate(ctx context.Context, st *store.ScopeStore, snap *Snapshot, repo st
 				})
 			}
 		}
+	}
+
+	// Store→snapshot direction: a wiki entity in the scope that no
+	// snapshot page accounts for is a ghost — a deleted or renamed page
+	// that did not leave the graph (the importer prunes fact-less ghosts;
+	// a fact-bearing one stays and is reported here, because facts are
+	// never deleted — ADR-0028 §5.2).
+	scopeEntities, err := st.EntitiesWithAttribute(ctx, AttrIngestedRepo)
+	if err != nil {
+		return Report{}, fmt.Errorf("wiki: validate entity inventory: %w", err)
+	}
+	for _, e := range scopeEntities {
+		if _, ok := snap.Page(e.ID); ok {
+			continue
+		}
+		rep.StaleEntities++
+		rep.Violations = append(rep.Violations, Violation{
+			Kind: ViolationStaleEntity, PageID: e.ID,
+			Detail: fmt.Sprintf("in the scope (path %q) but not in the snapshot — a deleted/renamed page's ghost (fact-bearing ghosts cannot be pruned; retract their facts)", e.Attributes[AttrPath]),
+		})
 	}
 
 	sort.SliceStable(rep.Violations, func(i, j int) bool {

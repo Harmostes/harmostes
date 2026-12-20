@@ -56,14 +56,24 @@ type Stats struct {
 	Catalogues int
 	DeadLinks  int
 	Pruned     int
+	// RemovedEntities counts ghost page entities (pages deleted or renamed
+	// out of the wiki) pruned from the scope. StaleEntities counts the
+	// ghosts KEPT because facts still reference them — facts are never
+	// deleted (ADR-0028 §5.2); the gate surfaces those.
+	RemovedEntities int
+	StaleEntities   int
 }
 
 // Import writes one wiki snapshot into its repo's scope store:
 // page → entity (frontmatter → attributes), resolved link → relation
 // (body links `links`, See-Also `see-also`, catalog entries
-// `catalogues`), and the structural edge kinds are REPLACED — a snapshot
-// that dropped a link must drop the edge, so edges not in the snapshot
-// are pruned. Dead links never become edges (the store enforces both
+// `catalogues`), and the structural graph is REPLACED — a snapshot that
+// dropped a link must drop the edge, and a deleted or renamed page must
+// leave the scope: edges not in the snapshot are pruned, and ghost page
+// entities (carrying this identity, in the scope, not in the snapshot)
+// are deleted — except those facts still reference: facts are never
+// deleted (ADR-0028 §5.2), so a fact-bearing ghost stays and the gate
+// reports it. Dead links never become edges (the store enforces both
 // endpoints); they are surfaced as DeadLinks and reported by Validate.
 //
 // prov carries the CALLING node's identity — Attempt and Node are
@@ -180,6 +190,38 @@ func Import(ctx context.Context, st *store.ScopeStore, snap *Snapshot, prov mode
 			return stats, fmt.Errorf("wiki: prune %s relations: %w", k, err)
 		}
 		stats.Pruned += n
+	}
+
+	// Pass 4 — the same replace contract for ENTITIES: a page deleted or
+	// renamed out of the wiki must leave the scope, or it stays queryable
+	// forever as a ghost (FTS, vectors, kind counts all inflated). A ghost
+	// whose facts still reference it is NOT deleted — facts are never
+	// deleted (ADR-0028 §5.2); it stays and the gate reports the stale
+	// entity.
+	present := make(map[string]bool, len(snap.Pages))
+	for i := range snap.Pages {
+		present[snap.Pages[i].ID] = true
+	}
+	scopeEntities, err := st.EntitiesWithAttribute(ctx, AttrIngestedRepo)
+	if err != nil {
+		return stats, fmt.Errorf("wiki: ghost entity pass: %w", err)
+	}
+	for _, e := range scopeEntities {
+		if present[e.ID] {
+			continue
+		}
+		facts, err := st.FactsFor(ctx, e.ID)
+		if err != nil {
+			return stats, fmt.Errorf("wiki: ghost entity %s facts: %w", e.ID, err)
+		}
+		if len(facts) > 0 {
+			stats.StaleEntities++
+			continue
+		}
+		if err := st.DeleteEntity(ctx, e.ID, prov); err != nil {
+			return stats, fmt.Errorf("wiki: prune ghost entity %s: %w", e.ID, err)
+		}
+		stats.RemovedEntities++
 	}
 	return stats, nil
 }
