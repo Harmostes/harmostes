@@ -13,6 +13,8 @@ import (
 
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"sigs.k8s.io/yaml"
+
+	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
 )
 
 func TestRegisteredTypesAreCRDEnumValues(t *testing.T) {
@@ -64,4 +66,56 @@ func crdEnumTypes() ([]string, error) {
 		return out, nil
 	}
 	return nil, os.ErrNotExist
+}
+
+// TestObjectiveKindsAreAttemptCRDEnumValues guards the OTHER enum: the
+// Attempt CRD's spec.objective.kind must list every ObjectiveKind*
+// constant. KS-6 added code-graph to GraphObjectiveKinds and the Go consts
+// but not to this enum — the kind derivation then produced "code-graph"
+// and the API server rejected every attempt (discovered live on the first
+// code-graph instance in the dev cluster). Both directions are checked:
+// an enum-only value is a dead value, a constant-only value rejects
+// attempts.
+func TestObjectiveKindsAreAttemptCRDEnumValues(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "chart", "crds", "attempts.harmostes.dev.yaml"))
+	if err != nil {
+		t.Fatalf("read attempt CRD: %v", err)
+	}
+	var crd apiextensionsv1.CustomResourceDefinition
+	if err := yaml.UnmarshalStrict(raw, &crd); err != nil {
+		t.Fatalf("decode attempt CRD: %v", err)
+	}
+	var enum []string
+	for _, v := range crd.Spec.Versions {
+		if v.Name != "v1alpha1" {
+			continue
+		}
+		kind := v.Schema.OpenAPIV3Schema.Properties["spec"].Properties["objective"].Properties["kind"]
+		for _, e := range kind.Enum {
+			var s string
+			if err := json.Unmarshal(e.Raw, &s); err != nil {
+				t.Fatalf("enum value: %v", err)
+			}
+			enum = append(enum, s)
+		}
+	}
+	if len(enum) == 0 {
+		t.Fatal("attempt CRD has no spec.objective.kind enum — the guard guards nothing")
+	}
+	legal := map[string]bool{}
+	for _, v := range enum {
+		legal[v] = true
+	}
+	want := map[string]bool{}
+	for _, v := range v1alpha1.ObjectiveKindValues {
+		want[v] = true
+		if !legal[v] {
+			t.Errorf("Objective Kind %q is missing from the Attempt CRD enum — the API server rejects every attempt that derives it", v)
+		}
+	}
+	for _, v := range enum {
+		if !want[v] {
+			t.Errorf("Attempt CRD enum lists %q but no ObjectiveKind* constant declares it — dead enum value", v)
+		}
+	}
 }

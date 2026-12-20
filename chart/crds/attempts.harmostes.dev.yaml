@@ -58,7 +58,7 @@ spec:
                   properties:
                     kind:
                       type: string
-                      enum: [documentation-sync, pr-review, fork-sync, deployment-change]
+                      enum: [documentation-sync, pr-review, fork-sync, deployment-change, code-graph, wiki-maintenance]
                     primarySubject:
                       type: object
                       required: [binding, object]

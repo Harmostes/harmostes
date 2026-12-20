@@ -57,6 +57,21 @@ const (
 	ObjectiveKindWikiMaintenance = "wiki-maintenance"
 )
 
+// ObjectiveKindValues is the canonical Objective Kind list — the source of
+// truth the Attempt CRD's spec.objective.kind enum is compared against
+// (internal/graph/crd_enum_test.go). A constant added here without the CRD
+// enum rejects every attempt that derives the kind: KS-6 added code-graph
+// and GraphObjectiveKinds while the Attempt CRD enum kept four values, so
+// the first real code-graph instance could not mint an attempt at all.
+var ObjectiveKindValues = []string{
+	ObjectiveKindDocumentationSync,
+	ObjectiveKindPRReview,
+	ObjectiveKindForkSync,
+	ObjectiveKindDeploymentChange,
+	ObjectiveKindCodeGraph,
+	ObjectiveKindWikiMaintenance,
+}
+
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:shortName=attempt
