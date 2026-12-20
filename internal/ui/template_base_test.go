@@ -35,16 +35,6 @@ spec:
     label: needs-review
 `
 
-const spliceBaseFile = `# The PR review template — this file is the template's home.
-apiVersion: harmostes.dev/v1alpha1
-kind: WorkflowTemplate
-metadata:
-  name: pr-review
-spec:
-  description: PR review
-  agent:
-    model: mistral-small-latest
-`
 
 // spliceDocSpec parses a template document's spec through the typed shape.
 func spliceDocSpec(t *testing.T, doc string) (v1alpha1.WorkflowTemplateSpec, string) {
