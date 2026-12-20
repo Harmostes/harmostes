@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.26](https://github.com/Harmostes/harmostes/compare/v1.12.25...v1.12.26) (2026-12-20)
+
+
+### Features
+
+* **ui:** template provenance classes + cluster-native save route ([#1111](https://github.com/Harmostes/harmostes/issues/1111)) ([#1115](https://github.com/Harmostes/harmostes/issues/1115)) ([66f9e6d](https://github.com/Harmostes/harmostes/commit/66f9e6d99622a1e3337fddc21d1f395b6ae946ee))
+
 ## [1.12.25](https://github.com/Harmostes/harmostes/compare/v1.12.24...v1.12.25) (2026-12-20)
 
 
