@@ -123,7 +123,7 @@ func Import(ctx context.Context, st *store.ScopeStore, snap *Snapshot, prov mode
 	// cluster-matched_routes) whose target is OUTSIDE it dangles the
 	// relations FK — in single-repo mode (the normal code-graph case, a
 	// cluster link's peer repo is not in the snapshot) that is expected,
-	// so the edge is SKIPPED and surfaced in SkippedNoTarget, never
+	// so the edge is SKIPPED and surfaced in SkippedOutOfSnapshot, never
 	// allowed to fail the import (ApplyBatch would roll every entity
 	// back over one cross-repo id).
 	present := make(map[string]bool, len(snap.Facts))
