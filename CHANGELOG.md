@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.27](https://github.com/Harmostes/harmostes/compare/v1.12.26...v1.12.27) (2026-12-20)
+
+
+### Features
+
+* wiki-import + store-validate node types (KS item 10) ([#1116](https://github.com/Harmostes/harmostes/issues/1116)) ([1554c6f](https://github.com/Harmostes/harmostes/commit/1554c6f638abc29137102afdbd360a268ea4e4f1))
+
 ## [1.12.26](https://github.com/Harmostes/harmostes/compare/v1.12.25...v1.12.26) (2026-12-20)
 
 
