@@ -271,5 +271,9 @@ func NewDefaultRegistry(deps Dependencies) *Registry {
 	// knowledge nodes; also refuses loudly when the vendored enola binary
 	// is absent (non-worker image).
 	r.Register(NewCodeGraphExecutor(deps.KnowledgeStores))
+	// Wiki-maintenance node types (KS item 10, ADR-0028 §3) — nil-safe like
+	// the code-graph executor.
+	r.Register(NewWikiImportExecutor(deps.KnowledgeStores))
+	r.Register(NewStoreValidateExecutor(deps.KnowledgeStores))
 	return r
 }

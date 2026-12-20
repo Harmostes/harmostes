@@ -3,24 +3,12 @@ package codegraph
 import (
 	"context"
 	"fmt"
-	"regexp"
-	"strings"
 	"time"
 
 	"github.com/Harmostes/harmostes/internal/knowledge/model"
+	"github.com/Harmostes/harmostes/internal/knowledge/scope"
 	"github.com/Harmostes/harmostes/internal/knowledge/store"
 )
-
-// scopeNameRX mirrors the store's grammar (store.go): one SQLite file per
-// scope, so the name must be a safe filename component. Keep the two in
-// agreement — the store validates again at Open (defense in depth, not
-// drift: this copy exists so ScopeFor can TRUNCATE within the grammar
-// deterministically instead of letting Open reject a generated name).
-var scopeNameRX = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
-
-// maxScopeLen is the store grammar's total length budget (63 chars: the
-// leading letter + 62).
-const maxScopeLen = 63
 
 // ScopeFor derives the store scope for one snapshot: "codegraph-" + the
 // repo's slug + "-" + the first 12 hex of the source SHA. Deterministic and
@@ -30,15 +18,18 @@ const maxScopeLen = 63
 // separates snapshots of the same repo). Collisions remain possible in
 // theory (two 40-hex SHAs sharing a 12-hex prefix of one repo); the receipt
 // stamped on every row makes any such join visible instead of silent.
+//
+// The folding itself lives in internal/knowledge/scope (one identity
+// grammar, every Knowledge Scope consumer delegates to it).
 func ScopeFor(repo, sha string) string {
-	slug := repoSlug(repo)
-	short := shaShort(sha)
+	slug := scope.Slug(repo)
+	short := scope.ShortSHA(sha)
 	name := "codegraph-" + slug + "-" + short
-	if len(name) > maxScopeLen {
-		keep := maxScopeLen - len("codegraph--"+short)
+	if len(name) > scope.MaxLen {
+		keep := scope.MaxLen - len("codegraph--"+short)
 		name = "codegraph-" + slug[:keep] + "-" + short
 	}
-	if !scopeNameRX.MatchString(name) {
+	if !scope.Valid(name) {
 		// Unreachable by construction (slug folding produces only [a-z0-9-]);
 		// guarded so a grammar change upstream fails HERE, loudly.
 		panic(fmt.Sprintf("codegraph: generated scope %q violates the store scope grammar", name))
@@ -46,56 +37,17 @@ func ScopeFor(repo, sha string) string {
 	return name
 }
 
-// SlugFor is the repo's scope-slug folding (lowercase, non-[a-z0-9] →
-// '-', truncated to the scope grammar) — exported so the READ side
+// SlugFor is the repo's scope-slug folding — exported so the READ side
 // (ops.GraphQuery's available-revisions listing) derives the same prefix
 // the WRITE side (ScopeFor) does. One folding, both directions.
-func SlugFor(repo string) string { return repoSlug(repo) }
+func SlugFor(repo string) string { return scope.Slug(repo) }
 
-func repoSlug(repo string) string {
-	s := strings.ToLower(repo)
-	s = strings.Map(func(r rune) rune {
-		switch {
-		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
-			return r
-		default:
-			return '-'
-		}
-	}, s)
-	s = strings.Trim(s, "-")
-	if s == "" {
-		return "repo"
-	}
-	// No double hyphens: the grammar allows them, but compactness keeps
-	// more of the slug inside the 63-char budget.
-	return strings.Join(strings.FieldsFunc(s, func(r rune) bool { return r == '-' }), "-")
-}
-
-// ShortSHA is the revision identity: hex chars only, truncated to 12 —
-// the scope key's suffix. Exported so the READ side (ops.GraphQuery's
-// pin normalization) folds a caller pin EXACTLY as the write side folds
-// the receipt's commit; two identity functions is how scopes stop
-// matching. Garbage folds to "nosha" here — callers that validate pins
-// must reject before calling (the executor refuses commitless receipts,
-// the query layer refuses sub-7 pins).
-func ShortSHA(sha string) string { return shaShort(sha) }
-
-func shaShort(sha string) string {
-	s := strings.ToLower(sha)
-	s = strings.Map(func(r rune) rune {
-		if (r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') {
-			return r
-		}
-		return -1
-	}, s)
-	if len(s) > 12 {
-		s = s[:12]
-	}
-	if s == "" {
-		s = "nosha"
-	}
-	return s
-}
+// ShortSHA is the revision identity — exported so the READ side
+// (ops.GraphQuery's pin normalization) folds a caller pin EXACTLY as the
+// write side folds the receipt's commit. Garbage folds to "nosha" here —
+// callers that validate pins must reject before calling (the executor
+// refuses commitless receipts, the query layer refuses sub-7 pins).
+func ShortSHA(sha string) string { return scope.ShortSHA(sha) }
 
 // Stats is the import's surfacing: what landed, and what the contract says
 // to surface rather than reject (quality.parse_errors; relations whose

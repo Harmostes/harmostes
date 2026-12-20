@@ -469,7 +469,8 @@ func TestNewDefaultRegistryIncludesDaprTypes(t *testing.T) {
 
 	expected := []string{
 		"agent", "branch", "codegraph", "dapr-publish", "dapr-state-get", "dapr-state-set",
-		"flux-reconcile", "gate", "knowledge-read", "knowledge-write", "plugin", "vela-app",
+		"flux-reconcile", "gate", "knowledge-read", "knowledge-write", "plugin",
+		"store-validate", "vela-app", "wiki-import",
 	}
 	got := r.Types()
 	if len(got) != len(expected) {

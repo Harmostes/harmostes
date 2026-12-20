@@ -1520,3 +1520,200 @@ func (s *ScopeStore) RelationsByKind(ctx context.Context, kind string, limit int
 	}
 	return out, nil
 }
+
+// EntityAttributeValues returns the distinct, non-empty values of one
+// entity attribute across the scope, sorted. The importer identity guard
+// reads it: a scope whose entities carry a foreign `ingested_repo` was
+// folded from another repo's slug (slug folds collide) — the importer
+// must refuse to merge two repos' graphs, and the store answers WITHOUT
+// the list cap (this is a scope-wide invariant check, not a page read).
+func (s *ScopeStore) EntityAttributeValues(ctx context.Context, key string) ([]string, error) {
+	if key == "" {
+		return nil, errors.New("knowledge/store: entity attribute values: key is required")
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT attributes_json FROM entities`)
+	if err != nil {
+		return nil, fmt.Errorf("knowledge/store: entity attribute values %s: %w", key, err)
+	}
+	defer func() { _ = rows.Close() }()
+	seen := map[string]bool{}
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return nil, fmt.Errorf("knowledge/store: entity attribute values %s: %w", key, err)
+		}
+		attrs, err := unmarshalAttributes(raw)
+		if err != nil {
+			return nil, fmt.Errorf("knowledge/store: entity attribute values %s: %w", key, err)
+		}
+		if v := attrs[key]; v != "" {
+			seen[v] = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("knowledge/store: entity attribute values %s: %w", key, err)
+	}
+	out := make([]string, 0, len(seen))
+	for v := range seen {
+		out = append(out, v)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// PruneRelations deletes every relation of kind whose (from,to) is not in
+// keep — the deterministic structural re-import path (wiki, ADR-0028 §3):
+// the snapshot IS the edge set for its kinds, so re-import replaces
+// instead of appending. keep is keyed by RelationKey(from, to). Each
+// deleted row is logged in the audit chain (relation.prune) under prov,
+// exactly like an upsert. Returns the number of deleted rows.
+func (s *ScopeStore) PruneRelations(ctx context.Context, kind string, keep map[string]bool, prov model.Provenance) (int, error) {
+	if kind == "" {
+		return 0, errors.New("knowledge/store: pruned relation kind is required")
+	}
+	if err := checkProvenance(prov); err != nil {
+		return 0, err
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT from_id, to_id FROM relations WHERE kind = ? ORDER BY from_id, to_id`, kind)
+	if err != nil {
+		return 0, fmt.Errorf("knowledge/store: prune relations %s: %w", kind, err)
+	}
+	var stale [][2]string
+	for rows.Next() {
+		var from, to string
+		if err := rows.Scan(&from, &to); err != nil {
+			_ = rows.Close()
+			return 0, fmt.Errorf("knowledge/store: prune relations %s: %w", kind, err)
+		}
+		if !keep[RelationKey(from, to)] {
+			stale = append(stale, [2]string{from, to})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return 0, fmt.Errorf("knowledge/store: prune relations %s: %w", kind, err)
+	}
+	_ = rows.Close()
+	deleted := 0
+	for _, st := range stale {
+		tx, err := s.beginWrite(ctx, fmt.Sprintf("prune relation %s->%s %s", st[0], st[1], kind))
+		if err != nil {
+			return deleted, err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`DELETE FROM relations WHERE from_id = ? AND to_id = ? AND kind = ?`, st[0], st[1], kind); err != nil {
+			_ = tx.Rollback()
+			return deleted, fmt.Errorf("knowledge/store: prune relation %s->%s %s: %w", st[0], st[1], kind, err)
+		}
+		if err := logMutation(ctx, tx, "relation.prune", st[0]+"->"+st[1]+":"+kind, prov); err != nil {
+			_ = tx.Rollback()
+			return deleted, err
+		}
+		if err := tx.Commit(); err != nil {
+			return deleted, fmt.Errorf("knowledge/store: prune relation %s->%s %s: %w", st[0], st[1], kind, err)
+		}
+		deleted++
+	}
+	return deleted, nil
+}
+
+// RelationKey is the store's relation identity join key for keep-sets
+// (PruneRelations and its callers must derive it the same way).
+func RelationKey(from, to string) string { return from + "\x00" + to }
+
+// EntitiesWithAttribute returns every entity that carries a non-empty
+// value for the given attribute key, ordered by ID. A scope-wide
+// invariant read (the wiki importer's ghost pass and the validator's
+// store→snapshot direction), so it is NOT subject to the page-list cap.
+func (s *ScopeStore) EntitiesWithAttribute(ctx context.Context, key string) ([]model.Entity, error) {
+	if key == "" {
+		return nil, errors.New("knowledge/store: entities with attribute: key is required")
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, kind, name, description, attributes_json, created_at, updated_at
+		 FROM entities ORDER BY id`)
+	if err != nil {
+		return nil, fmt.Errorf("knowledge/store: entities with attribute %s: %w", key, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []model.Entity
+	for rows.Next() {
+		var e model.Entity
+		var attrs, created, updated string
+		if err := rows.Scan(&e.ID, &e.Kind, &e.Name, &e.Description, &attrs, &created, &updated); err != nil {
+			return nil, fmt.Errorf("knowledge/store: entities with attribute %s: %w", key, err)
+		}
+		m, err := unmarshalAttributes(attrs)
+		if err != nil {
+			return nil, fmt.Errorf("knowledge/store: entities with attribute %s: %w", key, err)
+		}
+		if m[key] == "" {
+			continue
+		}
+		e.Attributes = m
+		if e.CreatedAt, err = parseTime(created); err != nil {
+			return nil, fmt.Errorf("knowledge/store: entities with attribute %s: %w", key, err)
+		}
+		if e.UpdatedAt, err = parseTime(updated); err != nil {
+			return nil, fmt.Errorf("knowledge/store: entities with attribute %s: %w", key, err)
+		}
+		out = append(out, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("knowledge/store: entities with attribute %s: %w", key, err)
+	}
+	return out, nil
+}
+
+// DeleteEntity removes one entity row and everything the schema ties to
+// it: its relations and vectors cascade here (FK / explicit), its FTS
+// row goes with it. It REFUSES to delete an entity that facts still
+// reference — facts are never deleted (ADR-0028 §5.2); retract or
+// adjudicate them first, and the entity stays as the durable subject.
+// The deletion is an audited mutation (entity.delete under prov).
+func (s *ScopeStore) DeleteEntity(ctx context.Context, id string, prov model.Provenance) error {
+	if id == "" {
+		return errors.New("knowledge/store: delete entity: id is required")
+	}
+	if err := checkProvenance(prov); err != nil {
+		return err
+	}
+	n, err := s.countFacts(ctx, id)
+	if err != nil {
+		return fmt.Errorf("knowledge/store: delete entity %s: %w", id, err)
+	}
+	if n > 0 {
+		return fmt.Errorf("knowledge/store: delete entity %s: %d fact(s) reference it — facts are never deleted (ADR-0028 §5.2); the entity stays", id, n)
+	}
+	tx, err := s.beginWrite(ctx, "delete entity "+id)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM entities_fts WHERE entity_id = ?`, id); err != nil {
+		return fmt.Errorf("knowledge/store: delete entity %s fts: %w", id, err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM vectors WHERE ref_kind = 'entity.description' AND ref_id = ?`, id); err != nil {
+		return fmt.Errorf("knowledge/store: delete entity %s vectors: %w", id, err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM entities WHERE id = ?`, id); err != nil {
+		return fmt.Errorf("knowledge/store: delete entity %s: %w", id, err)
+	}
+	if err := logMutation(ctx, tx, "entity.delete", id, prov); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("knowledge/store: delete entity %s: %w", id, err)
+	}
+	return nil
+}
+
+// countFacts reports how many fact rows reference an entity as subject.
+func (s *ScopeStore) countFacts(ctx context.Context, id string) (int, error) {
+	var n int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM facts WHERE subject_id = ?`, id).Scan(&n); err != nil {
+		return 0, err
+	}
+	return n, nil
+}

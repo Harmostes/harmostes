@@ -50,6 +50,11 @@ const (
 	// revision-scoped — re-pushing the same SHA resolves the SAME attempt
 	// (idempotent), a new SHA supersedes the prior one.
 	ObjectiveKindCodeGraph = "code-graph"
+	// ObjectiveKindWikiMaintenance is the wiki ingestion & maintenance run
+	// (KS item 10, ADR-0028 §3): the human wiki layer imported into the
+	// Knowledge Store and its graph validated. Repo-scoped (one scope per
+	// wiki repo); re-imports supersede nothing — the snapshot replaces.
+	ObjectiveKindWikiMaintenance = "wiki-maintenance"
 )
 
 // +kubebuilder:object:root=true

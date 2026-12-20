@@ -122,6 +122,8 @@ func DesiredOutcome(kind string) string {
 		return "cluster reaches the declared desired state"
 	case v1alpha1.ObjectiveKindCodeGraph:
 		return "code graph of the watched source imported at the exact SHA"
+	case v1alpha1.ObjectiveKindWikiMaintenance:
+		return "wiki pages imported into the store and the graph validated"
 	default:
 		return "objective achieved"
 	}
