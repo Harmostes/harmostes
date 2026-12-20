@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.12.29](https://github.com/Harmostes/harmostes/compare/v1.12.28...v1.12.29) (2026-12-20)
+
+
+### Bug Fixes
+
+* **codegraph:** --out is a cluster-mode flag — single-repo runs omit it ([#1123](https://github.com/Harmostes/harmostes/issues/1123)) ([a24698a](https://github.com/Harmostes/harmostes/commit/a24698a52beb4b4cd1c3636ea267d6412d744271))
+* the Attempt CRD enum gains code-graph + wiki-maintenance (and a drift guard) ([#1120](https://github.com/Harmostes/harmostes/issues/1120)) ([76e01fe](https://github.com/Harmostes/harmostes/commit/76e01fe73e2d3437d6b78ec0bf3bf63b6d4a9b3d))
+
 ## [1.12.28](https://github.com/Harmostes/harmostes/compare/v1.12.27...v1.12.28) (2026-12-20)
 
 
