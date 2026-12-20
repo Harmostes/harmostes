@@ -488,8 +488,11 @@ func TestImportSkipsDanglingEdges(t *testing.T) {
 	if stats.Entities != 2 {
 		t.Errorf("entities = %d, want 2 (both facts landed)", stats.Entities)
 	}
-	if stats.SkippedNoTarget != 2 {
-		t.Errorf("skipped = %d, want 2 (the dangling matched-route + the dangling relation)", stats.SkippedNoTarget)
+	if stats.SkippedNoTarget != 0 {
+		t.Errorf("skipped-no-target = %d, want 0 (the dangling edges carry ids; none is a format gap)", stats.SkippedNoTarget)
+	}
+	if stats.SkippedOutOfSnapshot != 2 {
+		t.Errorf("skipped-out-of-snapshot = %d, want 2 (the dangling matched-route + the dangling relation)", stats.SkippedOutOfSnapshot)
 	}
 	if stats.Relations != 1 {
 		t.Errorf("relations = %d, want 1 (the in-snapshot edge only)", stats.Relations)

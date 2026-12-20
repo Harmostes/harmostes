@@ -54,11 +54,21 @@ func ShortSHA(sha string) string { return scope.ShortSHA(sha) }
 // wire record predates target_id emission — the EDGE is lost, the entities
 // are not, and the count makes the loss visible instead of silent).
 type Stats struct {
-	Entities        int
-	Relations       int
-	MatchedRoutes   int
+	Entities      int
+	Relations     int
+	MatchedRoutes int
+	// SkippedNoTarget counts edges whose wire record carries no target_id
+	// at all — the pre-id-emission FORMAT gap (the edge is lost, the
+	// entities are not).
 	SkippedNoTarget int
-	ParseErrors     int
+	// SkippedOutOfSnapshot counts edges whose target_id names an entity
+	// OUTSIDE this snapshot — the SCOPE gap (a cluster-mode cross-repo
+	// matched-route, or a relation into a repo this single-repo snapshot
+	// does not index). Distinct from the format gap: the id is valid, the
+	// peer is simply not here. Surfaced separately so an operator can tell
+	// "old wire format" from "cluster edge dropped by single-repo mode".
+	SkippedOutOfSnapshot int
+	ParseErrors          int
 }
 
 // Import writes one snapshot into one scope store: entities from facts
@@ -172,8 +182,12 @@ func Import(ctx context.Context, st *store.ScopeStore, snap *Snapshot, prov mode
 			id = FactID(f.Repo, f.Kind, f.Name, identityFile(f.Repo, f.File, f.RepoPrefixed))
 		}
 		for _, rel := range f.Relations {
-			if rel.TargetID == "" || !present[rel.TargetID] {
+			if rel.TargetID == "" {
 				stats.SkippedNoTarget++
+				continue
+			}
+			if !present[rel.TargetID] {
+				stats.SkippedOutOfSnapshot++
 				continue
 			}
 			relAttrs := map[string]string{"snapshot_id": snap.Receipt.SnapshotID}
@@ -191,8 +205,12 @@ func Import(ctx context.Context, st *store.ScopeStore, snap *Snapshot, prov mode
 		}
 
 		for _, mr := range matchedRoutesOf(*f) {
-			if mr.ID == "" || !present[mr.ID] {
+			if mr.ID == "" {
 				stats.SkippedNoTarget++
+				continue
+			}
+			if !present[mr.ID] {
+				stats.SkippedOutOfSnapshot++
 				continue
 			}
 			relations = append(relations, model.RelationWrite{
