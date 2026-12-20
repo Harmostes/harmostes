@@ -10,9 +10,17 @@ package ui
 // escape hatch, and their expected author is an agent working the repo.
 //
 // Guard chain mirrors the lifecycle routes: mayWrite → same-origin →
-// document validation → ownership class → owner isolation → resourceVersion
-// optimistic concurrency (the apiserver's RV is the authority; an
-// interleaved write is a 409 the editor resolves by reloading).
+// document validation → ownership class → owner isolation → base-spec
+// conflict check (409) → semantic no-op → apiserver-versioned update.
+//
+// Concurrency: the conflict predicate is the SPEC the editor was rendered
+// from (the cluster-native Base Revision — the page sends its original
+// document as baseDocument), NOT the object resourceVersion. The template
+// history recorder writes annotation-only updates on every spec change,
+// bumping resourceVersion without touching the template — an RV comparison
+// would spuriously 409 the edit right after a save. The Update itself is
+// still guarded by the apiserver's resourceVersion (freshly read), and a
+// conflict in the read→write window is retried against the same base check.
 
 import (
 	"encoding/json"
@@ -31,12 +39,11 @@ import (
 )
 
 // saveRequest is the detail page's save body: the edited document and the
-// CR resourceVersion the editor was rendered from (the Base Revision of the
-// cluster-native half — CR writes ride the apiserver's own concurrency, no
-// forge-base machinery needed here).
+// document the editor was rendered from (its Base Revision — the conflict
+// predicate).
 type saveRequest struct {
-	Document        string `json:"document"`
-	ResourceVersion string `json:"resourceVersion"`
+	Document     string `json:"document"`
+	BaseDocument string `json:"baseDocument"`
 }
 
 // handleTemplateSave updates a cluster-native WorkflowTemplate CR from the
@@ -71,17 +78,18 @@ func (s *Server) handleTemplateSave(w http.ResponseWriter, r *http.Request) {
 	var req saveRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Document) == "" {
 		recordWrite(action, "error")
-		http.Error(w, "A document is required (JSON body {document: <yaml>, resourceVersion: <rv>})", http.StatusBadRequest)
+		http.Error(w, "A document is required (JSON body {document: <yaml>, baseDocument: <yaml>})", http.StatusBadRequest)
 		return
 	}
-	if strings.TrimSpace(req.ResourceVersion) == "" {
+	if strings.TrimSpace(req.BaseDocument) == "" {
 		recordWrite(action, "error")
-		http.Error(w, "resourceVersion is required — the editor must carry the CR version it was rendered from", http.StatusBadRequest)
+		http.Error(w, "baseDocument is required — the editor must send the document it was rendered from (the conflict predicate)", http.StatusBadRequest)
 		return
 	}
 
-	// The document must parse through the typed shape the page renders from
-	// (sigsyaml — the JSON-tag projection), with identity pinned to the URL.
+	// The edited document must parse through the typed shape the page
+	// renders from (sigsyaml — the JSON-tag projection), with identity
+	// pinned to the URL.
 	var doc templateDocument
 	if err := sigsyaml.Unmarshal([]byte(req.Document), &doc); err != nil {
 		recordWrite(action, "error")
@@ -96,6 +104,18 @@ func (s *Server) handleTemplateSave(w http.ResponseWriter, r *http.Request) {
 	if doc.Metadata.Name != name {
 		recordWrite(action, "error")
 		http.Error(w, fmt.Sprintf("Document names %q but this is %q's page — templates are saved one page at a time", doc.Metadata.Name, name), http.StatusBadRequest)
+		return
+	}
+
+	// The base document is the page's own rendered copy — parse it through
+	// the same typed shape and pin it to the same template (a base naming
+	// another template would defeat the conflict predicate). The page
+	// renders the LIVE CR (apiserver defaults included), so the spec
+	// comparison below is exact.
+	var base templateDocument
+	if err := sigsyaml.Unmarshal([]byte(req.BaseDocument), &base); err != nil || base.Kind != "WorkflowTemplate" || base.Metadata.Name != name {
+		recordWrite(action, "error")
+		http.Error(w, "baseDocument is not this template's document — reload the page and retry", http.StatusBadRequest)
 		return
 	}
 
@@ -145,12 +165,11 @@ func (s *Server) handleTemplateSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Optimistic concurrency: the editor carried the resourceVersion it was
-	// rendered from. A mismatch means the object moved since (another tab,
-	// a cluster write, the recorder's annotation write) — the client
-	// reloads and re-applies. The apiserver comparison is the authority;
-	// this pre-check only saves a round-trip.
-	if req.ResourceVersion != live.ResourceVersion {
+	// Base-spec conflict gate: has the template's spec moved since the
+	// editor was rendered? A changed spec (another tab, a cluster write) is
+	// the conflict the user resolves by reloading. Annotation-only recorder
+	// writes do not trip this — they are not spec changes.
+	if !reflect.DeepEqual(live.Spec, base.Spec) {
 		recordWrite(action, "conflict")
 		http.Error(w, fmt.Sprintf("Template %q changed since this page loaded — reload to see the current revision, then re-apply your edit", name), http.StatusConflict)
 		return
@@ -164,20 +183,44 @@ func (s *Server) handleTemplateSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Apply the edited spec; every server-owned label (owner, provenance,
-	// Flux ownership) and annotation (revision history, landings) stays
-	// untouched — the document is the config surface, not the bookkeeping.
-	live.Spec = doc.Spec
-	if err := s.k8sClient.Update(r.Context(), &live); err != nil {
-		if apierrors.IsConflict(err) {
+	// Update — every server-owned label (owner, provenance, Flux ownership)
+	// and annotation (revision history, landings) stays untouched: the
+	// document is the config surface, not the bookkeeping. The Update is
+	// RV-guarded by the apiserver; a conflict in the read→write window (an
+	// interleaved write, e.g. the recorder's annotation append) re-reads
+	// and retries against the same base predicate.
+	const maxAttempts = 3
+	for attempt := 1; ; attempt++ {
+		live.Spec = doc.Spec
+		err := s.k8sClient.Update(r.Context(), &live)
+		if err == nil {
+			break
+		}
+		if !apierrors.IsConflict(err) {
+			recordWrite(action, "error")
+			s.logger.Error("template save", "name", name, "owner", owner, "err", err)
+			http.Error(w, "Failed to save template: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if attempt >= maxAttempts {
 			recordWrite(action, "conflict")
 			http.Error(w, fmt.Sprintf("Template %q changed since this page loaded — reload to see the current revision, then re-apply your edit", name), http.StatusConflict)
 			return
 		}
-		recordWrite(action, "error")
-		s.logger.Error("template save", "name", name, "owner", owner, "err", err)
-		http.Error(w, "Failed to save template: "+err.Error(), http.StatusInternalServerError)
-		return
+		// Re-read and re-check the base predicate before retrying: a spec
+		// change is a real conflict, not something a retry may overwrite.
+		var fresh v1alpha1.WorkflowTemplate
+		if gerr := s.k8sClient.Get(r.Context(), client.ObjectKey{Namespace: s.namespace, Name: name}, &fresh); gerr != nil {
+			recordWrite(action, "error")
+			http.Error(w, "Failed to reload template: "+gerr.Error(), http.StatusInternalServerError)
+			return
+		}
+		if !reflect.DeepEqual(fresh.Spec, base.Spec) {
+			recordWrite(action, "conflict")
+			http.Error(w, fmt.Sprintf("Template %q changed since this page loaded — reload to see the current revision, then re-apply your edit", name), http.StatusConflict)
+			return
+		}
+		live = fresh
 	}
 
 	recordWrite(action, "saved")

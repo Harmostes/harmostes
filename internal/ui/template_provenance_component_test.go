@@ -8,7 +8,6 @@ package ui_test
 import (
 	"encoding/json"
 	"net/http"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -107,8 +106,8 @@ func TestComponent_TemplateDetail_ProvenanceClasses(t *testing.T) {
 		t.Error("cluster-native template rendered no editable chip")
 	}
 	html, _ := cn.Html()
-	if !regexp.MustCompile(`resourceVersion: '[0-9]+'`).MatchString(html) {
-		t.Error("cluster-native page script must embed the CR resourceVersion it was rendered from")
+	if !strings.Contains(html, "baseDocument") || !strings.Contains(html, "code-island-source") {
+		t.Error("cluster-native page script must send the rendered document as baseDocument (the conflict predicate)")
 	}
 
 	// Historical revision of a cluster-native template: read-only, no save.
@@ -128,19 +127,13 @@ func TestComponent_TemplateDetail_ProvenanceClasses(t *testing.T) {
 func TestComponent_TemplateSave_ClusterNativeFlow(t *testing.T) {
 	ts := newFixtureServer(t)
 	page := getAsFixtureUser(t, ts, "/templates/scratch-template")
-	html, _ := page.Html()
-	m := regexp.MustCompile(`resourceVersion: '([0-9]+)'`).FindStringSubmatch(html)
-	if m == nil {
-		t.Fatal("page carries no resourceVersion")
-	}
-	rv := m[1]
 	docText := page.Find("#code-island-source").Text()
 	if !strings.Contains(docText, "Cluster-native scratch template (fixture, ui-authored)") {
 		t.Fatalf("fixture document source unexpected: %s", docText)
 	}
 	edited := strings.Replace(docText, "Cluster-native scratch template (fixture, ui-authored)", "Saved via the component test", 1)
 
-	body, _ := json.Marshal(map[string]string{"document": edited, "resourceVersion": rv})
+	body, _ := json.Marshal(map[string]string{"document": edited, "baseDocument": docText})
 	req, err := http.NewRequest(http.MethodPost, ts.URL+"/templates/scratch-template/save", strings.NewReader(string(body)))
 	if err != nil {
 		t.Fatalf("request: %v", err)
@@ -164,8 +157,8 @@ func TestComponent_TemplateSave_ClusterNativeFlow(t *testing.T) {
 		t.Error("provenance chip lost after save — server-owned labels must survive")
 	}
 
-	// Stale resourceVersion → 409 (the editor must reload and re-apply).
-	stale, _ := json.Marshal(map[string]string{"document": edited, "resourceVersion": rv})
+	// Stale base (the editor still holds the pre-save document) → 409.
+	stale, _ := json.Marshal(map[string]string{"document": edited, "baseDocument": docText})
 	req2, _ := http.NewRequest(http.MethodPost, ts.URL+"/templates/scratch-template/save", strings.NewReader(string(stale)))
 	req2.Header.Set("Content-Type", "application/json")
 	req2.Header.Set("X-Harmostes-Dev-User", "fixture-user")

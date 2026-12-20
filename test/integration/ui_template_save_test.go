@@ -8,6 +8,10 @@ package integration
 // server-owned labels/annotations, and the template history recorder then
 // appends the saved spec as a revision (the existing recorder is the
 // revision store; no new one).
+//
+// It also proves the conflict predicate is the editor's base DOCUMENT, not
+// the object resourceVersion: the recorder's annotation-only write bumps RV
+// without changing the spec, and the next save must still succeed.
 
 import (
 	"context"
@@ -63,19 +67,21 @@ func TestUITemplateSaveClusterNativeAcceptedByRealAPIserver(t *testing.T) {
 		t.Fatalf("seed cluster-native template: %v", err)
 	}
 
-	// The edited document (nested spec so the apiserver validates it).
-	editedDoc := `apiVersion: harmostes.dev/v1alpha1
+	// The document the editor rendered from (the base — its spec equals the
+	// seeded CR's spec).
+	baseDoc := `apiVersion: harmostes.dev/v1alpha1
 kind: WorkflowTemplate
 metadata:
   name: cluster-native-acceptance
   namespace: default
 spec:
-  description: cluster-native after save
+  description: cluster-native before save
   prepare:
     plugin:
       name: workspace
   agent:
     model: test-model
+    timeout: 1800
     gate:
       plugin:
         name: noop
@@ -83,10 +89,13 @@ spec:
     plugin:
       name: noop
 `
-	save := func(doc, rv string) *http.Response {
+	editedDoc := strings.Replace(baseDoc, "cluster-native before save", "cluster-native after save", 1)
+	thirdDoc := strings.Replace(baseDoc, "cluster-native before save", "cluster-native third edit", 1)
+
+	save := func(name, doc, baseDoc string) *http.Response {
 		t.Helper()
-		body, _ := json.Marshal(map[string]string{"document": doc, "resourceVersion": rv})
-		req, err := http.NewRequest(http.MethodPost, ts.URL+"/templates/cluster-native-acceptance/save", strings.NewReader(string(body)))
+		body, _ := json.Marshal(map[string]string{"document": doc, "baseDocument": baseDoc})
+		req, err := http.NewRequest(http.MethodPost, ts.URL+"/templates/"+name+"/save", strings.NewReader(string(body)))
 		if err != nil {
 			t.Fatalf("request: %v", err)
 		}
@@ -100,7 +109,7 @@ spec:
 	}
 
 	// Happy path: the real apiserver accepts the update.
-	res := save(editedDoc, seed.ResourceVersion)
+	res := save("cluster-native-acceptance", editedDoc, baseDoc)
 	body := readAll(res)
 	_ = res.Body.Close()
 	if res.StatusCode != http.StatusOK {
@@ -143,12 +152,30 @@ spec:
 		t.Errorf("head revision does not carry the saved spec: %+v", revs)
 	}
 
-	// Stale resourceVersion against the real apiserver → 409, untouched.
-	res2 := save(editedDoc, seed.ResourceVersion)
-	_ = readAll(res2)
+	// The recorder's annotation-only write bumped resourceVersion without
+	// touching the spec — the next save (whose base is the saved document,
+	// identical in SPEC to the live CR) must still succeed.
+	resRec := save("cluster-native-acceptance", thirdDoc, editedDoc)
+	bodyRec := readAll(resRec)
+	_ = resRec.Body.Close()
+	if resRec.StatusCode != http.StatusOK {
+		t.Fatalf("save after recorder annotation write = %d, want 200 — body: %s", resRec.StatusCode, bodyRec)
+	}
+
+	// A genuinely stale base (the original document, spec moved) → 409;
+	// the newer value survives.
+	res2 := save("cluster-native-acceptance", editedDoc, baseDoc)
+	body2 := readAll(res2)
 	_ = res2.Body.Close()
 	if res2.StatusCode != http.StatusConflict {
-		t.Errorf("stale resourceVersion save = %d, want 409", res2.StatusCode)
+		t.Errorf("stale base save = %d, want 409 — body: %s", res2.StatusCode, body2)
+	}
+	var afterConflict v1alpha1.WorkflowTemplate
+	if err := c.Get(ctx, client.ObjectKey{Namespace: "default", Name: "cluster-native-acceptance"}, &afterConflict); err != nil {
+		t.Fatalf("get after conflict: %v", err)
+	}
+	if afterConflict.Spec.Description != "cluster-native third edit" {
+		t.Errorf("stale save overwrote the newer spec: %q", afterConflict.Spec.Description)
 	}
 
 	// Repo-delivered (Flux-owned) → refused loudly naming the owner; the
@@ -172,16 +199,10 @@ spec:
 	if err := c.Create(ctx, repo); err != nil {
 		t.Fatalf("seed repo-delivered template: %v", err)
 	}
-	repoDoc := strings.Replace(editedDoc, "cluster-native-acceptance", "repo-delivered-acceptance", 1)
-	repoDoc = strings.Replace(repoDoc, "cluster-native after save", "must not land", 1)
-	body2, _ := json.Marshal(map[string]string{"document": repoDoc, "resourceVersion": repo.ResourceVersion})
-	req3, _ := http.NewRequest(http.MethodPost, ts.URL+"/templates/repo-delivered-acceptance/save", strings.NewReader(string(body2)))
-	req3.Header.Set("Content-Type", "application/json")
-	req3.Header.Set("X-Harmostes-Dev-User", "writer")
-	res3, err := http.DefaultClient.Do(req3)
-	if err != nil {
-		t.Fatalf("POST repo-delivered save: %v", err)
-	}
+	repoBase := strings.Replace(baseDoc, "cluster-native-acceptance", "repo-delivered-acceptance", 1)
+	repoBase = strings.Replace(repoBase, "cluster-native before save", "repo-delivered before save", 1)
+	repoDoc := strings.Replace(repoBase, "repo-delivered before save", "must not land", 1)
+	res3 := save("repo-delivered-acceptance", repoDoc, repoBase)
 	body3 := readAll(res3)
 	_ = res3.Body.Close()
 	if res3.StatusCode != http.StatusConflict {

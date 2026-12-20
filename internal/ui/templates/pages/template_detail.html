@@ -153,9 +153,10 @@
 	</script>
 	<script>
 		// Save template (cluster-native, ADR-0012 2026-12-16): the island's
-		// current document goes to the save route as a CR update — the RV
-		// the page was rendered from is the optimistic base; a 409 means the
-		// object moved and the user reloads before re-applying.
+		// current document goes to the save route as a CR update. The
+		// conflict predicate is the document the page was rendered from
+		// (baseDocument — the cluster-native Base Revision): a changed spec
+		// is a 409 the user resolves by reloading before re-applying.
 		(function () {
 			var button = document.querySelector('[data-testid="save-button"]');
 			if (!button) return;
@@ -169,12 +170,14 @@
 					say('refused: schema invalid — ' + markers.length + ' issue' + (markers.length === 1 ? '' : 's') + ' in the Workflow Code; fix the document, then save');
 					return;
 				}
+				var src = document.getElementById('code-island-source');
+				var baseDocument = src ? src.content.textContent.trim() + '\n' : '';
 				button.disabled = true;
 				say('saving…');
 				fetch(window.location.pathname.replace(/\/$/, '') + '/save', {
 					method: 'POST',
 					headers: { 'Content-Type': 'application/json' },
-					body: JSON.stringify({ document: island.getText(), resourceVersion: '{{$t.ResourceVersion}}' })
+					body: JSON.stringify({ document: island.getText(), baseDocument: baseDocument })
 				}).then(function (resp) {
 					return resp.text().then(function (text) {
 						button.disabled = false;

@@ -82,11 +82,10 @@ type templateDetailView struct {
 	// the derived authoring class — cluster-native (human-driven, saved as
 	// a CR write) vs repo-delivered (agentic-driven, Flux-owned; the
 	// propose bridge is the human escape hatch).
-	Provenance      templateProvenance
-	ResourceVersion string // the CR RV the editor was rendered from — the cluster-native save's optimistic base
-	Saveable        bool   // mayWrite && cluster-native && head revision
-	Editable        bool   // the code island mounts editable (same gate as Saveable)
-	RepoDelivered   bool   // the propose panel's class gate (escape hatch stays on repo-delivered)
+	Provenance    templateProvenance
+	Saveable      bool // mayWrite && cluster-native && head revision (the base document rides the page itself)
+	Editable      bool // the code island mounts editable (same gate as Saveable)
+	RepoDelivered bool // the propose panel's class gate (escape hatch stays on repo-delivered)
 }
 
 // revOption is one entry of the version switcher.
@@ -289,11 +288,10 @@ func (s *Server) handleTemplateDetail(w http.ResponseWriter, r *http.Request) {
 		HasSource: spec.Source != nil,
 		MayWrite:  mayWrite,
 
-		Provenance:      prov,
-		ResourceVersion: tmpl.ResourceVersion,
-		Saveable:        saveable,
-		Editable:        saveable,
-		RepoDelivered:   prov.Class == provenanceRepoDelivered,
+		Provenance:    prov,
+		Saveable:      saveable,
+		Editable:      saveable,
+		RepoDelivered: prov.Class == provenanceRepoDelivered,
 	}
 	s.render(w, r, "pages/template_detail.html", data)
 }

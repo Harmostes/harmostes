@@ -182,16 +182,22 @@ func TestTemplateSave_GuardChain(t *testing.T) {
 	legacy := &v1alpha1.WorkflowTemplate{ObjectMeta: metav1.ObjectMeta{Name: "legacy-tmpl", Namespace: "harmostes"}}
 	s := workflowTestServer(cn, rd, legacy)
 
+	// The base document is what the page rendered (the live spec); the
+	// edited document changes the description.
+	baseDoc := templateSaveTestDoc(t, "scratch-template", "old description")
 	edited := templateSaveTestDoc(t, "scratch-template", "new description")
+	saveBody := func(doc string) map[string]string {
+		return map[string]string{"document": doc, "baseDocument": baseDoc}
+	}
 
 	// (a) Read-only identity: refused before anything else runs.
-	rec := postTemplateSave(t, s, "scratch-template", map[string]string{"document": edited, "resourceVersion": cn.ResourceVersion}, map[string]string{"X-Forwarded-User": "reader"})
+	rec := postTemplateSave(t, s, "scratch-template", saveBody(edited), map[string]string{"X-Forwarded-User": "reader"})
 	if rec.Code != http.StatusForbidden {
 		t.Errorf("read-only identity: status = %d, want 403", rec.Code)
 	}
 
 	// (b) Cross-origin refused.
-	rec = postTemplateSave(t, s, "scratch-template", map[string]string{"document": edited, "resourceVersion": cn.ResourceVersion},
+	rec = postTemplateSave(t, s, "scratch-template", saveBody(edited),
 		map[string]string{"X-Authentik-Username": "alice", "Origin": "https://evil.example"})
 	if rec.Code != http.StatusForbidden {
 		t.Errorf("cross-origin: status = %d, want 403", rec.Code)
@@ -199,15 +205,16 @@ func TestTemplateSave_GuardChain(t *testing.T) {
 
 	// (c) Missing template → 404 (document valid and named for the route).
 	missingDoc := templateSaveTestDoc(t, "missing", "x")
-	rec = postTemplateSave(t, s, "missing", map[string]string{"document": missingDoc, "resourceVersion": "999"}, aliceHeaders())
+	rec = postTemplateSave(t, s, "missing", map[string]string{"document": missingDoc, "baseDocument": missingDoc}, aliceHeaders())
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("missing template: status = %d, want 404", rec.Code)
 	}
 
 	// (d) Repo-delivered (Flux-owned) → 409 naming the Flux owner; the CR
 	// is untouched.
+	rdBase := templateSaveTestDoc(t, "repo-tmpl", "old description")
 	rdDoc := templateSaveTestDoc(t, "repo-tmpl", "should not land")
-	rec = postTemplateSave(t, s, "repo-tmpl", map[string]string{"document": rdDoc, "resourceVersion": rd.ResourceVersion}, aliceHeaders())
+	rec = postTemplateSave(t, s, "repo-tmpl", map[string]string{"document": rdDoc, "baseDocument": rdBase}, aliceHeaders())
 	if rec.Code != http.StatusConflict {
 		t.Errorf("repo-delivered save: status = %d, want 409", rec.Code)
 	}
@@ -224,53 +231,48 @@ func TestTemplateSave_GuardChain(t *testing.T) {
 
 	// (e) Unknown/unmanaged legacy CR → 409, no save.
 	legacyDoc := templateSaveTestDoc(t, "legacy-tmpl", "should not land")
-	rec = postTemplateSave(t, s, "legacy-tmpl", map[string]string{"document": legacyDoc, "resourceVersion": legacy.ResourceVersion}, aliceHeaders())
+	rec = postTemplateSave(t, s, "legacy-tmpl", map[string]string{"document": legacyDoc, "baseDocument": legacyDoc}, aliceHeaders())
 	if rec.Code != http.StatusConflict {
 		t.Errorf("unmanaged template save: status = %d, want 409", rec.Code)
 	}
 
 	// (f) Foreign owner → 404 (the template belongs to someone else).
-	rec = postTemplateSave(t, s, "scratch-template", map[string]string{"document": edited, "resourceVersion": cn.ResourceVersion},
+	rec = postTemplateSave(t, s, "scratch-template", saveBody(edited),
 		map[string]string{"X-Authentik-Username": "mallory"})
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("foreign owner: status = %d, want 404", rec.Code)
 	}
 
-	// (g) Missing resourceVersion → 400.
+	// (g) Missing baseDocument → 400.
 	rec = postTemplateSave(t, s, "scratch-template", map[string]string{"document": edited}, aliceHeaders())
 	if rec.Code != http.StatusBadRequest {
-		t.Errorf("missing resourceVersion: status = %d, want 400", rec.Code)
+		t.Errorf("missing baseDocument: status = %d, want 400", rec.Code)
+	}
+	// Base document naming another template → 400.
+	wrongBase := templateSaveTestDoc(t, "other-name", "old description")
+	rec = postTemplateSave(t, s, "scratch-template", map[string]string{"document": edited, "baseDocument": wrongBase}, aliceHeaders())
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("wrong base document: status = %d, want 400", rec.Code)
 	}
 
-	// (h) Stale resourceVersion → 409 and the CR is untouched.
-	stale := cn.ResourceVersion + "-stale"
-	rec = postTemplateSave(t, s, "scratch-template", map[string]string{"document": edited, "resourceVersion": stale}, aliceHeaders())
-	if rec.Code != http.StatusConflict {
-		t.Errorf("stale resourceVersion: status = %d, want 409", rec.Code)
-	}
-
-	// (i) Malformed document / wrong name → 400.
-	if rec = postTemplateSave(t, s, "scratch-template", map[string]string{"document": "not: [valid", "resourceVersion": cn.ResourceVersion}, aliceHeaders()); rec.Code != http.StatusBadRequest {
+	// (h) Malformed document / wrong name → 400.
+	if rec = postTemplateSave(t, s, "scratch-template", map[string]string{"document": "not: [valid", "baseDocument": baseDoc}, aliceHeaders()); rec.Code != http.StatusBadRequest {
 		t.Errorf("broken YAML: status = %d, want 400", rec.Code)
 	}
 	wrongName := templateSaveTestDoc(t, "other-name", "x")
-	if rec = postTemplateSave(t, s, "scratch-template", map[string]string{"document": wrongName, "resourceVersion": cn.ResourceVersion}, aliceHeaders()); rec.Code != http.StatusBadRequest {
+	if rec = postTemplateSave(t, s, "scratch-template", map[string]string{"document": wrongName, "baseDocument": baseDoc}, aliceHeaders()); rec.Code != http.StatusBadRequest {
 		t.Errorf("name mismatch: status = %d, want 400", rec.Code)
 	}
 
-	// (j) Identical document → 400 nothing to save.
-	var live v1alpha1.WorkflowTemplate
-	if err := s.k8sClient.Get(context.Background(), client.ObjectKey{Namespace: "harmostes", Name: "scratch-template"}, &live); err != nil {
-		t.Fatalf("get cluster-native template: %v", err)
-	}
-	sameDoc := templateSaveTestDoc(t, "scratch-template", live.Spec.Description)
-	if rec = postTemplateSave(t, s, "scratch-template", map[string]string{"document": sameDoc, "resourceVersion": live.ResourceVersion}, aliceHeaders()); rec.Code != http.StatusBadRequest {
+	// (i) Identical document → 400 nothing to save.
+	sameDoc := templateSaveTestDoc(t, "scratch-template", "old description")
+	if rec = postTemplateSave(t, s, "scratch-template", map[string]string{"document": sameDoc, "baseDocument": baseDoc}, aliceHeaders()); rec.Code != http.StatusBadRequest {
 		t.Errorf("identical document: status = %d, want 400", rec.Code)
 	}
 
-	// (k) Happy path: spec updated, labels + annotations preserved, JSON
+	// (j) Happy path: spec updated, labels + annotations preserved, JSON
 	// answer carries the new resourceVersion.
-	rec = postTemplateSave(t, s, "scratch-template", map[string]string{"document": edited, "resourceVersion": live.ResourceVersion}, aliceHeaders())
+	rec = postTemplateSave(t, s, "scratch-template", saveBody(edited), aliceHeaders())
 	if rec.Code != http.StatusOK {
 		t.Fatalf("save: status = %d, want 200 — body: %s", rec.Code, rec.Body.String())
 	}
@@ -294,8 +296,23 @@ func TestTemplateSave_GuardChain(t *testing.T) {
 	if _, ok := saved.Annotations[v1alpha1.TemplateRevisionsAnnotation]; !ok {
 		t.Error("revision history annotation was not preserved across the save")
 	}
-	if out["resourceVersion"] == "" || out["resourceVersion"] == live.ResourceVersion {
-		t.Errorf("resourceVersion did not advance: before %q after %q", live.ResourceVersion, out["resourceVersion"])
+	if out["resourceVersion"] == "" || out["resourceVersion"] == cn.ResourceVersion {
+		t.Errorf("resourceVersion did not advance: before %q after %q", cn.ResourceVersion, out["resourceVersion"])
+	}
+
+	// (k) Stale base (another writer moved the spec after this editor
+	// loaded) → 409 and the newer value survives.
+	secondEdit := templateSaveTestDoc(t, "scratch-template", "third description")
+	rec = postTemplateSave(t, s, "scratch-template", map[string]string{"document": secondEdit, "baseDocument": baseDoc}, aliceHeaders())
+	if rec.Code != http.StatusConflict {
+		t.Errorf("stale base: status = %d, want 409", rec.Code)
+	}
+	var afterConflict v1alpha1.WorkflowTemplate
+	if err := s.k8sClient.Get(context.Background(), client.ObjectKey{Namespace: "harmostes", Name: "scratch-template"}, &afterConflict); err != nil {
+		t.Fatalf("get after conflict: %v", err)
+	}
+	if afterConflict.Spec.Description != "new description" {
+		t.Errorf("stale save overwrote the newer spec: description = %q", afterConflict.Spec.Description)
 	}
 }
 
@@ -307,8 +324,9 @@ func TestTemplateSave_AdminBypassesOwner(t *testing.T) {
 	s.SetAdminGroups([]string{"ops"})
 	edited := templateSaveTestDoc(t, "scratch-template", "admin edit")
 
+	baseDoc := templateSaveTestDoc(t, "scratch-template", "old description")
 	rec := postTemplateSave(t, s, "scratch-template",
-		map[string]string{"document": edited, "resourceVersion": cn.ResourceVersion},
+		map[string]string{"document": edited, "baseDocument": baseDoc},
 		map[string]string{"X-Authentik-Username": "operator", "X-Authentik-Groups": "ops"})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("admin save: status = %d, want 200 — body: %s", rec.Code, rec.Body.String())
