@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.28](https://github.com/Harmostes/harmostes/compare/v1.12.27...v1.12.28) (2026-12-20)
+
+
+### Features
+
+* **ui:** cluster-native template creation and Export as the sole UI repo path ([#1112](https://github.com/Harmostes/harmostes/issues/1112)) ([#1119](https://github.com/Harmostes/harmostes/issues/1119)) ([8339ad6](https://github.com/Harmostes/harmostes/commit/8339ad664d3297d997f3c61264b858d4423425ab))
+
 ## [1.12.27](https://github.com/Harmostes/harmostes/compare/v1.12.26...v1.12.27) (2026-12-20)
 
 
