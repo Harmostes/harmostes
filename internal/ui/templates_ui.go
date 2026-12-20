@@ -30,6 +30,9 @@ type templateCardView struct {
 	GateName    string
 	Skill       string
 	MaxFixes    int
+	// Provenance is the derived authoring class (ADR-0012 2026-12-16):
+	// cluster-native (ui-authored) vs repo-delivered (agentic-driven).
+	Provenance templateProvenance
 	// #538: active instances composed from THIS template (by resolved
 	// templateRef) — the library's Workflows column.
 	WorkflowCount int
@@ -74,6 +77,16 @@ type templateDetailView struct {
 	Propose     *sourceSummary // configured git source (#420); nil = propose surface absent
 	HasSource   bool           // the CR itself declares spec.source (#1077 slice 3b: the payload drawer's gate — the env transport source keeps Propose non-nil, but no CR source means no repo to draw from)
 	MayWrite    bool           // gates the propose panel (the inspector fields gate themselves)
+
+	// Provenance (ADR-0012 amendments 2026-12-16, the editing-arc grill):
+	// the derived authoring class — cluster-native (human-driven, saved as
+	// a CR write) vs repo-delivered (agentic-driven, Flux-owned; the
+	// propose bridge is the human escape hatch).
+	Provenance      templateProvenance
+	ResourceVersion string // the CR RV the editor was rendered from — the cluster-native save's optimistic base
+	Saveable        bool   // mayWrite && cluster-native && head revision
+	Editable        bool   // the code island mounts editable (same gate as Saveable)
+	RepoDelivered   bool   // the propose panel's class gate (escape hatch stays on repo-delivered)
 }
 
 // revOption is one entry of the version switcher.
@@ -157,6 +170,7 @@ func (s *Server) handleTemplateList(w http.ResponseWriter, r *http.Request) {
 			GateName:      gateName,
 			Skill:         t.Spec.Agent.Skill,
 			MaxFixes:      t.Spec.Agent.MaxFixes,
+			Provenance:    templateProvenanceOf(&t),
 			WorkflowCount: wfCounts[t.Name],
 		})
 	}
@@ -231,6 +245,12 @@ func (s *Server) handleTemplateDetail(w http.ResponseWriter, r *http.Request) {
 
 	topo := buildTopology(graphForTemplate(spec), nil, s.nodeTypePalette(r.Context()))
 	topo.NodeLinks = nodeLinks(selRev) // the frag reads links off the view itself
+	prov := templateProvenanceOf(tmpl)
+	mayWrite := s.mayWrite(identityFromContext(r.Context()))
+	// The cluster-native save path: human-driven templates are editable in
+	// place (a CR write), at the head revision only, by a writer who owns
+	// the template (the server re-checks the owner gate on the route).
+	saveable := mayWrite && !historical && prov.Class == provenanceClusterNative
 	data := templateDetailView{
 		Name:          tmpl.Name,
 		Description:   spec.Description,
@@ -267,7 +287,13 @@ func (s *Server) handleTemplateDetail(w http.ResponseWriter, r *http.Request) {
 			return sourceSummaryOf(ts)
 		}(),
 		HasSource: spec.Source != nil,
-		MayWrite:  s.mayWrite(identityFromContext(r.Context())),
+		MayWrite:  mayWrite,
+
+		Provenance:      prov,
+		ResourceVersion: tmpl.ResourceVersion,
+		Saveable:        saveable,
+		Editable:        saveable,
+		RepoDelivered:   prov.Class == provenanceRepoDelivered,
 	}
 	s.render(w, r, "pages/template_detail.html", data)
 }

@@ -513,6 +513,14 @@ func loadChartTemplate(namespace string) (*v1alpha1.WorkflowTemplate, error) {
 		return nil, fmt.Errorf("fixture pr-review template: %w", err)
 	}
 	tmpl.Namespace = namespace
+	// The fixture world simulates a DEPLOYED cluster: repo-delivered
+	// templates are Flux-owned (the kustomize ownership labels are what
+	// the UI's provenance classifier reads — repo-delivered, agentic-driven;
+	// the in-cluster save route refuses them).
+	tmpl.Labels = map[string]string{
+		v1alpha1.FluxKustomizationLabel:          "harmostes-templates",
+		v1alpha1.FluxKustomizationNamespaceLabel: "flux-system",
+	}
 	// Decision overlay (ADR-0011 Amendment): a DEPLOYED cluster always
 	// carries the deployment's decisions — the AgentProfile resolves the
 	// model, the delivery patch carries tuning. The fixture world simulates
@@ -624,7 +632,10 @@ type templateRevisionForFixture struct {
 // (deterministic-only, stale fetch) — the history the revisions view diffs
 // (#417), with r2 as the head copy exactly as the controller recorder
 // leaves it after a landing (#420). The head spec itself and the CRDs come
-// from loadChartWorld.
+// from loadChartWorld. It also seeds ONE cluster-native (ui-authored)
+// template — the human-driven provenance class the save route serves; the
+// repo-delivered pr-review (Flux-labelled by loadChartTemplate) is the
+// other class.
 func fixtureExtras(world *chartWorld) []runtime.Object {
 	noAgent := false
 	revJSON, err := json.Marshal([]templateRevisionForFixture{{
@@ -641,9 +652,51 @@ func fixtureExtras(world *chartWorld) []runtime.Object {
 		Description: "head — the chart's pr-review entry",
 		Spec:        world.template.Spec,
 	}})
+	clusterNative := &v1alpha1.WorkflowTemplate{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "scratch-template",
+			Namespace: world.template.Namespace,
+			Labels: map[string]string{
+				v1alpha1.OwnerLabel:      ui.DevOwnerPrefix + DevUser,
+				v1alpha1.ProvenanceLabel: v1alpha1.ProvenanceUI,
+			},
+		},
+		Spec: v1alpha1.WorkflowTemplateSpec{
+			Description: "Cluster-native scratch template (fixture, ui-authored)",
+			Prepare:     v1alpha1.PrepareSpec{Plugin: v1alpha1.PluginRef{Name: "workspace"}},
+			Agent: v1alpha1.AgentSpec{
+				Model: fixtureModelID,
+				Gate:  v1alpha1.GateRef{Plugin: v1alpha1.PluginRef{Name: "noop"}},
+			},
+			Deploy: v1alpha1.DeploySpec{Plugin: v1alpha1.PluginRef{Name: "noop"}},
+		},
+	}
+	// The cluster-native fixture carries its own history: r1 (pre-edit)
+	// plus the head copy — the ?rev=N switcher's historical state is
+	// read-only (no save panel) and proves the head-only save gate.
+	scratchRevJSON, serr := json.Marshal([]templateRevisionForFixture{{
+		Rev:         1,
+		Description: "initial fixture revision",
+		Spec: v1alpha1.WorkflowTemplateSpec{
+			Description: "Cluster-native scratch template (fixture r1)",
+			Prepare:     v1alpha1.PrepareSpec{Plugin: v1alpha1.PluginRef{Name: "workspace"}},
+			Agent: v1alpha1.AgentSpec{
+				Model: fixtureModelID,
+				Gate:  v1alpha1.GateRef{Plugin: v1alpha1.PluginRef{Name: "noop"}},
+			},
+			Deploy: v1alpha1.DeploySpec{Plugin: v1alpha1.PluginRef{Name: "noop"}},
+		},
+	}, {
+		Rev:         2,
+		Description: "head — the saved fixture shape",
+		Spec:        clusterNative.Spec,
+	}})
+	if serr == nil {
+		clusterNative.Annotations = map[string]string{ui.RevisionsAnnotation: string(scratchRevJSON)}
+	}
 	if err != nil { // fixture construction error = programming error; degrade to headless
-		return []runtime.Object{world.template}
+		return []runtime.Object{world.template, clusterNative}
 	}
 	world.template.Annotations = map[string]string{ui.RevisionsAnnotation: string(revJSON)}
-	return append([]runtime.Object{world.template}, world.crds...)
+	return append([]runtime.Object{world.template, clusterNative}, world.crds...)
 }

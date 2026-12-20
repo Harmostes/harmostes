@@ -335,6 +335,7 @@ func (s *Server) Routes() http.Handler {
 	pages.HandleFunc("GET /templates/{name}", s.handleTemplateDetail)
 	pages.HandleFunc("GET /templates/{name}/revisions", s.handleTemplateRevisions)
 	pages.HandleFunc("POST /templates/{name}/propose", s.handleTemplatePropose)
+	pages.HandleFunc("POST /templates/{name}/save", s.handleTemplateSave)       // cluster-native save (ADR-0012 2026-12-16)
 	pages.HandleFunc("POST /templates/new/propose", s.handleTemplateNewPropose) // literal beats {name} — new-file authoring (#1087)
 	pages.HandleFunc("GET /templates/{name}/source-files", s.handleTemplateSourceFiles)
 	pages.HandleFunc("GET /templates/{name}/source-file", s.handleTemplateSourceFile)

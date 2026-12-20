@@ -149,6 +149,33 @@ const (
 	// never be pushed out of the cap by a review claim it does not run.
 	// Absence means deterministic-only: a plugin-only run is not a session.
 	AgentSessionLabel = "harmostes.dev/agent-session"
+
+	// ProvenanceLabel names the authoring audience of a WorkflowTemplate CR
+	// (ADR-0012 amendments 2026-12-16, the editing-arc grill): the class is
+	// DERIVED from labels, never a stored field. Flux ownership labels
+	// (FluxKustomizationLabel) present = repo-delivered, agentic-driven —
+	// the repo is the surface agents read, Flux owns the CR, in-cluster
+	// edits are refused. Absent Flux ownership + ProvenanceUI here =
+	// cluster-native, human-driven: authored through the UI (canvas,
+	// inspector, raw YAML), saved directly as a CR write. Absence of both =
+	// unmanaged (legacy/unlabelled CRs).
+	ProvenanceLabel = "harmostes.dev/provenance"
+
+	// ProvenanceUI is the ProvenanceLabel value of a cluster-native
+	// (human-driven) template. Stamped by the UI at creation; never taken
+	// from client input.
+	ProvenanceUI = "ui-authored"
+
+	// FluxKustomizationLabel is kustomize-controller's ownership label on
+	// every object a Flux Kustomization manages. Read-only metadata for the
+	// harmostes system: the UI classifies a template carrying it as
+	// repo-delivered (agentic-driven) and refuses in-cluster CR writes
+	// naming this owner (the next reconcile would revert them).
+	FluxKustomizationLabel = "kustomize.toolkit.fluxcd.io/name"
+
+	// FluxKustomizationNamespaceLabel accompanies FluxKustomizationLabel on
+	// Flux-managed objects (the owning Kustomization's namespace).
+	FluxKustomizationNamespaceLabel = "kustomize.toolkit.fluxcd.io/namespace"
 )
 
 // KnowledgeTriggerRevision builds the TriggerRevisionAnnotation value a

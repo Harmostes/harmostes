@@ -26,7 +26,7 @@ test('the creation form creates a thin instance and lands on its detail page', a
 
   const form = page.getByTestId('wf-new-form');
   await expect(form).toBeVisible();
-  await expect(page.getByTestId('wf-new-template')).toHaveCount(1); // the fixture catalog: pr-review
+  await expect(page.getByTestId('wf-new-template')).toHaveCount(2); // the fixture catalog: pr-review + scratch-template (cluster-native)
 
   await page.getByTestId('wf-new-name').fill('e2e-created');
   await page.getByTestId('wf-new-submit').click();

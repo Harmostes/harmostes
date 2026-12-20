@@ -21,6 +21,7 @@
 				<tr>
 					<td>
 						<a href="/templates/{{.Name}}" class="ds-link" data-testid="tpl-row-link">{{.Name}}</a>
+						<span class="tpl-chip" data-testid="tpl-provenance" data-provenance="{{.Provenance.Class}}" title="authoring class: {{.Provenance.Class}}">{{.Provenance.Chip}}</span>
 						{{if .GateName}}<span class="tpl-chip">{{.GateName}}</span>{{end}}
 						{{if .Description}}<div class="tpl-row-desc">{{.Description}}</div>{{end}}
 					</td>

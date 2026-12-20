@@ -6,6 +6,7 @@
 		<div class="tpl-detail-header-main">
 			<a href="/templates" class="tpl-back">◂ Templates</a>
 			<h2 class="tpl-detail-name">{{$t.Name}}</h2>
+			<span class="tpl-chip" data-testid="provenance-chip" data-provenance="{{$t.Provenance.Class}}" title="authoring class: {{$t.Provenance.Class}}">{{$t.Provenance.Chip}}</span>
 		</div>
 		{{if $t.GateName}}<span class="tpl-card-gate">{{$t.GateName}}</span>{{end}}
 	</header>
@@ -82,15 +83,23 @@
 			<span class="inspector-status" data-testid="inspector-status" role="status"></span>
 			{{- end}}
 		</form>
-		<p class="ds-empty-text">Edits patch the loaded document (Workflow Code, above). Proposing opens a merge request against the template's git source — the cluster receives changes only after it merges and Flux reconciles.</p>
+		<p class="ds-empty-text">{{if $t.Saveable}}Edits patch the loaded document (Workflow Code, above); <strong>Save</strong> writes the WorkflowTemplate CR directly — cluster-native template, revisioned by the history recorder and live immediately.{{else}}Edits patch the loaded document (Workflow Code, above). Proposing opens a merge request against the template's git source — the cluster receives changes only after it merges and Flux reconciles.{{end}}</p>
 	</section>
-	{{- if and $t.Propose $t.MayWrite (not $t.Historical)}}
+	{{- if and $t.RepoDelivered $t.Propose $t.MayWrite (not $t.Historical)}}
 	<section class="propose-panel" data-testid="propose-panel" aria-label="Propose template change">
 		<h2>Propose change</h2>
 		<p class="propose-source" data-testid="propose-source">Source of truth: <code>{{$t.Propose.Label}}</code></p>
 		<button type="button" class="ds-button ds-button--primary" data-testid="propose-button">Propose via MR</button>
 		<span class="inspector-status" data-testid="propose-status" role="status"></span>
 		<a class="propose-link" data-testid="propose-link" hidden></a>
+	</section>
+	{{- end}}
+	{{- if $t.Saveable}}
+	<section class="propose-panel save-panel" data-testid="save-panel" aria-label="Save template">
+		<h2>Save template</h2>
+		<p class="propose-source">Cluster-native template — saving writes the WorkflowTemplate CR directly (revisioned by the history recorder; live immediately).</p>
+		<button type="button" class="ds-button ds-button--primary" data-testid="save-button">Save</button>
+		<span class="inspector-status" data-testid="save-status" role="status"></span>
 	</section>
 	{{- end}}
 	<script>
@@ -139,6 +148,41 @@
 						say('applied ' + edits.length + ' change' + (edits.length > 1 ? 's' : '') + ' to the document');
 					});
 				}).catch(function (err) { say('failed: ' + err); });
+			});
+		})();
+	</script>
+	<script>
+		// Save template (cluster-native, ADR-0012 2026-12-16): the island's
+		// current document goes to the save route as a CR update — the RV
+		// the page was rendered from is the optimistic base; a 409 means the
+		// object moved and the user reloads before re-applying.
+		(function () {
+			var button = document.querySelector('[data-testid="save-button"]');
+			if (!button) return;
+			button.addEventListener('click', function () {
+				var island = window.harmostesCodeIsland;
+				var status = document.querySelector('[data-testid="save-status"]');
+				function say(msg) { if (status) status.textContent = msg; }
+				if (!island || !island.getText) { say('editor not ready'); return; }
+				var markers = island.markers ? island.markers() : [];
+				if (markers.length > 0) {
+					say('refused: schema invalid — ' + markers.length + ' issue' + (markers.length === 1 ? '' : 's') + ' in the Workflow Code; fix the document, then save');
+					return;
+				}
+				button.disabled = true;
+				say('saving…');
+				fetch(window.location.pathname.replace(/\/$/, '') + '/save', {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({ document: island.getText(), resourceVersion: '{{$t.ResourceVersion}}' })
+				}).then(function (resp) {
+					return resp.text().then(function (text) {
+						button.disabled = false;
+						if (!resp.ok) { say('rejected: ' + text.trim()); return; }
+						say('saved — reloading…');
+						window.location.reload();
+					});
+				}).catch(function (err) { button.disabled = false; say('failed: ' + err); });
 			});
 		})();
 	</script>
@@ -198,7 +242,7 @@
 	     Heavy assets load only on this page (defer), theme maps live from
 	     tokens.css via the glue. -->
 	<section class="tpl-section">
-		<h3 class="tpl-section-heading">Workflow Code <span class="chip chip--neutral" data-testid="code-island-readonly">read-only</span>
+		<h3 class="tpl-section-heading">Workflow Code {{if $t.Editable}}<span class="chip chip--neutral" data-testid="code-island-editable">editable — saves to the cluster</span>{{else}}<span class="chip chip--neutral" data-testid="code-island-readonly">read-only</span>{{end}}
 			<span class="view-toggle" data-testid="view-toggle" role="group" aria-label="Document view">
 				<button type="button" class="view-toggle-btn view-toggle--on" data-testid="view-toggle-code" data-view-toggle="code" aria-pressed="true">Code</button>
 				<button type="button" class="view-toggle-btn" data-testid="view-toggle-canvas" data-view-toggle="canvas" aria-pressed="false">Canvas</button>
@@ -206,7 +250,7 @@
 		</h3>
 		<link rel="stylesheet" href="/static/vendor/code-island/code-island.css?v={{assetVersion}}">
 		<link rel="stylesheet" href="/static/vendor/canvas-island/canvas-island.css?v={{assetVersion}}">
-		<div id="code-island" class="code-island" data-testid="code-island" data-readonly="true" data-island-state="loading"></div>
+		<div id="code-island" class="code-island" data-testid="code-island"{{if not $t.Editable}} data-readonly="true"{{end}} data-island-state="loading"></div>
 		<!-- Template Canvas (ADR-0012 canvas amendment, #1077 slice 2): the
 		     same Document as a graph projection — dagre-laid pipeline cards
 		     (prepare → agent → deploy, gate riding the agent). Hidden until
