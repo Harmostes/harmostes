@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.25](https://github.com/Harmostes/harmostes/compare/v1.12.24...v1.12.25) (2026-12-20)
+
+
+### Features
+
+* UI architecture views from the store; retire the rendered artifacts (KS item 9) ([#1109](https://github.com/Harmostes/harmostes/issues/1109)) ([f504b6e](https://github.com/Harmostes/harmostes/commit/f504b6e90229dcba3542adf1599c3d6f1cdb2107))
+
 ## [1.12.24](https://github.com/Harmostes/harmostes/compare/v1.12.23...v1.12.24) (2026-12-18)
 
 
