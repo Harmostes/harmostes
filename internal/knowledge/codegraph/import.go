@@ -105,6 +105,10 @@ func Import(ctx context.Context, st *store.ScopeStore, snap *Snapshot, prov mode
 	prov.At = provAt
 	var stats Stats
 	stats.ParseErrors = snap.Receipt.Quality.ParseErrors
+	// One transaction for the whole graph (ApplyBatch): per-row commits
+	// cost a fsync each on the scope's network filesystem — the first live
+	// import (443 entities + edges) never finished inside its 12m node bound.
+	entities := make([]model.EntityWrite, 0, len(snap.Facts))
 
 	for i := range snap.Facts {
 		f := &snap.Facts[i]
@@ -131,17 +135,15 @@ func Import(ctx context.Context, st *store.ScopeStore, snap *Snapshot, prov mode
 		attrs["snapshot_id"] = snap.Receipt.SnapshotID
 		attrs["enola_version"] = snap.Receipt.EnolaVersion
 		attrs["ingested_repo"] = repo
-		if err := st.UpsertEntity(ctx, model.EntityWrite{
+		entities = append(entities, model.EntityWrite{
 			ID:         id,
 			Kind:       f.Kind,
 			Name:       f.Name,
 			Attributes: attrs,
 			Provenance: prov,
-		}); err != nil {
-			return stats, fmt.Errorf("codegraph: upsert entity %s (%s): %w", id, f.Kind, err)
-		}
-		stats.Entities++
+		})
 	}
+	var relations []model.RelationWrite
 
 	// Pass 2 — relations: the store enforces both endpoints (FK), and real
 	// snapshots carry arbitrary fact order (a module may declare a target
@@ -162,15 +164,13 @@ func Import(ctx context.Context, st *store.ScopeStore, snap *Snapshot, prov mode
 			if rel.Target != "" {
 				relAttrs["target"] = rel.Target
 			}
-			if err := st.UpsertRelation(ctx, model.RelationWrite{
+			relations = append(relations, model.RelationWrite{
 				FromID:     id,
 				ToID:       rel.TargetID,
 				Kind:       rel.Kind,
 				Attributes: relAttrs,
 				Provenance: prov,
-			}); err != nil {
-				return stats, fmt.Errorf("codegraph: upsert relation %s -%s-> %s: %w", id, rel.Kind, rel.TargetID, err)
-			}
+			})
 			stats.Relations++
 		}
 
@@ -179,7 +179,7 @@ func Import(ctx context.Context, st *store.ScopeStore, snap *Snapshot, prov mode
 				stats.SkippedNoTarget++
 				continue
 			}
-			if err := st.UpsertRelation(ctx, model.RelationWrite{
+			relations = append(relations, model.RelationWrite{
 				FromID: id,
 				ToID:   mr.ID,
 				Kind:   "matched-route",
@@ -190,11 +190,13 @@ func Import(ctx context.Context, st *store.ScopeStore, snap *Snapshot, prov mode
 					"route":       mr.Name,
 				},
 				Provenance: prov,
-			}); err != nil {
-				return stats, fmt.Errorf("codegraph: upsert matched-route %s -> %s: %w", id, mr.ID, err)
-			}
+			})
 			stats.MatchedRoutes++
 		}
 	}
+	if err := st.ApplyBatch(ctx, entities, relations); err != nil {
+		return stats, fmt.Errorf("codegraph: apply import batch: %w", err)
+	}
+	stats.Entities = len(entities)
 	return stats, nil
 }

@@ -339,6 +339,24 @@ func logMutation(ctx context.Context, tx *sql.Tx, kind, ref string, p model.Prov
 // UpsertEntity inserts or refreshes an entity (importers mint stable IDs
 // so re-ingestion is upsert). CreatedAt survives refreshes.
 func (s *ScopeStore) UpsertEntity(ctx context.Context, w model.EntityWrite) error {
+	now := s.now().UTC().Format(time.RFC3339Nano)
+	tx, err := s.beginWrite(ctx, "upsert entity "+w.ID)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := upsertEntityTx(ctx, tx, w, now); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("knowledge/store: upsert entity %s: %w", w.ID, err)
+	}
+	return nil
+}
+
+// upsertEntityTx is the entity upsert core shared by UpsertEntity and
+// ApplyBatch — one validation boundary, one SQL statement, one audit row.
+func upsertEntityTx(ctx context.Context, tx *sql.Tx, w model.EntityWrite, now string) error {
 	if w.ID == "" {
 		return errors.New("knowledge/store: entity ID is required")
 	}
@@ -355,12 +373,6 @@ func (s *ScopeStore) UpsertEntity(ctx context.Context, w model.EntityWrite) erro
 	if err != nil {
 		return err
 	}
-	now := s.now().UTC().Format(time.RFC3339Nano)
-	tx, err := s.beginWrite(ctx, "upsert entity "+w.ID)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
 	_, err = tx.ExecContext(ctx,
 		`INSERT INTO entities (id, kind, name, description, attributes_json, created_at, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -383,13 +395,7 @@ func (s *ScopeStore) UpsertEntity(ctx context.Context, w model.EntityWrite) erro
 		w.ID, w.Name, w.Description); err != nil {
 		return fmt.Errorf("knowledge/store: upsert entity %s: %w", w.ID, err)
 	}
-	if err := logMutation(ctx, tx, "entity.upsert", w.ID, w.Provenance); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("knowledge/store: upsert entity %s: %w", w.ID, err)
-	}
-	return nil
+	return logMutation(ctx, tx, "entity.upsert", w.ID, w.Provenance)
 }
 
 // Entity returns one entity by ID.
@@ -456,6 +462,23 @@ func (s *ScopeStore) Entities(ctx context.Context, limit int) ([]model.Entity, e
 
 // UpsertRelation inserts or refreshes a directed edge.
 func (s *ScopeStore) UpsertRelation(ctx context.Context, w model.RelationWrite) error {
+	tx, err := s.beginWrite(ctx, fmt.Sprintf("upsert relation %s->%s %s", w.FromID, w.ToID, w.Kind))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := upsertRelationTx(ctx, tx, w); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("knowledge/store: upsert relation %s->%s %s: %w", w.FromID, w.ToID, w.Kind, err)
+	}
+	return nil
+}
+
+// upsertRelationTx is the relation upsert core shared by UpsertRelation and
+// ApplyBatch.
+func upsertRelationTx(ctx context.Context, tx *sql.Tx, w model.RelationWrite) error {
 	if w.FromID == "" || w.ToID == "" || w.Kind == "" {
 		return errors.New("knowledge/store: relation needs fromID, toID, kind")
 	}
@@ -466,11 +489,6 @@ func (s *ScopeStore) UpsertRelation(ctx context.Context, w model.RelationWrite) 
 	if err != nil {
 		return err
 	}
-	tx, err := s.beginWrite(ctx, fmt.Sprintf("upsert relation %s->%s %s", w.FromID, w.ToID, w.Kind))
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
 	_, err = tx.ExecContext(ctx,
 		`INSERT INTO relations (from_id, to_id, kind, description, attributes_json, provenance_json)
 		 VALUES (?, ?, ?, ?, ?, ?)
@@ -482,10 +500,42 @@ func (s *ScopeStore) UpsertRelation(ctx context.Context, w model.RelationWrite) 
 	if err != nil {
 		return fmt.Errorf("knowledge/store: upsert relation %s->%s %s: %w", w.FromID, w.ToID, w.Kind, err)
 	}
-	if err := logMutation(ctx, tx, "relation.upsert", w.FromID+"->"+w.ToID+":"+w.Kind, w.Provenance); err != nil {
+	return logMutation(ctx, tx, "relation.upsert", w.FromID+"->"+w.ToID+":"+w.Kind, w.Provenance)
+}
+
+// ApplyBatch applies entity and relation upserts in ONE transaction — the
+// deterministic importers' fast path. Per-row transactions cost a commit
+// (fsync on the scope's network filesystem, JuiceFS) per row: the first
+// live code-graph import (443 entities + their edges) was killed at the
+// node's 12-minute bound still mid-`upsert entity`. The batch is
+// all-or-nothing: any row's validation or SQL failure rolls the whole set
+// back. Order is significant only in that entities must precede the
+// relations that reference them (FK) — the caller supplies entities first,
+// exactly as the per-row importers did.
+func (s *ScopeStore) ApplyBatch(ctx context.Context, entities []model.EntityWrite, relations []model.RelationWrite) error {
+	if len(entities) == 0 && len(relations) == 0 {
+		return nil
+	}
+	now := s.now().UTC().Format(time.RFC3339Nano)
+	tx, err := s.beginWrite(ctx, fmt.Sprintf("apply batch (%d entities, %d relations)", len(entities), len(relations)))
+	if err != nil {
 		return err
 	}
-	return tx.Commit()
+	defer func() { _ = tx.Rollback() }()
+	for _, e := range entities {
+		if err := upsertEntityTx(ctx, tx, e, now); err != nil {
+			return err
+		}
+	}
+	for _, r := range relations {
+		if err := upsertRelationTx(ctx, tx, r); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("knowledge/store: apply batch: %w", err)
+	}
+	return nil
 }
 
 // RelationsFrom returns the edges leaving an entity (dossier reads).

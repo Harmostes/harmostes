@@ -1096,3 +1096,39 @@ func TestDeleteEntityRefusesFactBearingAndCleansTiers(t *testing.T) {
 		t.Errorf("fact-bearing entity gone after refused delete: %v", err)
 	}
 }
+
+// TestApplyBatchIsAtomicAndSingleCommit: entities and relations land in
+// ONE transaction (the importers' fast path — per-row commits cost a
+// fsync each on the scope's network filesystem) and a bad row rolls the
+// whole batch back.
+func TestApplyBatchIsAtomicAndSingleCommit(t *testing.T) {
+	ctx := context.Background()
+	s := openTestScope(t)
+	ents := []model.EntityWrite{
+		{ID: "a", Kind: "page", Name: "A", Provenance: testProv},
+		{ID: "b", Kind: "page", Name: "B", Provenance: testProv},
+	}
+	rels := []model.RelationWrite{
+		{FromID: "a", ToID: "b", Kind: "links", Provenance: testProv},
+	}
+	if err := s.ApplyBatch(ctx, ents, rels); err != nil {
+		t.Fatalf("apply batch: %v", err)
+	}
+	got, err := s.RelationsFrom(ctx, "a")
+	if err != nil || len(got) != 1 || got[0].ToID != "b" {
+		t.Fatalf("relations after batch: %v (err=%v)", got, err)
+	}
+
+	// A bad row (missing name) rolls the whole batch back — including the
+	// good rows BEFORE it in the slice.
+	bad := []model.EntityWrite{
+		{ID: "c", Kind: "page", Name: "C", Provenance: testProv},
+		{ID: "d", Kind: "page", Name: "", Provenance: testProv},
+	}
+	if err := s.ApplyBatch(ctx, bad, nil); err == nil {
+		t.Fatal("bad entity accepted in batch")
+	}
+	if _, err := s.Entity(ctx, "c"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("entity c survived a rolled-back batch: %v", err)
+	}
+}
