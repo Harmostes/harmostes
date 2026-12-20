@@ -12,9 +12,27 @@ _Avoid_: Pipeline, fixed loop
 The functional anatomy of one problem class, carried as a fixed-shape projection
 onto the kernel graph (prepare → agent → deploy) and universally configurable.
 Templates isolate problems so an agent can tell, from the Template alone, which
-problem it is solving. Users author Templates; they never author raw kernel
-topology.
+problem it is solving. Templates are authored per provenance class (see below);
+nobody authors raw kernel topology.
 _Avoid_: Archetype catalog, pipeline shape, blueprint
+
+**Cluster-Native Template**:
+The human-driven Template class. Created and edited through the UI (canvas,
+inspector, raw YAML), saved as a WorkflowTemplate CR at the cluster level —
+instant, revisioned by the history recorder, functional the moment it exists.
+Export to a template repository is the explicit promotion step; once Flux
+delivers the exported file, adoption flips the CR into the repo-delivered
+class.
+_Avoid_: Draft template, unmanaged template, in-cluster fork
+
+**Repo-Delivered Template**:
+The agentic-driven Template class. Authored and maintained as code in a
+template repository — the surface agents read and reason over natively — and
+delivered to the cluster by Flux, payload ConfigMaps and CI conformance
+included. The live CR is Flux-owned: editing it in-cluster is refused (the
+reconcile would revert it). Humans change these through the repository; the
+MR-bridge propose remains the human escape hatch.
+_Avoid_: Deployed template (by itself), GitOps template
 
 **Template Document**:
 The authoritative file form of a Template — the single artifact every authoring
