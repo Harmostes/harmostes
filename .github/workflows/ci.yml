@@ -208,6 +208,50 @@ jobs:
           go mod tidy
           git diff --exit-code -- go.mod go.sum
 
+  # Code-graph language matrix (#1136): the checked-in coverage
+  # expectations (internal/knowledge/codegraph/langs_matrix_test.go) run
+  # against the real enola binary — the ONLY tier that has one. The test
+  # itself skips with a note when the binary is absent, so this job is
+  # where the coverage assertions execute. The version is DERIVED from
+  # Dockerfile.worker's enola block (never a literal here — a hardcoded
+  # copy would silently stale the matrix on a pin bump; the pin itself is
+  # guarded by TestPinnedVersionsAgree) and downloaded with its release
+  # checksum.
+  enola-matrix:
+    name: Code graph (enola language matrix)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install the pinned enola binary
+        run: |
+          set -e
+          VERSION="$(sed -n 's/.*enola-\([0-9][0-9.]*\)-linux-.*/\1/p' Dockerfile.worker | head -1)"
+          [ -n "$VERSION" ] || { echo "::error::Dockerfile.worker carries no enola pin"; exit 1; }
+          case "$(uname -m)" in
+            x86_64|amd64) ARCH=amd64 ;;
+            aarch64|arm64) ARCH=arm64 ;;
+            *) echo "::error::unsupported runner arch $(uname -m)"; exit 1 ;;
+          esac
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors \
+            "https://github.com/enola-labs/enola/releases/download/v${VERSION}/enola-${VERSION}-linux-${ARCH}.tar.gz" -o /tmp/enola.tgz
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors \
+            "https://github.com/enola-labs/enola/releases/download/v${VERSION}/enola-${VERSION}-linux-${ARCH}.sha256" -o /tmp/enola.sha
+          grep "enola-${VERSION}-linux-${ARCH}.tar.gz$" /tmp/enola.sha | sed "s#  .*#  /tmp/enola.tgz#" | sha256sum -c -
+          mkdir -p /tmp/enolax && tar -xzf /tmp/enola.tgz -C /tmp/enolax
+          install -m 0755 "$(find /tmp/enolax -type f -name "enola-${VERSION}-linux-${ARCH}")" /usr/local/bin/enola
+          enola --version
+
+      - name: Language/framework coverage matrix
+        run: go test ./internal/knowledge/codegraph/ -run 'TestEnolaLanguageMatrix' -v
+
   # Integration tier: the attempt ledger + review-claim lifecycles against
   # a REAL API server (envtest — kube-apiserver + etcd) with the shipped
   # chart CRDs applied. The tier fake clients cannot provide: CRD-schema
