@@ -86,4 +86,20 @@ var migrations = [][]string{
 		// than trigger-synced external-content tables at this scale).
 		`CREATE VIRTUAL TABLE entities_fts USING fts5(entity_id UNINDEXED, name, description)`,
 	},
+	{
+		// v2 (#1135): edges whose target is not in this scope (a cluster
+		// link into another repo, a reference this snapshot does not
+		// index) are PARKED here instead of dropped — no FK, the target is
+		// by definition absent. Both endpoints are checked on promotion
+		// into relations; the row keeps the edge's attributes + provenance.
+		`CREATE TABLE pending_relations (
+			from_id         TEXT NOT NULL,
+			to_id           TEXT NOT NULL,
+			kind            TEXT NOT NULL,
+			attributes_json TEXT NOT NULL DEFAULT '{}',
+			provenance_json TEXT NOT NULL,
+			PRIMARY KEY (from_id, to_id, kind)
+		)`,
+		`CREATE INDEX idx_pending_relations_to ON pending_relations(to_id)`,
+	},
 }

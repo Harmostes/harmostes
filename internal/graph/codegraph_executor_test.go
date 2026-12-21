@@ -382,7 +382,15 @@ func TestCodeGraphExecutorSurfacesOutOfSnapshotEdges(t *testing.T) {
 	if res.Outputs["outOfSnapshot"] != "1" {
 		t.Errorf("outOfSnapshot = %v, want 1 (the dangling matched-route)", res.Outputs["outOfSnapshot"])
 	}
-	if !strings.Contains(res.Feedback, "1 out-of-snapshot edges skipped") {
-		t.Errorf("feedback must name the out-of-snapshot edges, got %q", res.Feedback)
+	// #1135: the dangling edge is PARKED, not dropped — the scope holds one
+	// pending edge and the outputs say so.
+	if res.Outputs["pending"] != "1" {
+		t.Errorf("pending = %v, want 1 (the parked edge in the scope)", res.Outputs["pending"])
+	}
+	if res.Outputs["promoted"] != "0" {
+		t.Errorf("promoted = %v, want 0 (the peer never arrives)", res.Outputs["promoted"])
+	}
+	if !strings.Contains(res.Feedback, "1 out-of-snapshot edges parked") {
+		t.Errorf("feedback must name the parked edges, got %q", res.Feedback)
 	}
 }

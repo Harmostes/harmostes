@@ -54,10 +54,42 @@ type Receipt struct {
 
 // Relation is one edge in a fact's relations[]: kind names the edge, target
 // names the peer fact, target_id pins it to the peer's 128-bit identity.
+// Props carries every OTHER scalar wire field (additive v1 vocabulary —
+// e.g. enola's `target_origin: "stdlib"` on an external call): the
+// importer flattens them into the relation's attributes so edge evidence
+// reaches the read surface (#1135).
 type Relation struct {
-	Kind     string `json:"kind"`
-	Target   string `json:"target"`
-	TargetID string `json:"target_id"`
+	Kind     string         `json:"kind"`
+	Target   string         `json:"target"`
+	TargetID string         `json:"target_id"`
+	Props    map[string]any `json:"-"`
+}
+
+// UnmarshalJSON decodes the documented fields and keeps the remaining
+// wire fields in Props. Unknown fields are tolerated by the v1 contract
+// (additive vocabulary); non-scalar extras are flattened best-effort by
+// scalarPropsMap at import.
+func (r *Relation) UnmarshalJSON(b []byte) error {
+	var raw map[string]any
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	if v, ok := raw["kind"].(string); ok {
+		r.Kind = v
+	}
+	if v, ok := raw["target"].(string); ok {
+		r.Target = v
+	}
+	if v, ok := raw["target_id"].(string); ok {
+		r.TargetID = v
+	}
+	delete(raw, "kind")
+	delete(raw, "target")
+	delete(raw, "target_id")
+	if len(raw) > 0 {
+		r.Props = raw
+	}
+	return nil
 }
 
 // MatchedRoute is one entry of a client route fact's matched_routes prop —
@@ -220,9 +252,14 @@ func matchedRoutesOf(f Fact) []MatchedRoute {
 // ScalarProps flattens a fact's props into entity attributes: scalars pass
 // through, composites are kept as compact JSON (attributes are
 // map[string]string — nothing is dropped, nothing is interpreted).
-func ScalarProps(f Fact) map[string]string {
-	out := make(map[string]string, len(f.Props))
-	for k, v := range f.Props {
+func ScalarProps(f Fact) map[string]string { return scalarPropsMap(f.Props) }
+
+// scalarPropsMap stringifies one props map: strings verbatim, numbers and
+// bools canonical, everything else JSON (the attribute store is
+// string-valued). Deterministic — same input, same map.
+func scalarPropsMap(props map[string]any) map[string]string {
+	out := make(map[string]string, len(props))
+	for k, v := range props {
 		switch t := v.(type) {
 		case string:
 			out[k] = t

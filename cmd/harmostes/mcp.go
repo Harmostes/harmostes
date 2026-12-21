@@ -69,8 +69,8 @@ type attemptWaitIn struct {
 type graphQueryIn struct {
 	Repo    string `json:"repo" jsonschema:"canonical repo identity (owner/name) the graph was ingested for"`
 	SHA     string `json:"sha,omitempty" jsonschema:"revision pin (7..40 hex) — required unless RIG_EXPECTED_SHA is armed on the server"`
-	Op      string `json:"op,omitempty" jsonschema:"overview (default) | entity | search | routes | deps"`
-	Target  string `json:"target,omitempty" jsonschema:"entity id (32-hex content hash) or exact name for entity/deps; search term for search"`
+	Op      string `json:"op,omitempty" jsonschema:"overview (default) | entity | search | routes | deps | unresolved"`
+	Target  string `json:"target,omitempty" jsonschema:"entity id (32-hex content hash) or exact name for entity/deps/unresolved; search term for search"`
 	Limit   int    `json:"limit,omitempty" jsonschema:"row cap (default 40, max 200)"`
 	Reverse bool   `json:"reverse,omitempty" jsonschema:"deps only: incoming edges (blast radius)"`
 }
@@ -211,7 +211,7 @@ func mcpHandlers(core *ops.Core) map[string]func(*mcp.Server) {
 		},
 		"graph_query": func(server *mcp.Server) {
 			add(server, "graph_query",
-				"SHA-pinned code-graph query over the Knowledge Store (the re-platformed rig surface): overview | entity | search | routes | deps. The scope is derived by the importer's own identity function (codegraph-<repo>-<sha>), so a pin can only ever reach ITS revision's graph. Refusals: no store root (co-located access only), unpinned query, RIG_EXPECTED_SHA mismatch, unknown revision (lists the ingested ones)",
+				"SHA-pinned code-graph query over the Knowledge Store (the re-platformed rig surface): overview | entity | search | routes | deps | unresolved. Edges carry their attributes (matched-route confidence/method/route, wire extras like target_origin, snapshot_id, target name); overview reports pendingRelationCount — edges whose target lives in another scope, parked instead of dropped (#1135) — and unresolved lists the parked edges touching one entity. The scope is derived by the importer's own identity function (codegraph-<repo>-<sha>), so a pin can only ever reach ITS revision's graph. Refusals: no store root (co-located access only), unpinned query, RIG_EXPECTED_SHA mismatch, unknown revision (lists the ingested ones)",
 				func(ctx context.Context, req *mcp.CallToolRequest, in graphQueryIn) (*ops.GraphQueryResult, error) {
 					return core.GraphQuery(ctx, ops.GraphQueryInput{
 						Repo:    in.Repo,
