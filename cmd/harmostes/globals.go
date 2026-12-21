@@ -24,6 +24,9 @@ type globals struct {
 	graphTarget  string
 	graphLimit   int
 	graphReverse bool
+	graphDepth   int
+	graphTo      string
+	graphKinds   string
 }
 
 func registerFlags(fs *flag.FlagSet, g *globals) {

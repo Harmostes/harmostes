@@ -67,12 +67,15 @@ type attemptWaitIn struct {
 }
 
 type graphQueryIn struct {
-	Repo    string `json:"repo" jsonschema:"canonical repo identity (owner/name) the graph was ingested for"`
-	SHA     string `json:"sha,omitempty" jsonschema:"revision pin (7..40 hex) — required unless RIG_EXPECTED_SHA is armed on the server"`
-	Op      string `json:"op,omitempty" jsonschema:"overview (default) | entity | search | routes | deps"`
-	Target  string `json:"target,omitempty" jsonschema:"entity id (32-hex content hash) or exact name for entity/deps; search term for search"`
-	Limit   int    `json:"limit,omitempty" jsonschema:"row cap (default 40, max 200)"`
-	Reverse bool   `json:"reverse,omitempty" jsonschema:"deps only: incoming edges (blast radius)"`
+	Repo    string   `json:"repo" jsonschema:"canonical repo identity (owner/name) the graph was ingested for"`
+	SHA     string   `json:"sha,omitempty" jsonschema:"revision pin (7..40 hex) — required unless RIG_EXPECTED_SHA is armed on the server"`
+	Op      string   `json:"op,omitempty" jsonschema:"overview (default) | entity | search | routes | deps | callers | callees | impact | path | implementations"`
+	Target  string   `json:"target,omitempty" jsonschema:"entity id (32-hex content hash) or exact name for entity/deps/callers/callees/impact/path/implementations; search term for search"`
+	Limit   int      `json:"limit,omitempty" jsonschema:"row cap (default 40, max 200)"`
+	Reverse bool     `json:"reverse,omitempty" jsonschema:"deps only: incoming edges (blast radius)"`
+	Depth   int      `json:"depth,omitempty" jsonschema:"impact only: reverse BFS depth 1..5 (default 2)"`
+	To      string   `json:"to,omitempty" jsonschema:"path only: destination entity id (32-hex content hash) or exact name"`
+	Kinds   []string `json:"kinds,omitempty" jsonschema:"optional edge-kind allowlist (callers, callees, impact, path, implementations); empty = every kind"`
 }
 
 // ---- tool outputs (thin wrappers where a named envelope helps) ----
@@ -211,7 +214,7 @@ func mcpHandlers(core *ops.Core) map[string]func(*mcp.Server) {
 		},
 		"graph_query": func(server *mcp.Server) {
 			add(server, "graph_query",
-				"SHA-pinned code-graph query over the Knowledge Store (the re-platformed rig surface): overview | entity | search | routes | deps. The scope is derived by the importer's own identity function (codegraph-<repo>-<sha>), so a pin can only ever reach ITS revision's graph. Refusals: no store root (co-located access only), unpinned query, RIG_EXPECTED_SHA mismatch, unknown revision (lists the ingested ones)",
+				"SHA-pinned code-graph query over the Knowledge Store (the re-platformed rig surface): overview | entity | search | routes | deps | callers | callees | impact | path | implementations. callers/callees are direct kind-filterable edges; impact is the reverse BFS (depth 1..5, default 2, returns affected entities with hops + discovery edges); path is the shortest directed route (needs to); implementations resolves implements/extends/overrides neighbours (empty + note when the snapshot has none). The scope is derived by the importer's own identity function (codegraph-<repo>-<sha>), so a pin can only ever reach ITS revision's graph. Refusals: no store root (co-located access only), unpinned query, RIG_EXPECTED_SHA mismatch, unknown revision (lists the ingested ones)",
 				func(ctx context.Context, req *mcp.CallToolRequest, in graphQueryIn) (*ops.GraphQueryResult, error) {
 					return core.GraphQuery(ctx, ops.GraphQueryInput{
 						Repo:    in.Repo,
@@ -220,6 +223,9 @@ func mcpHandlers(core *ops.Core) map[string]func(*mcp.Server) {
 						Target:  in.Target,
 						Limit:   in.Limit,
 						Reverse: in.Reverse,
+						Depth:   in.Depth,
+						To:      in.To,
+						Kinds:   in.Kinds,
 					})
 				})
 		},

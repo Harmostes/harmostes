@@ -6,6 +6,7 @@ package ops
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -331,4 +332,479 @@ func TestGraphQueryArmingIsRepoScoped(t *testing.T) {
 	if _, err = core.GraphQuery(ctx, GraphQueryInput{Repo: graphTestRepo}); err != nil {
 		t.Fatalf("armed repo omission must serve the armed revision: %v", err)
 	}
+}
+
+// Fixture identities (the importer's own content-hash ids for the
+// vendored snapshot fixture):
+//
+//	5a91f0d2… server module "src"   ← declared by the server route, depended on by the service
+//	54f0a328… consumer module "src" ← declared by the client route
+//	2a2a9178… server route  "/api/orders/list" (role=server)
+//	7dbc6d76… client route  "/api/orders/list" (role=client) — matched-route → 2a2a9178, declares → 54f0a328
+//	93a081dc… service "consumer" — depends_on → 5a91f0d2
+//	b1e0c0de… symbol "listOrdersThroughHelper" (isolated: no edges)
+const (
+	fixtureServerModule   = "5a91f0d2c29a914dcf2dff3e828df834"
+	fixtureConsumerModule = "54f0a328fd1891d48159b94f91541c75"
+	fixtureServerRoute    = "2a2a91789efbf3a7e13fc413aa8ba909"
+	fixtureClientRoute    = "7dbc6d76cc81f49ec323112107565d06"
+	fixtureSymbol         = "b1e0c0de000000000000000000000001"
+	fixtureService        = "93a081dc80c2b3cc331d876d1fa3a485"
+)
+
+func graphIDs(es []GraphEntity) []string {
+	out := make([]string, 0, len(es))
+	for _, e := range es {
+		out = append(out, e.ID)
+	}
+	return out
+}
+
+func graphEdgeKeys(edges []GraphEdge) []string {
+	out := make([]string, 0, len(edges))
+	for _, e := range edges {
+		out = append(out, e.From+"--"+e.Kind+"-->"+e.To)
+	}
+	return out
+}
+
+func TestGraphQueryCallersCallees(t *testing.T) {
+	core := graphTestCore(t)
+	ctx := context.Background()
+	base := GraphQueryInput{Repo: graphTestRepo, SHA: graphTestSHA}
+
+	// callers of the server route: the client route's matched-route edge.
+	in := base
+	in.Op, in.Target = GraphOpCallers, fixtureServerRoute
+	res, err := core.GraphQuery(ctx, in)
+	if err != nil {
+		t.Fatalf("callers: %v", err)
+	}
+	if res.Entity == nil || res.Entity.ID != fixtureServerRoute {
+		t.Fatalf("callers entity = %+v, want the server route", res.Entity)
+	}
+	if got, want := graphEdgeKeys(res.Edges), []string{fixtureClientRoute + "--matched-route-->" + fixtureServerRoute}; !equalStrings(got, want) {
+		t.Fatalf("callers edges = %v, want %v", got, want)
+	}
+	if got := graphIDs(res.Entities); !equalStrings(got, []string{fixtureClientRoute}) {
+		t.Fatalf("callers entities = %v, want the client route", got)
+	}
+
+	// callees of the client route: declares → consumer module + matched-route → server route.
+	in.Op, in.Target = GraphOpCallees, fixtureClientRoute
+	res, err = core.GraphQuery(ctx, in)
+	if err != nil {
+		t.Fatalf("callees: %v", err)
+	}
+	if len(res.Edges) != 2 {
+		t.Fatalf("callees edges = %v, want 2", graphEdgeKeys(res.Edges))
+	}
+	if got := graphIDs(res.Entities); !equalStrings(got, []string{fixtureServerRoute, fixtureConsumerModule}) {
+		t.Fatalf("callees entities = %v, want the two endpoints sorted by id", got)
+	}
+
+	// callees with an edge-kind allowlist (/case-insensitive).
+	in = base
+	in.Op, in.Target, in.Kinds = GraphOpCallees, fixtureClientRoute, []string{"DECLARES"}
+	res, err = core.GraphQuery(ctx, in)
+	if err != nil {
+		t.Fatalf("callees kind filter: %v", err)
+	}
+	if got, want := graphEdgeKeys(res.Edges), []string{fixtureClientRoute + "--declares-->" + fixtureConsumerModule}; !equalStrings(got, want) {
+		t.Fatalf("callees kind filter edges = %v, want %v", got, want)
+	}
+	if got := graphIDs(res.Entities); !equalStrings(got, []string{fixtureConsumerModule}) {
+		t.Fatalf("callees kind filter entities = %v, want only the kept endpoint", got)
+	}
+
+	// A kind nothing matches answers empty, not an error.
+	in.Kinds = []string{"calls"}
+	res, err = core.GraphQuery(ctx, in)
+	if err != nil {
+		t.Fatalf("unknown kind filter: %v", err)
+	}
+	if len(res.Edges) != 0 || len(res.Entities) != 0 {
+		t.Fatalf("unknown kind filter = %v / %v, want empty", graphEdgeKeys(res.Edges), graphIDs(res.Entities))
+	}
+
+	// limit caps the edge rows and marks truncation; neighbours follow the kept rows.
+	in = base
+	in.Op, in.Target, in.Limit = GraphOpCallees, fixtureClientRoute, 1
+	res, err = core.GraphQuery(ctx, in)
+	if err != nil {
+		t.Fatalf("callees limit: %v", err)
+	}
+	if len(res.Edges) != 1 || !res.Truncated {
+		t.Fatalf("callees limit 1 = %d edges truncated=%v, want 1 + truncated", len(res.Edges), res.Truncated)
+	}
+	if len(res.Entities) != 1 {
+		t.Fatalf("neighbours = %v, want exactly the kept edge's endpoint", graphIDs(res.Entities))
+	}
+
+	// Isolated symbol: empty neighbours, no error.
+	in = base
+	in.Op, in.Target = GraphOpCallers, fixtureSymbol
+	res, err = core.GraphQuery(ctx, in)
+	if err != nil {
+		t.Fatalf("isolated callers: %v", err)
+	}
+	if len(res.Edges) != 0 || len(res.Entities) != 0 {
+		t.Fatalf("isolated callers = %v / %v, want empty", graphEdgeKeys(res.Edges), graphIDs(res.Entities))
+	}
+
+	// Missing target refuses.
+	for _, op := range []string{GraphOpCallers, GraphOpCallees, GraphOpImpact, GraphOpPath, GraphOpImplementations} {
+		if _, err = core.GraphQuery(ctx, GraphQueryInput{Repo: graphTestRepo, SHA: graphTestSHA, Op: op}); err == nil || !strings.Contains(err.Error(), "target") {
+			t.Fatalf("%s without target: want a target refusal, got %v", op, err)
+		}
+	}
+}
+
+func TestGraphQueryImpact(t *testing.T) {
+	core := graphTestCore(t)
+	ctx := context.Background()
+
+	// depth 1 on the server module: the server route (declares) and the service (depends_on).
+	res, err := core.GraphQuery(ctx, GraphQueryInput{
+		Repo: graphTestRepo, SHA: graphTestSHA, Op: GraphOpImpact,
+		Target: fixtureServerModule, Depth: 1,
+	})
+	if err != nil {
+		t.Fatalf("impact depth 1: %v", err)
+	}
+	if res.Entity == nil || res.Entity.ID != fixtureServerModule {
+		t.Fatalf("impact target = %+v, want the server module", res.Entity)
+	}
+	gotIDs := graphIDs(res.Entities)
+	if !equalStrings(gotIDs, []string{fixtureServerRoute, fixtureService}) {
+		t.Fatalf("impact depth 1 entities = %v, want route + service at hops 1", gotIDs)
+	}
+	for _, e := range res.Entities {
+		if e.Hops != 1 {
+			t.Fatalf("entity %s hops = %d, want 1", e.Name, e.Hops)
+		}
+	}
+	wantEdges := []string{
+		fixtureServerRoute + "--declares-->" + fixtureServerModule,
+		fixtureService + "--depends_on-->" + fixtureServerModule,
+	}
+	if got := graphEdgeKeys(res.Edges); !equalStrings(got, wantEdges) {
+		t.Fatalf("impact depth 1 edges = %v, want %v", got, wantEdges)
+	}
+
+	// Default depth is 2: the client route reaches the server module through the server route.
+	res, err = core.GraphQuery(ctx, GraphQueryInput{
+		Repo: graphTestRepo, SHA: graphTestSHA, Op: GraphOpImpact, Target: fixtureServerModule,
+	})
+	if err != nil {
+		t.Fatalf("impact default depth: %v", err)
+	}
+	gotIDs = graphIDs(res.Entities)
+	if !equalStrings(gotIDs, []string{fixtureServerRoute, fixtureService, fixtureClientRoute}) {
+		t.Fatalf("impact default depth entities = %v, want hops order route, service, client route", gotIDs)
+	}
+	if res.Entities[2].Hops != 2 {
+		t.Fatalf("client route hops = %d, want 2", res.Entities[2].Hops)
+	}
+	// The discovery edge into the client route is the matched-route edge.
+	foundMatched := false
+	for _, e := range res.Edges {
+		if e.From == fixtureClientRoute && e.To == fixtureServerRoute && e.Kind == "matched-route" {
+			foundMatched = true
+		}
+	}
+	if !foundMatched {
+		t.Fatalf("impact depth 2 edges = %v, want the matched-route discovery edge", graphEdgeKeys(res.Edges))
+	}
+
+	// depth 3 finds nothing new (the graph ends there).
+	res, err = core.GraphQuery(ctx, GraphQueryInput{
+		Repo: graphTestRepo, SHA: graphTestSHA, Op: GraphOpImpact, Target: fixtureServerModule, Depth: 3,
+	})
+	if err != nil {
+		t.Fatalf("impact depth 3: %v", err)
+	}
+	if len(res.Entities) != 3 {
+		t.Fatalf("impact depth 3 entities = %d, want 3 (same as depth 2)", len(res.Entities))
+	}
+
+	// Kind filter: only depends_on edges walk the reverse graph.
+	res, err = core.GraphQuery(ctx, GraphQueryInput{
+		Repo: graphTestRepo, SHA: graphTestSHA, Op: GraphOpImpact,
+		Target: fixtureServerModule, Depth: 2, Kinds: []string{"depends_on"},
+	})
+	if err != nil {
+		t.Fatalf("impact kind filter: %v", err)
+	}
+	if gotIDs = graphIDs(res.Entities); !equalStrings(gotIDs, []string{fixtureService}) {
+		t.Fatalf("impact kind filter entities = %v, want only the service", gotIDs)
+	}
+
+	// Depth out of range refuses.
+	for _, d := range []int{-1, 6} {
+		_, err = core.GraphQuery(ctx, GraphQueryInput{
+			Repo: graphTestRepo, SHA: graphTestSHA, Op: GraphOpImpact, Target: fixtureServerModule, Depth: d,
+		})
+		wantErr(t, nil, err, "depth must be 1..5")
+	}
+
+	// limit caps affected entities and marks truncation.
+	res, err = core.GraphQuery(ctx, GraphQueryInput{
+		Repo: graphTestRepo, SHA: graphTestSHA, Op: GraphOpImpact, Target: fixtureServerModule, Depth: 2, Limit: 1,
+	})
+	if err != nil {
+		t.Fatalf("impact limit: %v", err)
+	}
+	if len(res.Entities) != 1 || !res.Truncated {
+		t.Fatalf("impact limit 1 = %d entities truncated=%v, want 1 + truncated", len(res.Entities), res.Truncated)
+	}
+	if len(res.Edges) != 1 {
+		t.Fatalf("impact limit 1 edges = %v, want the one discovery edge", graphEdgeKeys(res.Edges))
+	}
+
+	// Determinism: the identical query yields identical JSON bytes.
+	a, err := core.GraphQuery(ctx, GraphQueryInput{Repo: graphTestRepo, SHA: graphTestSHA, Op: GraphOpImpact, Target: fixtureServerModule})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := core.GraphQuery(ctx, GraphQueryInput{Repo: graphTestRepo, SHA: graphTestSHA, Op: GraphOpImpact, Target: fixtureServerModule})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameJSON(t, a, b) {
+		t.Fatal("impact answer is not deterministic")
+	}
+}
+
+func TestGraphQueryPath(t *testing.T) {
+	core := graphTestCore(t)
+	ctx := context.Background()
+	base := GraphQueryInput{Repo: graphTestRepo, SHA: graphTestSHA, Op: GraphOpPath}
+
+	// Two-hop path: client route → server route (matched-route) → server module (declares).
+	in := base
+	in.Target, in.To = fixtureClientRoute, fixtureServerModule
+	res, err := core.GraphQuery(ctx, in)
+	if err != nil {
+		t.Fatalf("path: %v", err)
+	}
+	wantSteps := []GraphStep{
+		{From: fixtureClientRoute, To: fixtureServerRoute, Kind: "matched-route"},
+		{From: fixtureServerRoute, To: fixtureServerModule, Kind: "declares"},
+	}
+	if len(res.Steps) != len(wantSteps) {
+		t.Fatalf("path steps = %+v, want %+v", res.Steps, wantSteps)
+	}
+	for i := range wantSteps {
+		if res.Steps[i] != wantSteps[i] {
+			t.Fatalf("path step %d = %+v, want %+v", i, res.Steps[i], wantSteps[i])
+		}
+	}
+	if got, want := graphIDs(res.Entities), []string{fixtureClientRoute, fixtureServerRoute, fixtureServerModule}; !equalStrings(got, want) {
+		t.Fatalf("path entities = %v, want the path nodes in order %v", got, want)
+	}
+	if res.Note != "" {
+		t.Fatalf("path note = %q, want none", res.Note)
+	}
+
+	// One-hop direct path resolves by name too (the client route by its file-unique id).
+	in = base
+	in.Target, in.To = fixtureClientRoute, fixtureServerRoute
+	res, err = core.GraphQuery(ctx, in)
+	if err != nil {
+		t.Fatalf("path direct: %v", err)
+	}
+	if len(res.Steps) != 1 || res.Steps[0].Kind != "matched-route" {
+		t.Fatalf("path direct steps = %+v, want one matched-route step", res.Steps)
+	}
+
+	// Kind filter excludes the only route: honest empty path with a note naming the kinds.
+	in = base
+	in.Target, in.To, in.Kinds = fixtureClientRoute, fixtureServerModule, []string{"declares"}
+	res, err = core.GraphQuery(ctx, in)
+	if err != nil {
+		t.Fatalf("path kind filter: %v", err)
+	}
+	if len(res.Steps) != 0 || len(res.Entities) != 0 {
+		t.Fatalf("path kind filter = %+v / %v, want empty", res.Steps, graphIDs(res.Entities))
+	}
+	if !strings.Contains(res.Note, "no directed path") || !strings.Contains(res.Note, "declares") {
+		t.Fatalf("path kind filter note = %q, want the honest no-path note naming the searched kinds", res.Note)
+	}
+
+	// Same entity: empty path with a note, not an error.
+	in = base
+	in.Target, in.To = fixtureServerRoute, fixtureServerRoute
+	res, err = core.GraphQuery(ctx, in)
+	if err != nil {
+		t.Fatalf("path same entity: %v", err)
+	}
+	if len(res.Steps) != 0 || len(res.Entities) != 1 || res.Entities[0].ID != fixtureServerRoute {
+		t.Fatalf("path same entity = %+v / %v, want the entity and no steps", res.Steps, graphIDs(res.Entities))
+	}
+	if !strings.Contains(res.Note, "both ends") {
+		t.Fatalf("path same entity note = %q", res.Note)
+	}
+
+	// Missing destination refuses.
+	if _, err = core.GraphQuery(ctx, GraphQueryInput{Repo: graphTestRepo, SHA: graphTestSHA, Op: GraphOpPath, Target: fixtureClientRoute}); err == nil || !strings.Contains(err.Error(), "destination") {
+		t.Fatalf("path without to: want a destination refusal, got %v", err)
+	}
+	// Unknown destination refuses with near matches (resolved like any target).
+	if _, err = core.GraphQuery(ctx, GraphQueryInput{Repo: graphTestRepo, SHA: graphTestSHA, Op: GraphOpPath, Target: fixtureClientRoute, To: "orders"}); err == nil || !strings.Contains(err.Error(), "op=search finds ids") {
+		t.Fatalf("path unknown destination: want the resolution refusal, got %v", err)
+	}
+
+	// Determinism.
+	in = base
+	in.Target, in.To = fixtureClientRoute, fixtureServerModule
+	a, err := core.GraphQuery(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := core.GraphQuery(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameJSON(t, a, b) {
+		t.Fatal("path answer is not deterministic")
+	}
+}
+
+func TestGraphQueryImplementationsVocabularyAbsent(t *testing.T) {
+	core := graphTestCore(t)
+	ctx := context.Background()
+
+	// The fixture snapshot carries declares/depends_on/matched-route only —
+	// implementations answers empty with the vocabulary note, never a
+	// fabricated match.
+	res, err := core.GraphQuery(ctx, GraphQueryInput{
+		Repo: graphTestRepo, SHA: graphTestSHA, Op: GraphOpImplementations, Target: fixtureServerRoute,
+	})
+	if err != nil {
+		t.Fatalf("implementations: %v", err)
+	}
+	if res.Entity == nil || res.Entity.ID != fixtureServerRoute {
+		t.Fatalf("implementations entity = %+v, want the resolved target", res.Entity)
+	}
+	if len(res.Entities) != 0 || len(res.Edges) != 0 {
+		t.Fatalf("implementations without type relations = %v / %v, want empty", graphIDs(res.Entities), graphEdgeKeys(res.Edges))
+	}
+	for _, want := range []string{"no implements/extends/overrides", "declares", "matched-route"} {
+		if !strings.Contains(res.Note, want) {
+			t.Fatalf("implementations note = %q, want it to name %q", res.Note, want)
+		}
+	}
+
+	// A bad target still refuses before the vocabulary note.
+	_, err = core.GraphQuery(ctx, GraphQueryInput{
+		Repo: graphTestRepo, SHA: graphTestSHA, Op: GraphOpImplementations, Target: "definitely-not-an-entity",
+	})
+	wantErr(t, nil, err, "op=search finds ids")
+}
+
+func TestGraphQueryImplementationsPositive(t *testing.T) {
+	// A scope whose vocabulary carries implements relations: both
+	// directions resolve (a struct → its interface, an interface ← its
+	// implementations), kind-filterable.
+	const (
+		repo  = "acme/impl"
+		iface = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		impl  = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+		other = "cccccccccccccccccccccccccccccccc"
+	)
+	dir := t.TempDir()
+	ctx := context.Background()
+	st, err := store.Open(ctx, dir, codegraph.ScopeFor(repo, graphTestSHA))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prov := model.Provenance{Attempt: "att-impl", Node: "snapshot", InputSHA: "facts", At: time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)}
+	ent := func(id, name string) model.EntityWrite {
+		return model.EntityWrite{ID: id, Kind: "symbol", Name: name,
+			Attributes: map[string]string{"ingested_repo": repo, "file": name + ".go", "line": "3"},
+			Provenance: prov}
+	}
+	if err := st.ApplyBatch(ctx,
+		[]model.EntityWrite{ent(iface, "Store"), ent(impl, "SqliteStore"), ent(other, "Other")},
+		[]model.RelationWrite{{FromID: impl, ToID: iface, Kind: "implements", Provenance: prov}},
+	); err != nil {
+		t.Fatalf("apply batch: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	core := NewWithClientAndKnowledge(nil, "test", nil, dir)
+
+	// On the interface: the incoming implements edge.
+	res, err := core.GraphQuery(ctx, GraphQueryInput{Repo: repo, SHA: graphTestSHA, Op: GraphOpImplementations, Target: "Store"})
+	if err != nil {
+		t.Fatalf("implementations on interface: %v", err)
+	}
+	if got, want := graphIDs(res.Entities), []string{impl}; !equalStrings(got, want) {
+		t.Fatalf("implementations of Store = %v, want %v", got, want)
+	}
+	if got, want := graphEdgeKeys(res.Edges), []string{impl + "--implements-->" + iface}; !equalStrings(got, want) {
+		t.Fatalf("implementations edges = %v, want %v", got, want)
+	}
+	if res.Note != "" {
+		t.Fatalf("implementations note = %q, want none", res.Note)
+	}
+
+	// On the implementer: the same edge, outgoing, resolves to the interface.
+	res, err = core.GraphQuery(ctx, GraphQueryInput{Repo: repo, SHA: graphTestSHA, Op: GraphOpImplementations, Target: "SqliteStore"})
+	if err != nil {
+		t.Fatalf("implementations on implementer: %v", err)
+	}
+	if got, want := graphIDs(res.Entities), []string{iface}; !equalStrings(got, want) {
+		t.Fatalf("implementations of SqliteStore = %v, want %v", got, want)
+	}
+
+	// A kinds filter that excludes the type relations answers empty + note.
+	res, err = core.GraphQuery(ctx, GraphQueryInput{
+		Repo: repo, SHA: graphTestSHA, Op: GraphOpImplementations, Target: "Store", Kinds: []string{"calls"},
+	})
+	if err != nil {
+		t.Fatalf("implementations kind filter: %v", err)
+	}
+	if len(res.Entities) != 0 || len(res.Edges) != 0 {
+		t.Fatalf("implementations kind filter = %v / %v, want empty", graphIDs(res.Entities), graphEdgeKeys(res.Edges))
+	}
+	if !strings.Contains(res.Note, "kinds filter") {
+		t.Fatalf("implementations kind filter note = %q", res.Note)
+	}
+
+	// The unrelated entity has no type relations at all.
+	res, err = core.GraphQuery(ctx, GraphQueryInput{Repo: repo, SHA: graphTestSHA, Op: GraphOpImplementations, Target: "Other"})
+	if err != nil {
+		t.Fatalf("implementations on unrelated entity: %v", err)
+	}
+	if len(res.Entities) != 0 || len(res.Edges) != 0 {
+		t.Fatalf("implementations of Other = %v / %v, want empty", graphIDs(res.Entities), graphEdgeKeys(res.Edges))
+	}
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func sameJSON(t *testing.T, a, b any) bool {
+	t.Helper()
+	ab, err := json.Marshal(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bb, err := json.Marshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(ab) == string(bb)
 }
