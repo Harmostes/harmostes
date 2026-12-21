@@ -153,6 +153,14 @@ func Import(ctx context.Context, st *store.ScopeStore, snap *Snapshot, prov mode
 		if f.File != "" {
 			attrs["file"] = f.File
 		}
+		// Generated/ambient classification (the `generated:` search
+		// filter, search damping): ONE deterministic flag computed at
+		// import, so every reader shares the same truth. Path patterns
+		// live in IsGeneratedPath; enola's `synthetic` prop marks
+		// cluster-mode synthetic entities as ambient too.
+		if attrs["synthetic"] != "" || IsGeneratedPath(f.File) {
+			attrs["generated"] = "true"
+		}
 		if f.Line > 0 {
 			attrs["line"] = fmt.Sprintf("%d", f.Line)
 		}

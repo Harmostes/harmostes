@@ -308,3 +308,101 @@ func TestArchitectureCorruptScopeDegrades(t *testing.T) {
 		t.Error("the healthy sibling must not be blinded by the wedged scope")
 	}
 }
+
+// TestArchitectureSearchFilters: the scope page search box drives the
+// shared search DSL (store.ParseSearchQuery) — filters narrow the hit
+// table, generated matches are damped after non-generated ones, and a
+// malformed filter is stated on the page (arch-search-error), never
+// silently treated as free text.
+func TestArchitectureSearchFilters(t *testing.T) {
+	root := t.TempDir()
+	scope := "codegraph-acme-widget-abc1234def0"
+	st, err := store.Open(context.Background(), root, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed := []model.EntityWrite{
+		{ID: "e-route", Kind: "route", Name: "/api/orders/list",
+			Attributes: map[string]string{"file": "server/routes/orders.js", "line": "8", "language": "javascript", "ingested_repo": "acme/widget"},
+			Provenance: archProv("s")},
+		{ID: "e-module", Kind: "module", Name: "src",
+			Attributes: map[string]string{"file": "server/src/index.js", "line": "1", "language": "javascript", "ingested_repo": "acme/widget"},
+			Provenance: archProv("s")},
+		{ID: "e-symbol", Kind: "symbol", Name: "listOrders",
+			Attributes: map[string]string{"file": "consumer/src/orders.ts", "line": "3", "language": "typescript", "ingested_repo": "acme/widget"},
+			Provenance: archProv("s")},
+		{ID: "e-gen", Kind: "symbol", Name: "ordersGenerated",
+			Attributes: map[string]string{"file": "server/orders.pb.go", "line": "1", "language": "go", "generated": "true", "ingested_repo": "acme/widget"},
+			Provenance: archProv("s")},
+	}
+	for _, e := range seed {
+		if err := st.UpsertEntity(context.Background(), e); err != nil {
+			t.Fatalf("upsert %s: %v", e.ID, err)
+		}
+	}
+	_ = st.Close()
+	ts := archServer(t, root)
+
+	// kind: narrows to the route; the placeholder advertises the DSL.
+	code, body := archGet(t, ts, "/architecture/"+scope+"?q=kind:route")
+	if code != 200 || !strings.Contains(body, `data-testid="arch-entity-table"`) {
+		t.Fatalf("kind:route search = %d, want the entity table", code)
+	}
+	if !strings.Contains(body, "/api/orders/list") || strings.Contains(body, "listOrders") || strings.Contains(body, "ordersGenerated") {
+		t.Errorf("kind:route hit table leaked non-route entities")
+	}
+	if !strings.Contains(body, `placeholder="Search — text, or kind:route path:services/ language:go generated:false"`) {
+		t.Error("search box placeholder must advertise the filter DSL")
+	}
+
+	// path: server/ selects the server facts and drops the consumer symbol;
+	// the generated row is damped after the non-generated ones.
+	code, body = archGet(t, ts, "/architecture/"+scope+"?q=path:server/")
+	if code != 200 || !strings.Contains(body, `data-testid="arch-entity-table"`) {
+		t.Fatalf("path:server/ search = %d, want the entity table", code)
+	}
+	genAt := strings.Index(body, "ordersGenerated")
+	modAt := strings.Index(body, `>src<`)
+	if genAt < 0 || modAt < 0 {
+		t.Fatalf("path:server/ must include the server module and the generated file (gen=%d mod=%d)", genAt, modAt)
+	}
+	if genAt < modAt {
+		t.Error("generated match must be damped below the non-generated module")
+	}
+	if strings.Contains(body, "listOrders") {
+		t.Error("path:server/ must not match the consumer/ symbol")
+	}
+
+	// language: and generated: filters reach the shared filter match.
+	for _, tc := range []struct{ q, want, not string }{
+		{"language:typescript", "listOrders", "/api/orders/list"},
+		{"generated:true", "ordersGenerated", "listOrders"},
+		{"kind:symbol+orders", "ordersGenerated", "/api/orders/list"},
+	} {
+		code, body = archGet(t, ts, "/architecture/"+scope+"?q="+tc.q)
+		if code != 200 || !strings.Contains(body, `data-testid="arch-entity-table"`) {
+			t.Fatalf("search %q = %d, want the entity table", tc.q, code)
+		}
+		if !strings.Contains(body, tc.want) {
+			t.Errorf("search %q missing hit %q", tc.q, tc.want)
+		}
+		if strings.Contains(body, tc.not) {
+			t.Errorf("search %q leaked %q", tc.q, tc.not)
+		}
+	}
+
+	// Malformed filter: stated on the page, supported keys named, no table
+	// and no "no matches" claim.
+	code, body = archGet(t, ts, "/architecture/"+scope+"?q=bogus:x")
+	if code != 200 || !strings.Contains(body, `data-testid="arch-search-error"`) {
+		t.Fatalf("bad filter search = %d, want arch-search-error", code)
+	}
+	for _, want := range []string{"unknown search filter", "kind, path, language, generated"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("search error missing %q", want)
+		}
+	}
+	if strings.Contains(body, `data-testid="arch-entity-table"`) || strings.Contains(body, `data-testid="arch-search-empty"`) {
+		t.Error("a malformed filter must not render a hit table or the no-matches state")
+	}
+}
