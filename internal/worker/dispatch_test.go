@@ -462,6 +462,7 @@ func TestJobEnvAllowlistCarriesCLIAliases(t *testing.T) {
 		{"FORGEJO_TOKEN", "the fj CLI's env fallback — without it the inline-thread protocol's Forgejo leg dies to prose"},
 		{"GH_TOKEN", "gh's native env — without it the protocol's GitHub leg dies to prose"},
 		{"LITELLM_FALLBACKS", "the extension's override knob is a pool-pod-only no-op without it (#359 r4 P4.1)"},
+		{"HARMOSTES_AGENT_MODEL", "the run-model chain's third tier (profile windows → template → deployment default) is a pool-pod-only no-op without it — an inactive profile window left every agent run with an empty model (#1142)"},
 		{"LITELLM_PRIMARY_TIMEOUT_S", "the failover-deadline override is a pool-pod-only no-op without it (2026-11-14 reactiveness — same #359 failure shape, one knob later)"},
 		// HARMOSTES_FORGEJO_BOT_TOKEN/_HOST: RETIRED (#749 Phase 3, owner
 		// ruling 2026-10-24 — one credential serves every workflow). The
@@ -491,15 +492,16 @@ func TestJobEnvAllowlistCarriesCLIAliases(t *testing.T) {
 	// is the same silent failure one indirection later.
 	t.Setenv("FORGEJO_TOKEN", "probe-forge")
 	t.Setenv("GH_TOKEN", "probe-gh")
+	t.Setenv("HARMOSTES_AGENT_MODEL", "probe-model")
 	forwarded := map[string]bool{}
 	for _, kv := range jobCredentialEnv(nil) {
-		for _, name := range []string{"FORGEJO_TOKEN", "GH_TOKEN"} {
-			if kv == name+"=probe-"+map[string]string{"FORGEJO_TOKEN": "forge", "GH_TOKEN": "gh"}[name] {
+		for _, name := range []string{"FORGEJO_TOKEN", "GH_TOKEN", "HARMOSTES_AGENT_MODEL"} {
+			if kv == name+"=probe-"+map[string]string{"FORGEJO_TOKEN": "forge", "GH_TOKEN": "gh", "HARMOSTES_AGENT_MODEL": "model"}[name] {
 				forwarded[name] = true
 			}
 		}
 	}
-	for _, name := range []string{"FORGEJO_TOKEN", "GH_TOKEN"} {
+	for _, name := range []string{"FORGEJO_TOKEN", "GH_TOKEN", "HARMOSTES_AGENT_MODEL"} {
 		if !forwarded[name] {
 			t.Errorf("jobCredentialEnv does not forward %s from the process env", name)
 		}

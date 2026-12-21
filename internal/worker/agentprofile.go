@@ -20,16 +20,36 @@ func FetchAgentProfile(ctx context.Context, cl client.Client, namespace, name st
 	return &p, nil
 }
 
-// ResolveModelWithProfile is the phase-1a resolution chain (ADR-0011
-// amendment, "Materialization" ordering): profile windows first; when no
-// window matches, the template's own resolution (its windows, then its base
-// model). A nil profile is the inert default — the spec decides alone,
-// byte-identical to the pre-profile behavior.
-func ResolveModelWithProfile(p *v1alpha1.AgentProfile, wf *v1alpha1.Workflow, now time.Time) string {
+// ResolveModelWithProfile is the model precedence chain (ADR-0011
+// amendment, "Materialization" ordering; the fleet precedence of
+// 2026-10-25): profile windows first; when no window matches, the
+// template's own resolution (its windows, then its base model); when
+// that is empty too, the deployment's generic default
+// (HARMOSTES_AGENT_MODEL, forwarded into the attempt Job by the
+// dispatcher's env allowlist). A nil profile is the inert default — the
+// spec decides alone, byte-identical to the pre-profile behavior.
+//
+// The worker must apply the result to wf.Spec.Agent.Model BEFORE the
+// graph compiles and the session meta is built: the pin-once contract
+// (#494) is that pi args, node config, session metadata and the agent
+// label all carry the SAME model. An empty result is legitimate only
+// when every tier is empty (pi's built-in default applies; nothing
+// invented here) — a windowed profile that does not match the clock
+// must land on the generic default, never on empty (#1142: the prod
+// profile's single 22:00–08:00 Asia/Shanghai window left every agent
+// run outside it with an empty model, and the provider answered an
+// empty completion).
+func ResolveModelWithProfile(p *v1alpha1.AgentProfile, wf *v1alpha1.Workflow, now time.Time, getenv func(string) string) string {
 	if p != nil {
 		if m := p.Spec.ResolveModel(now); m != "" {
 			return m
 		}
 	}
-	return wf.Spec.Agent.ResolveModel(now)
+	if m := wf.Spec.Agent.ResolveModel(now); m != "" {
+		return m
+	}
+	if getenv != nil {
+		return getenv("HARMOSTES_AGENT_MODEL")
+	}
+	return ""
 }

@@ -33,31 +33,57 @@ func TestFetchAgentProfileNamedMiss(t *testing.T) {
 
 func TestResolveModelWithProfileChain(t *testing.T) {
 	now := time.Date(2026, 10, 26, 17, 30, 0, 0, time.UTC) // 18:30 Europe/Paris
+	noEnv := func(string) string { return "" }
+	withDefault := func(k string) string {
+		if k == "HARMOSTES_AGENT_MODEL" {
+			return "default-model"
+		}
+		return ""
+	}
 	wf := &v1alpha1.Workflow{}
 	wf.Spec.Agent.Model = "base-model"
 	wf.Spec.Agent.Models = []v1alpha1.ModelWindow{{Model: "spec-window", Start: "00:00", End: "23:59", TZ: "UTC"}}
 
 	// nil profile → the spec decides alone (inert default).
-	if got := ResolveModelWithProfile(nil, wf, now); got != "spec-window" {
+	if got := ResolveModelWithProfile(nil, wf, now, noEnv); got != "spec-window" {
 		t.Fatalf("nil profile: got %q, want spec-window", got)
 	}
 	// Profile window matched → wins over the spec entirely.
 	hit := &v1alpha1.AgentProfile{Spec: v1alpha1.AgentProfileSpec{
 		Models: []v1alpha1.ModelWindow{{Model: "profile-model", Start: "16:00", End: "02:00", TZ: "Europe/Paris"}}}}
-	if got := ResolveModelWithProfile(hit, wf, now); got != "profile-model" {
+	if got := ResolveModelWithProfile(hit, wf, now, noEnv); got != "profile-model" {
 		t.Fatalf("profile hit: got %q, want profile-model", got)
 	}
 	// Profile missed → template fallback (spec windows, then base).
 	miss := &v1alpha1.AgentProfile{Spec: v1alpha1.AgentProfileSpec{
 		Models: []v1alpha1.ModelWindow{{Model: "profile-model", Start: "03:00", End: "04:00", TZ: "UTC"}}}}
-	if got := ResolveModelWithProfile(miss, wf, now); got != "spec-window" {
+	if got := ResolveModelWithProfile(miss, wf, now, noEnv); got != "spec-window" {
 		t.Fatalf("profile miss: got %q, want spec-window (template fallback)", got)
 	}
 	// Profile missed AND spec windowless → the spec's base model.
 	bare := &v1alpha1.Workflow{}
 	bare.Spec.Agent.Model = "bare-base"
-	if got := ResolveModelWithProfile(miss, bare, now); got != "bare-base" {
+	if got := ResolveModelWithProfile(miss, bare, now, noEnv); got != "bare-base" {
 		t.Fatalf("profile miss, windowless spec: got %q, want bare-base", got)
+	}
+
+	// #1142: a windowed profile that misses the clock, with a template that
+	// carries no model (model: "" BY DESIGN in the pr-review template),
+	// MUST land on the deployment's generic default — never on empty.
+	empty := &v1alpha1.Workflow{} // no spec model, no windows (the template shape)
+	inactive := &v1alpha1.AgentProfile{Spec: v1alpha1.AgentProfileSpec{
+		Models: []v1alpha1.ModelWindow{{Model: "profile-model", Start: "22:00", End: "08:00", TZ: "Asia/Shanghai"}}}}
+	daytime := time.Date(2026, 12, 21, 12, 30, 0, 0, time.UTC) // 20:30 Asia/Shanghai — outside the window
+	if got := ResolveModelWithProfile(inactive, empty, daytime, withDefault); got != "default-model" {
+		t.Fatalf("profile miss + windowless template: got %q, want the deployment default (HARMOSTES_AGENT_MODEL)", got)
+	}
+	// nil profile + windowless template + deployment default → the default.
+	if got := ResolveModelWithProfile(nil, empty, daytime, withDefault); got != "default-model" {
+		t.Fatalf("nil profile + windowless template: got %q, want the deployment default", got)
+	}
+	// Every tier empty → empty (pi's built-in default applies; nothing invented).
+	if got := ResolveModelWithProfile(inactive, empty, daytime, noEnv); got != "" {
+		t.Fatalf("all tiers empty: got %q, want empty", got)
 	}
 }
 

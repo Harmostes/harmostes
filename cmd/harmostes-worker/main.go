@@ -449,23 +449,27 @@ func runOneShot() {
 	// a misconfigured decision surface must never silently degrade to the
 	// old behavior.
 	var profile *v1alpha1.AgentProfile
-	if ref := v1alpha1.AgentProfileRefFromEnv(os.Getenv); ref != "" {
+	profileRef := v1alpha1.AgentProfileRefFromEnv(os.Getenv)
+	if profileRef != "" {
 		var err error
-		profile, err = worker.FetchAgentProfile(ctx, cl, namespace, ref)
+		profile, err = worker.FetchAgentProfile(ctx, cl, namespace, profileRef)
 		if err != nil {
-			fatal("agent profile: %v — the deployment wired HARMOSTES_AGENT_PROFILE=%s; fix the profile or unset it", err, ref)
+			fatal("agent profile: %v — the deployment wired HARMOSTES_AGENT_PROFILE=%s; fix the profile or unset it", err, profileRef)
 		}
 		if cause := profile.Spec.CompatibilityCause(version.Version); cause != "" {
-			fatal("agent profile %s: %s", ref, cause)
+			fatal("agent profile %s: %s", profileRef, cause)
 		}
-		if m := profile.Spec.ResolveModel(time.Now()); m != "" {
-			wf.Spec.Agent.Model = m
-		} else {
-			wf.Spec.Agent.Model = wf.Spec.Agent.ResolveModel(time.Now())
-		}
-		logf("agent profile %s: model %s (kernel %s compatible)", ref, wf.Spec.Agent.Model, version.Version)
-	} else {
-		wf.Spec.Agent.Model = wf.Spec.Agent.ResolveModel(time.Now())
+	}
+	// One chain, one pinned value (#494, #1142): profile windows → the
+	// template's own windows/model → the deployment's generic default
+	// (HARMOSTES_AGENT_MODEL, forwarded into the Job by the dispatcher's
+	// env allowlist — it is a model id, not a credential). The result is
+	// written into the spec so pi args, node config, session metadata and
+	// the agent label all carry the same model; a windowed profile that
+	// does not match the clock lands on the default, never on empty.
+	wf.Spec.Agent.Model = worker.ResolveModelWithProfile(profile, wf, time.Now(), os.Getenv)
+	if profileRef != "" {
+		logf("agent profile %s: model %s (kernel %s compatible)", profileRef, wf.Spec.Agent.Model, version.Version)
 	}
 
 	// three-tier 1b (#786): validate the materialized runtime BEFORE the
