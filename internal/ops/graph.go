@@ -77,6 +77,10 @@ type GraphQueryResult struct {
 	Entities []GraphEntity `json:"entities,omitempty"`
 	Edges    []GraphEdge   `json:"edges,omitempty"`
 
+	// search: the parsed key:value filters that narrowed the answer
+	// (kind/path/language/generated) — the caller sees what was applied.
+	Filters map[string]string `json:"filters,omitempty"`
+
 	Truncated bool `json:"truncated,omitempty"`
 }
 
@@ -183,9 +187,16 @@ func (c *Core) GraphQuery(ctx context.Context, in GraphQueryInput) (*GraphQueryR
 		}
 	case GraphOpSearch:
 		if strings.TrimSpace(in.Target) == "" {
-			return nil, errors.New("search needs a target (the term; FTS over entity names and descriptions)")
+			return nil, errors.New("search needs a target (the query — free text plus optional kind:/path:/language:/generated: filters; FTS over entity names and descriptions)")
 		}
-		rows, err := st.SearchEntities(ctx, in.Target, limit+1)
+		// The shared search DSL: parsed once here, the same parser the UI
+		// search box calls; an unknown key: refuses instead of silently
+		// becoming an FTS phrase.
+		filter, err := store.ParseSearchQuery(in.Target)
+		if err != nil {
+			return nil, err
+		}
+		rows, err := st.SearchEntitiesFiltered(ctx, filter, limit+1)
 		if err != nil {
 			return nil, err
 		}
@@ -194,6 +205,7 @@ func (c *Core) GraphQuery(ctx context.Context, in GraphQueryInput) (*GraphQueryR
 			out.Truncated = true
 		}
 		out.Entities = graphEntities(rows)
+		out.Filters = filter.Applied()
 	case GraphOpEntity, GraphOpDeps:
 		if strings.TrimSpace(in.Target) == "" {
 			return nil, fmt.Errorf("%s needs a target (an entity id — 32-hex content hash — or its exact name; op=search finds ids)", op)
