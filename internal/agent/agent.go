@@ -14,6 +14,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -204,9 +205,16 @@ func Task(ctx context.Context, sess PiSession, gate Gate, task string, maxFixes 
 			// or an unhealthy upstream surfaces as ~100ms empty turns, not
 			// errors. Fail the turn LOUDLY, naming the model, instead of
 			// feeding empty text to the gate loop and burning silent retries.
-			return capture, turnUsage, fmt.Errorf(
+			// The provider's own error (captured from the assistant
+			// message_end) rides along when pi recorded one — the generic
+			// hint alone hid the cause on 2026-12-21.
+			msg := fmt.Sprintf(
 				"model %s returned an EMPTY completion (0 tokens) — check the provider catalog and the key's model access groups",
 				cfg.sessionMeta.Model)
+			if capture.AssistantError != "" {
+				msg += " — provider error: " + capture.AssistantError
+			}
+			return capture, turnUsage, errors.New(msg)
 		}
 		// Extension handler throws (r5/r6): pi continues with the throwing
 		// extension inert — the count on the turn span makes that visible in

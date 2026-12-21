@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 )
@@ -401,4 +402,51 @@ func TestBudgetStats(t *testing.T) {
 			t.Fatalf("round trip lost BudgetStats: %#v", back.Budget)
 		}
 	})
+}
+
+func TestMessageEndProviderError(t *testing.T) {
+	long := strings.Repeat("x", 700)
+	tests := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{
+			name: "provider error message captured",
+			raw:  `{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"403: model not available for this key"}}`,
+			want: "403: model not available for this key",
+		},
+		{
+			name: "stopReason error without message",
+			raw:  `{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error"}}`,
+			want: "stopReason=error (provider gave no error message)",
+		},
+		{
+			name: "normal stop carries no error",
+			raw:  `{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"hi"}],"stopReason":"stop"}}`,
+			want: "",
+		},
+		{
+			name: "non-assistant message ignored",
+			raw:  `{"type":"message_end","message":{"role":"user","content":[],"stopReason":"error","errorMessage":"nope"}}`,
+			want: "",
+		},
+		{
+			name: "malformed json returns empty",
+			raw:  `{bad json}`,
+			want: "",
+		},
+		{
+			name: "long provider message is capped",
+			raw:  `{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"` + long + `"}}`,
+			want: long[:600] + "…",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := messageEndProviderError(json.RawMessage(tt.raw)); got != tt.want {
+				t.Errorf("messageEndProviderError() = %q, want %q", got, tt.want)
+			}
+		})
+	}
 }

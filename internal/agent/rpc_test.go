@@ -298,3 +298,50 @@ func TestExtensionErrorAttribution(t *testing.T) {
 		}
 	}
 }
+
+// TestRPCProviderErrorCapture: a provider failure arrives as an assistant
+// message_end with stopReason=error + errorMessage and no content — Prompt
+// must capture the provider's message so the empty-completion failure can
+// name it (2026-12-21 review outage: an 84ms provider error was reported as
+// a generic "EMPTY completion" with no cause).
+func TestRPCProviderErrorCapture(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not available")
+	}
+	dir := t.TempDir()
+	fake := filepath.Join(dir, "fakepi")
+	script := strings.Join([]string{
+		"#!/usr/bin/env bash",
+		"while IFS= read -r line; do",
+		"  case \"$line\" in",
+		"    *'\"type\":\"abort\"'*) exit 0 ;;",
+		"  esac",
+		"  echo '{\"type\":\"message_end\",\"message\":{\"role\":\"assistant\",\"content\":[],\"stopReason\":\"error\",\"errorMessage\":\"403: model not available for this key\"}}'",
+		"  echo '{\"type\":\"agent_end\"}'",
+		"done",
+		"",
+	}, "\n")
+	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	rpc, err := NewRPC(ctx, RPCOptions{PiPath: fake, Workdir: "."})
+	if err != nil {
+		t.Fatalf("NewRPC: %v", err)
+	}
+	defer func() { _ = rpc.Abort(context.Background()) }()
+	_, _, usage, capture, err := rpc.Prompt(ctx, "do the task", "initial task")
+	if err != nil {
+		t.Fatalf("prompt: %v", err)
+	}
+	if !capture.AssistantMessageEnd {
+		t.Fatal("AssistantMessageEnd not set for the assistant message_end")
+	}
+	if capture.Response != "" || usage.Output != 0 {
+		t.Fatalf("error message_end must be empty: response=%q usage=%+v", capture.Response, usage)
+	}
+	if capture.AssistantError != "403: model not available for this key" {
+		t.Fatalf("AssistantError = %q, want the provider's message", capture.AssistantError)
+	}
+}

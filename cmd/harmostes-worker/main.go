@@ -702,6 +702,14 @@ func runOneShot() {
 			LineageDir:  lineageDir,
 			SessionID:   sessionID,
 			Log: func(ev agent.Event) {
+				// pi's stderr lines arrive as _pi_log events with the text in
+				// Message — the only place pi's own diagnostics (provider
+				// errors, extension failures) reach the pod log. Dropping it
+				// kept the 2026-12-21 review outage invisible.
+				if ev.Message != "" {
+					logfFn("agent: %s %s %s", ev.Type, ev.ToolName, ev.Message)
+					return
+				}
 				logfFn("agent: %s %s", ev.Type, ev.ToolName)
 			},
 		},
