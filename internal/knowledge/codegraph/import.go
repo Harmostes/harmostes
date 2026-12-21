@@ -65,10 +65,14 @@ type Stats struct {
 	// OUTSIDE this snapshot — the SCOPE gap (a cluster-mode cross-repo
 	// matched-route, or a relation into a repo this single-repo snapshot
 	// does not index). Distinct from the format gap: the id is valid, the
-	// peer is simply not here. Surfaced separately so an operator can tell
-	// "old wire format" from "cluster edge dropped by single-repo mode".
+	// peer is simply not here. Since #1135 these edges are PARKED in
+	// pending_relations instead of dropped; the count is the parked-this-
+	// import number.
 	SkippedOutOfSnapshot int
-	ParseErrors          int
+	// Promoted counts parked edges that became real relations during this
+	// import (their target arrived with it).
+	Promoted    int
+	ParseErrors int
 }
 
 // Import writes one snapshot into one scope store: entities from facts
@@ -170,6 +174,9 @@ func Import(ctx context.Context, st *store.ScopeStore, snap *Snapshot, prov mode
 		})
 	}
 	var relations []model.RelationWrite
+	// parked: edges whose target is outside this snapshot — written to
+	// pending_relations after the batch instead of dropped (#1135).
+	var parked []model.RelationWrite
 
 	// Pass 2 — relations: the store enforces both endpoints (FK), and real
 	// snapshots carry arbitrary fact order (a module may declare a target
@@ -186,21 +193,30 @@ func Import(ctx context.Context, st *store.ScopeStore, snap *Snapshot, prov mode
 				stats.SkippedNoTarget++
 				continue
 			}
-			if !present[rel.TargetID] {
-				stats.SkippedOutOfSnapshot++
-				continue
-			}
 			relAttrs := map[string]string{"snapshot_id": snap.Receipt.SnapshotID}
 			if rel.Target != "" {
 				relAttrs["target"] = rel.Target
 			}
-			relations = append(relations, model.RelationWrite{
+			// Wire extras (additive v1 relation fields, e.g. target_origin)
+			// travel as edge attributes — never invented, only passed through.
+			for k, v := range scalarPropsMap(rel.Props) {
+				relAttrs[k] = v
+			}
+			rw := model.RelationWrite{
 				FromID:     id,
 				ToID:       rel.TargetID,
 				Kind:       rel.Kind,
 				Attributes: relAttrs,
 				Provenance: prov,
-			})
+			}
+			if !present[rel.TargetID] {
+				// PARK, don't drop: the edge is remembered (and reported by
+				// the unresolved surface) instead of vanishing.
+				stats.SkippedOutOfSnapshot++
+				parked = append(parked, rw)
+				continue
+			}
+			relations = append(relations, rw)
 			stats.Relations++
 		}
 
@@ -209,11 +225,7 @@ func Import(ctx context.Context, st *store.ScopeStore, snap *Snapshot, prov mode
 				stats.SkippedNoTarget++
 				continue
 			}
-			if !present[mr.ID] {
-				stats.SkippedOutOfSnapshot++
-				continue
-			}
-			relations = append(relations, model.RelationWrite{
+			rw := model.RelationWrite{
 				FromID: id,
 				ToID:   mr.ID,
 				Kind:   "matched-route",
@@ -224,13 +236,32 @@ func Import(ctx context.Context, st *store.ScopeStore, snap *Snapshot, prov mode
 					"route":       mr.Name,
 				},
 				Provenance: prov,
-			})
+			}
+			if !present[mr.ID] {
+				// Cluster link whose peer repo is not in this snapshot:
+				// parked, reported (unresolved), never dropped.
+				stats.SkippedOutOfSnapshot++
+				parked = append(parked, rw)
+				continue
+			}
+			relations = append(relations, rw)
 			stats.MatchedRoutes++
 		}
 	}
 	if err := st.ApplyBatch(ctx, entities, relations); err != nil {
 		return stats, fmt.Errorf("codegraph: apply import batch: %w", err)
 	}
+	if err := st.AddPendingRelations(ctx, parked); err != nil {
+		return stats, fmt.Errorf("codegraph: park unresolved relations: %w", err)
+	}
+	// Promotion runs every import: parked edges whose target this import
+	// brought into the scope become real relations (the target arrived in
+	// a later snapshot of the same scope).
+	promoted, err := st.PromotePendingRelations(ctx)
+	if err != nil {
+		return stats, fmt.Errorf("codegraph: promote pending relations: %w", err)
+	}
+	stats.Promoted = promoted
 	stats.Entities = len(entities)
 	return stats, nil
 }

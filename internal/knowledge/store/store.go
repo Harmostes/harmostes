@@ -1747,6 +1747,9 @@ func (s *ScopeStore) DeleteEntity(ctx context.Context, id string, prov model.Pro
 	if _, err := tx.ExecContext(ctx, `DELETE FROM vectors WHERE ref_kind = 'entity.description' AND ref_id = ?`, id); err != nil {
 		return fmt.Errorf("knowledge/store: delete entity %s vectors: %w", id, err)
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM pending_relations WHERE from_id = ? OR to_id = ?`, id, id); err != nil {
+		return fmt.Errorf("knowledge/store: delete entity %s pending relations: %w", id, err)
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM entities WHERE id = ?`, id); err != nil {
 		return fmt.Errorf("knowledge/store: delete entity %s: %w", id, err)
 	}

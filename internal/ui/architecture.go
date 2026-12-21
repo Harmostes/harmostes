@@ -233,6 +233,14 @@ func (s *Server) handleArchitectureScope(w http.ResponseWriter, r *http.Request)
 	edgeRows := censusRows(relKinds)
 	data["EntityKinds"] = kindRows
 	data["EdgeKinds"] = edgeRows
+	// Parked edges (#1135): edges whose target lives in another scope —
+	// shown as one extra census row only when the scope holds any.
+	pending, err := st.PendingRelationCount(ctx)
+	if err != nil {
+		s.renderErrorStatus(w, r, http.StatusInternalServerError, "Failed to read the knowledge store: "+knowledgeErrText(err))
+		return
+	}
+	data["PendingEdges"] = pending
 
 	// The route map: matched-route edges (cluster-mode linking). The
 	// From endpoint links to its dossier; To IDs are shown raw (routes
