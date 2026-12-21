@@ -35,7 +35,7 @@ func nounUsage(noun string) string {
 		b.WriteString("\nwait:  --timeout 30m, --interval 3s · logs: --tail 200")
 	}
 	if noun == "graph" {
-		b.WriteString("\nquery: --target <id|term> --limit 40 --reverse · env RIG_EXPECTED_SHA pins; RIG_REQUIRE_SHA=1 refuses unpinned")
+		b.WriteString("\nquery: --target <id|term> --limit 40 --reverse --depth N --to <id|name> --kinds k1,k2 · env RIG_EXPECTED_SHA pins; RIG_REQUIRE_SHA=1 refuses unpinned")
 	}
 	return b.String()
 }
@@ -50,9 +50,12 @@ func cmdResource(ctx context.Context, noun string, args []string, stdout, stderr
 	tail := fs.Int64("tail", 200, "log tail lines (0 = all)")
 	timeout := fs.Duration("timeout", ops.DefaultWaitTimeout, "wait timeout")
 	interval := fs.Duration("interval", ops.DefaultWaitPoll, "wait poll interval")
-	fs.StringVar(&g.graphTarget, "target", "", "graph query: entity id/name (entity|deps) or search term (search)")
+	fs.StringVar(&g.graphTarget, "target", "", "graph query: entity id/name (entity|deps|callers|callees|impact|path|implementations) or search term (search)")
 	fs.IntVar(&g.graphLimit, "limit", 40, "graph query: row cap (1..200)")
 	fs.BoolVar(&g.graphReverse, "reverse", false, "graph query deps: incoming edges (blast radius)")
+	fs.IntVar(&g.graphDepth, "depth", 0, "graph query impact: BFS depth 1..5 (default 2)")
+	fs.StringVar(&g.graphTo, "to", "", "graph query path: destination entity id or exact name")
+	fs.StringVar(&g.graphKinds, "kinds", "", "graph query: comma-separated edge-kind allowlist (default: every kind)")
 
 	rest, err := parseInterleaved(fs, args)
 	if err != nil {

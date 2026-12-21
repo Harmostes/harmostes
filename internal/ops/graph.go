@@ -32,18 +32,48 @@ import (
 
 // Graph ops vocabulary (the rig verbs mapped onto the store graph shape).
 const (
-	GraphOpOverview = "overview" // kind census + relation census (the one-screen shape)
-	GraphOpEntity   = "entity"   // one entity's dossier + its edges (rig: component)
-	GraphOpSearch   = "search"   // FTS over entity names/descriptions (rig: search)
-	GraphOpRoutes   = "routes"   // matched-route edges (the route map)
-	GraphOpDeps     = "deps"     // one entity's edges, reverse = blast radius (rig: deps)
+	GraphOpOverview        = "overview"        // kind census + relation census (the one-screen shape)
+	GraphOpEntity          = "entity"          // one entity's dossier + its edges (rig: component)
+	GraphOpSearch          = "search"          // FTS over entity names/descriptions (rig: search)
+	GraphOpRoutes          = "routes"          // matched-route edges (the route map)
+	GraphOpDeps            = "deps"            // one entity's edges, reverse = blast radius (rig: deps)
+	GraphOpCallers         = "callers"         // incoming edges of one entity, kind-filterable
+	GraphOpCallees         = "callees"         // outgoing edges of one entity, kind-filterable
+	GraphOpImpact          = "impact"          // reverse BFS up to depth — the blast radius
+	GraphOpPath            = "path"            // shortest directed path Target -> To
+	GraphOpImplementations = "implementations" // implements/extends/overrides neighbours
 )
 
 // graphOps is the valid op set (validated exactly once, here).
 var graphOps = map[string]bool{
 	GraphOpOverview: true, GraphOpEntity: true, GraphOpSearch: true,
 	GraphOpRoutes: true, GraphOpDeps: true,
+	GraphOpCallers: true, GraphOpCallees: true, GraphOpImpact: true,
+	GraphOpPath: true, GraphOpImplementations: true,
 }
+
+// graphTargetOps are the ops that address one entity by Target (search
+// takes a term instead and words its own refusal). One guard serves them
+// all — a missing target is a caller error, never an empty answer.
+var graphTargetOps = map[string]bool{
+	GraphOpEntity: true, GraphOpDeps: true,
+	GraphOpCallers: true, GraphOpCallees: true, GraphOpImpact: true,
+	GraphOpPath: true, GraphOpImplementations: true,
+}
+
+// graphOpList is the registry line in the unknown-op refusal.
+const graphOpList = "overview|entity|search|routes|deps|callers|callees|impact|path|implementations"
+
+const (
+	graphDepthDefault = 2 // impact's default BFS depth
+	graphDepthMax     = 5 // the ceiling — beyond this the answer stops being a radius
+)
+
+// graphImplementationKinds is the type-relation vocabulary
+// implementations resolves (matched case-insensitively). A snapshot that
+// carries NONE of them gets an honest empty answer with a Note — never a
+// fabricated match.
+var graphImplementationKinds = []string{"implements", "extends", "overrides"}
 
 // GraphQueryInput is one pinned query. Repo is required; SHA is required
 // unless the server has RIG_EXPECTED_SHA armed (it then supplies the
@@ -56,6 +86,13 @@ type GraphQueryInput struct {
 	Target  string
 	Limit   int
 	Reverse bool
+	// Depth bounds multi-hop traversal (impact only): default 2, 1..5.
+	Depth int
+	// To is the destination for path (an entity id or exact name).
+	To string
+	// Kinds is an optional edge-kind allowlist (callers, callees,
+	// impact, path, implementations); empty = every kind.
+	Kinds []string
 }
 
 // GraphQueryResult echoes the identity it served (scope + revision —
@@ -77,7 +114,22 @@ type GraphQueryResult struct {
 	Entities []GraphEntity `json:"entities,omitempty"`
 	Edges    []GraphEdge   `json:"edges,omitempty"`
 
+	// path: the ordered edges of the shortest route (From -> To); the
+	// Entities list then carries the same nodes in path order.
+	Steps []GraphStep `json:"steps,omitempty"`
+	// Note is the honest qualifier on an answer that is legitimately
+	// empty or bounded (no path under the searched kinds, a snapshot with
+	// no type relations, an empty path).
+	Note string `json:"note,omitempty"`
+
 	Truncated bool `json:"truncated,omitempty"`
+}
+
+// GraphStep is one edge on a path answer, in traversal order.
+type GraphStep struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+	Kind string `json:"kind"`
 }
 
 // GraphEntity is one node of the code graph. File/Line are the primary
@@ -91,6 +143,9 @@ type GraphEntity struct {
 	File        string            `json:"file,omitempty"`
 	Line        int               `json:"line,omitempty"`
 	Attributes  map[string]string `json:"attributes,omitempty"`
+	// Hops is the distance from the impact target (set by op=impact only:
+	// 1 = directly affected, 2 = affected through one intermediary).
+	Hops int `json:"hops,omitempty"`
 }
 
 // GraphEdge is one edge, rendered with its endpoints' ids (the ids are
@@ -128,7 +183,7 @@ func (c *Core) GraphQuery(ctx context.Context, in GraphQueryInput) (*GraphQueryR
 		op = GraphOpOverview
 	}
 	if !graphOps[op] {
-		return nil, fmt.Errorf("unknown op %q (registry: overview|entity|search|routes|deps)", op)
+		return nil, fmt.Errorf("unknown op %q (registry: %s)", op, graphOpList)
 	}
 	limit := in.Limit
 	if limit == 0 {
@@ -137,6 +192,19 @@ func (c *Core) GraphQuery(ctx context.Context, in GraphQueryInput) (*GraphQueryR
 	if limit < 1 || limit > 200 {
 		return nil, fmt.Errorf("limit must be 1..200 (got %d)", limit)
 	}
+
+	// Multi-hop inputs are validated once, here: the depth ceiling and
+	// the path destination are caller errors, not empty answers.
+	depth := in.Depth
+	if op == GraphOpImpact {
+		if depth == 0 {
+			depth = graphDepthDefault
+		}
+		if depth < 1 || depth > graphDepthMax {
+			return nil, fmt.Errorf("depth must be 1..%d (got %d)", graphDepthMax, depth)
+		}
+	}
+	kinds := graphKindSet(in.Kinds)
 
 	scope := codegraph.ScopeFor(in.Repo, sha12)
 	scopePath := filepath.Join(c.knowledgeDir, scope+".db")
@@ -173,6 +241,9 @@ func (c *Core) GraphQuery(ctx context.Context, in GraphQueryInput) (*GraphQueryR
 	}
 
 	out := &GraphQueryResult{Scope: scope, Repo: in.Repo, Revision: sha12, Op: op}
+	if graphTargetOps[op] && strings.TrimSpace(in.Target) == "" {
+		return nil, fmt.Errorf("%s needs a target (an entity id — 32-hex content hash — or its exact name; op=search finds ids)", op)
+	}
 	switch op {
 	case GraphOpOverview:
 		if out.KindCounts, err = st.EntityKindCounts(ctx); err != nil {
@@ -195,9 +266,6 @@ func (c *Core) GraphQuery(ctx context.Context, in GraphQueryInput) (*GraphQueryR
 		}
 		out.Entities = graphEntities(rows)
 	case GraphOpEntity, GraphOpDeps:
-		if strings.TrimSpace(in.Target) == "" {
-			return nil, fmt.Errorf("%s needs a target (an entity id — 32-hex content hash — or its exact name; op=search finds ids)", op)
-		}
 		e, err := graphResolveEntity(ctx, st, in.Target)
 		if err != nil {
 			return nil, err
@@ -227,8 +295,418 @@ func (c *Core) GraphQuery(ctx context.Context, in GraphQueryInput) (*GraphQueryR
 			out.Truncated = true
 		}
 		out.Edges = graphEdges(rels)
+	case GraphOpCallers, GraphOpCallees:
+		if err := graphQueryNeighbors(ctx, st, out, in.Target, op == GraphOpCallers, limit, kinds); err != nil {
+			return nil, err
+		}
+	case GraphOpImpact:
+		if err := graphQueryImpact(ctx, st, out, in.Target, depth, limit, kinds); err != nil {
+			return nil, err
+		}
+	case GraphOpPath:
+		if strings.TrimSpace(in.To) == "" {
+			return nil, errors.New("path needs a destination (to) — an entity id (32-hex content hash) or its exact name; op=search finds ids")
+		}
+		if err := graphQueryPath(ctx, st, out, in.Target, in.To, kinds); err != nil {
+			return nil, err
+		}
+	case GraphOpImplementations:
+		if err := graphQueryImplementations(ctx, st, out, in.Target, limit, kinds); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
+}
+
+// graphKindSet normalizes an edge-kind allowlist (case-insensitive); nil
+// means "every kind".
+func graphKindSet(kinds []string) map[string]bool {
+	set := map[string]bool{}
+	for _, k := range kinds {
+		if k = strings.ToLower(strings.TrimSpace(k)); k != "" {
+			set[k] = true
+		}
+	}
+	if len(set) == 0 {
+		return nil
+	}
+	return set
+}
+
+func graphKindAllowed(set map[string]bool, kind string) bool {
+	return set == nil || set[strings.ToLower(kind)]
+}
+
+func graphFilterRels(rels []model.Relation, set map[string]bool) []model.Relation {
+	if set == nil {
+		return rels
+	}
+	out := make([]model.Relation, 0, len(rels))
+	for _, r := range rels {
+		if graphKindAllowed(set, r.Kind) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// graphKindLabel names the kinds a refusal/note searched.
+func graphKindLabel(set map[string]bool) string {
+	if set == nil {
+		return "all relation kinds"
+	}
+	ks := make([]string, 0, len(set))
+	for k := range set {
+		ks = append(ks, k)
+	}
+	sort.Strings(ks)
+	return strings.Join(ks, ", ")
+}
+
+// graphSortEdges orders an edge list deterministically (From, To, Kind).
+func graphSortEdges(edges []GraphEdge) []GraphEdge {
+	sort.SliceStable(edges, func(i, j int) bool {
+		if edges[i].From != edges[j].From {
+			return edges[i].From < edges[j].From
+		}
+		if edges[i].To != edges[j].To {
+			return edges[i].To < edges[j].To
+		}
+		return edges[i].Kind < edges[j].Kind
+	})
+	return edges
+}
+
+// graphEntitiesByID resolves edge endpoints into rows for an answer:
+// sorted by id and deduplicated (traversals reach an endpoint several
+// times and the answer must be stable). A missing endpoint is skipped —
+// the store's FK makes this unreachable, and tolerating it beats failing
+// a whole answer over one dangling id.
+func graphEntitiesByID(ctx context.Context, st *store.ScopeStore, ids []string) ([]GraphEntity, error) {
+	sorted := append([]string(nil), ids...)
+	sort.Strings(sorted)
+	out := make([]GraphEntity, 0, len(sorted))
+	var prev string
+	for _, id := range sorted {
+		if id == "" || id == prev {
+			continue
+		}
+		prev = id
+		e, err := st.Entity(ctx, id)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				continue
+			}
+			return nil, err
+		}
+		out = append(out, graphEntity(e))
+	}
+	return out, nil
+}
+
+// graphQueryNeighbors serves callers (incoming) and callees (outgoing):
+// the target entity's direct edges, kind-filtered, capped by limit, with
+// the neighbour entities attached (resolved from the edges kept, sorted
+// by id — a capped edge list never resolves neighbours it did not return).
+func graphQueryNeighbors(ctx context.Context, st *store.ScopeStore, out *GraphQueryResult, target string, incoming bool, limit int, kinds map[string]bool) error {
+	e, err := graphResolveEntity(ctx, st, target)
+	if err != nil {
+		return err
+	}
+	out.Entity = e
+	var rels []model.Relation
+	if incoming {
+		rels, err = st.RelationsTo(ctx, e.ID)
+	} else {
+		rels, err = st.RelationsFrom(ctx, e.ID)
+	}
+	if err != nil {
+		return err
+	}
+	rels = graphFilterRels(rels, kinds)
+	if len(rels) > limit {
+		rels = rels[:limit]
+		out.Truncated = true
+	}
+	out.Edges = graphEdges(rels)
+	ids := make([]string, 0, len(rels))
+	for _, r := range rels {
+		if incoming {
+			ids = append(ids, r.FromID)
+		} else {
+			ids = append(ids, r.ToID)
+		}
+	}
+	out.Entities, err = graphEntitiesByID(ctx, st, ids)
+	return err
+}
+
+// graphQueryImpact is the reverse BFS (the blast radius): everything that
+// can reach the target through incoming edges, level by level, up to
+// depth. The answer is the BFS discovery tree — each affected entity is
+// reported once at its shortest distance (Hops) with the edge that first
+// reached it — so the output is bounded by limit and deterministic:
+// levels are expanded in discovery order, each node's incoming edges are
+// walked in (from_id, kind) order, and the final rows are sorted by
+// (hops, id). The target itself is not in Entities (it is Entity).
+func graphQueryImpact(ctx context.Context, st *store.ScopeStore, out *GraphQueryResult, target string, depth, limit int, kinds map[string]bool) error {
+	e, err := graphResolveEntity(ctx, st, target)
+	if err != nil {
+		return err
+	}
+	out.Entity = e
+
+	type node struct {
+		id   string
+		hops int
+	}
+	visited := map[string]int{e.ID: 0}
+	var affected []string
+	var tree []GraphEdge
+
+	queue := []node{{id: e.ID, hops: 0}}
+	capped := false
+	for len(queue) > 0 && !capped {
+		cur := queue[0]
+		queue = queue[1:]
+		if cur.hops >= depth {
+			continue
+		}
+		rels, err := st.RelationsTo(ctx, cur.id)
+		if err != nil {
+			return err
+		}
+		rels = graphFilterRels(rels, kinds)
+		sort.SliceStable(rels, func(i, j int) bool {
+			if rels[i].FromID != rels[j].FromID {
+				return rels[i].FromID < rels[j].FromID
+			}
+			return rels[i].Kind < rels[j].Kind
+		})
+		for _, r := range rels {
+			if _, seen := visited[r.FromID]; seen {
+				continue
+			}
+			if len(affected) >= limit {
+				out.Truncated = true
+				capped = true
+				break
+			}
+			visited[r.FromID] = cur.hops + 1
+			affected = append(affected, r.FromID)
+			tree = append(tree, GraphEdge{From: r.FromID, To: r.ToID, Kind: r.Kind})
+			if cur.hops+1 < depth {
+				queue = append(queue, node{id: r.FromID, hops: cur.hops + 1})
+			}
+		}
+	}
+
+	ents, err := graphEntitiesByID(ctx, st, affected)
+	if err != nil {
+		return err
+	}
+	for i := range ents {
+		ents[i].Hops = visited[ents[i].ID]
+	}
+	sort.SliceStable(ents, func(i, j int) bool {
+		if ents[i].Hops != ents[j].Hops {
+			return ents[i].Hops < ents[j].Hops
+		}
+		return ents[i].ID < ents[j].ID
+	})
+	out.Entities = ents
+	out.Edges = graphSortEdges(tree)
+	return nil
+}
+
+// graphQueryPath finds the shortest DIRECTED path from target to to over
+// the allowed relation kinds (BFS over outgoing edges). Ties are broken
+// deterministically: each node's edges are walked in (to_id, kind)
+// order, so the lexicographically smallest endpoint sequence wins. A
+// missing path is an honest answer (empty Steps + a Note naming the
+// kinds searched), not an error. limit does not cap a path — a half-path
+// would be a wrong answer; the walk stops the first time it reaches to.
+func graphQueryPath(ctx context.Context, st *store.ScopeStore, out *GraphQueryResult, target, to string, kinds map[string]bool) error {
+	from, err := graphResolveEntity(ctx, st, target)
+	if err != nil {
+		return err
+	}
+	dest, err := graphResolveEntity(ctx, st, to)
+	if err != nil {
+		return err
+	}
+	if from.ID == dest.ID {
+		out.Entities = []GraphEntity{*from}
+		out.Note = fmt.Sprintf("%s is both ends — the path is empty", from.Name)
+		return nil
+	}
+	type parent struct {
+		prev string
+		edge GraphEdge
+	}
+	parents := map[string]parent{}
+	visited := map[string]bool{from.ID: true}
+	queue := []string{from.ID}
+	found := false
+	for len(queue) > 0 && !found {
+		id := queue[0]
+		queue = queue[1:]
+		rels, err := st.RelationsFrom(ctx, id)
+		if err != nil {
+			return err
+		}
+		rels = graphFilterRels(rels, kinds)
+		sort.SliceStable(rels, func(i, j int) bool {
+			if rels[i].ToID != rels[j].ToID {
+				return rels[i].ToID < rels[j].ToID
+			}
+			return rels[i].Kind < rels[j].Kind
+		})
+		for _, r := range rels {
+			if visited[r.ToID] {
+				continue
+			}
+			visited[r.ToID] = true
+			parents[r.ToID] = parent{prev: id, edge: GraphEdge{From: r.FromID, To: r.ToID, Kind: r.Kind}}
+			if r.ToID == dest.ID {
+				found = true
+				break
+			}
+			queue = append(queue, r.ToID)
+		}
+	}
+	if !found {
+		out.Entity = from
+		out.Note = fmt.Sprintf("no directed path from %q to %q in this revision (kinds searched: %s)", from.Name, dest.Name, graphKindLabel(kinds))
+		return nil
+	}
+
+	var steps []GraphStep
+	pathIDs := []string{dest.ID}
+	cur := dest.ID
+	for cur != from.ID {
+		p := parents[cur]
+		steps = append(steps, GraphStep{From: p.edge.From, To: p.edge.To, Kind: p.edge.Kind})
+		cur = p.prev
+		pathIDs = append(pathIDs, cur)
+	}
+	for i, j := 0, len(steps)-1; i < j; i, j = i+1, j-1 {
+		steps[i], steps[j] = steps[j], steps[i]
+	}
+	for i, j := 0, len(pathIDs)-1; i < j; i, j = i+1, j-1 {
+		pathIDs[i], pathIDs[j] = pathIDs[j], pathIDs[i]
+	}
+	ents := make([]GraphEntity, 0, len(pathIDs))
+	for _, id := range pathIDs {
+		e, err := st.Entity(ctx, id)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				continue
+			}
+			return err
+		}
+		ents = append(ents, graphEntity(e))
+	}
+	out.Steps = steps
+	out.Entities = ents
+	return nil
+}
+
+// graphQueryImplementations resolves the type-relation neighbours of an
+// entity (implements | extends | overrides, either direction — a struct
+// points at its interface, an interface is pointed at by its
+// implementations). When the snapshot's relation vocabulary carries none
+// of those kinds the answer is an honest empty result with a Note naming
+// the kinds that do exist — never a fabricated match. A caller-provided
+// Kinds filter narrows the set further.
+func graphQueryImplementations(ctx context.Context, st *store.ScopeStore, out *GraphQueryResult, target string, limit int, kinds map[string]bool) error {
+	e, err := graphResolveEntity(ctx, st, target)
+	if err != nil {
+		return err
+	}
+	out.Entity = e
+	counts, err := st.RelationKindCounts(ctx)
+	if err != nil {
+		return err
+	}
+	present := map[string]bool{}
+	for _, k := range graphImplementationKinds {
+		if counts[k] > 0 {
+			present[strings.ToLower(k)] = true
+		}
+	}
+	if len(present) == 0 {
+		out.Note = fmt.Sprintf("this snapshot has no %s relations (relation kinds present: %s) — nothing to resolve",
+			strings.Join(graphImplementationKinds, "/"), graphKindLabelFromCounts(counts))
+		return nil
+	}
+	search := present
+	if kinds != nil {
+		search = map[string]bool{}
+		for k := range present {
+			if kinds[k] {
+				search[k] = true
+			}
+		}
+		if len(search) == 0 {
+			out.Note = fmt.Sprintf("the kinds filter (%s) excludes the type relations present in this snapshot (%s)", graphKindLabel(kinds), graphKindLabel(present))
+			return nil
+		}
+	}
+
+	from, err := st.RelationsFrom(ctx, e.ID)
+	if err != nil {
+		return err
+	}
+	to, err := st.RelationsTo(ctx, e.ID)
+	if err != nil {
+		return err
+	}
+	rels := make([]model.Relation, 0, len(from)+len(to))
+	seen := map[string]bool{}
+	for _, r := range append(graphFilterRels(from, search), graphFilterRels(to, search)...) {
+		key := r.FromID + "\x00" + r.ToID + "\x00" + r.Kind
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		rels = append(rels, r)
+	}
+	sort.SliceStable(rels, func(i, j int) bool {
+		if rels[i].FromID != rels[j].FromID {
+			return rels[i].FromID < rels[j].FromID
+		}
+		if rels[i].ToID != rels[j].ToID {
+			return rels[i].ToID < rels[j].ToID
+		}
+		return rels[i].Kind < rels[j].Kind
+	})
+	if len(rels) > limit {
+		rels = rels[:limit]
+		out.Truncated = true
+	}
+	out.Edges = graphEdges(rels)
+	ids := make([]string, 0, len(rels))
+	for _, r := range rels {
+		if r.FromID == e.ID {
+			ids = append(ids, r.ToID)
+		} else {
+			ids = append(ids, r.FromID)
+		}
+	}
+	out.Entities, err = graphEntitiesByID(ctx, st, ids)
+	return err
+}
+
+// graphKindLabelFromCounts names the relation kinds a snapshot actually
+// carries (sorted).
+func graphKindLabelFromCounts(counts map[string]int) string {
+	ks := make([]string, 0, len(counts))
+	for k := range counts {
+		ks = append(ks, k)
+	}
+	sort.Strings(ks)
+	return strings.Join(ks, ", ")
 }
 
 // graphPin enforces the pin contract and normalizes to the 12-hex scope
