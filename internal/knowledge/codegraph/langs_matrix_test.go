@@ -30,6 +30,7 @@ import (
 	"path/filepath"
 	"sort"
 	"testing"
+	"time"
 )
 
 // langMatrixRow is one fixture's checked-in expectations.
@@ -212,8 +213,13 @@ func TestEnolaLanguageMatrix(t *testing.T) {
 			// stamps the directory basename as the repo label, which the
 			// fact ids hash — a random temp dir name would make ids
 			// nondeterministic across runs.
-			repoDir := copyLangFixture(t, row.Name)
-			home := t.TempDir()
+			base := matrixTempDir(t)
+			repoDir := filepath.Join(base, row.Name)
+			copyLangFixtureTo(t, row.Name, repoDir)
+			home := filepath.Join(base, "home")
+			if err := os.MkdirAll(home, 0o755); err != nil {
+				t.Fatalf("create home: %v", err)
+			}
 			env := []string{
 				"PATH=" + os.Getenv("PATH"),
 				"HOME=" + home,
@@ -280,10 +286,31 @@ func TestEnolaLanguageMatrix(t *testing.T) {
 // copyLangFixture copies testdata/langs/<name> to <t.TempDir()>/<name>,
 // preserving the directory name (the repo label enola stamps and hashes
 // into fact ids).
-func copyLangFixture(t *testing.T, name string) string {
+// matrixTempDir creates one matrix subtest's workspace and removes it in
+// cleanup with a short retry: the enola process can still be flushing
+// files as the subtest returns, and racing t.TempDir's RemoveAll made
+// random rows fail with "directory not empty" (flaky in the enola-matrix
+// CI job — #1136 follow-up).
+func matrixTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "enola-matrix-")
+	if err != nil {
+		t.Fatalf("matrix temp dir: %v", err)
+	}
+	t.Cleanup(func() {
+		for i := 0; i < 40; i++ {
+			if err := os.RemoveAll(dir); err == nil {
+				return
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+	})
+	return dir
+}
+
+func copyLangFixtureTo(t *testing.T, name, dst string) {
 	t.Helper()
 	src := filepath.Join("testdata", "langs", name)
-	dst := filepath.Join(t.TempDir(), name)
 	err := filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -305,7 +332,6 @@ func copyLangFixture(t *testing.T, name string) string {
 	if err != nil {
 		t.Fatalf("copy fixture %s: %v", name, err)
 	}
-	return dst
 }
 
 func sortedKeys(m map[string]bool) []string {
