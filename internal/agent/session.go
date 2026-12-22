@@ -122,6 +122,13 @@ type TurnCapture struct {
 	// it, so harness fakes that emit no message_end are never mistaken for
 	// a silent-empty model response.
 	AssistantMessageEnd bool `json:"assistantMessageEnd,omitempty"`
+	// AssistantError is the provider error pi recorded on the assistant
+	// message_end (stopReason "error", errorMessage): a 4xx/5xx surfaces
+	// as an empty assistant message with 0 tokens. Without it the #504
+	// error hides the provider's own message behind "check the provider
+	// catalog" (2026-12-21: an 84ms provider error looked identical to an
+	// empty model).
+	AssistantError string `json:"assistantError,omitempty"`
 }
 
 // SessionWriter writes the current SessionRecord to a durable store (Dapr
@@ -170,6 +177,39 @@ func messageEndContent(raw json.RawMessage) string {
 		}
 	}
 	return strings.Join(parts, "\n")
+}
+
+// messageEndProviderError extracts the provider error pi records on an
+// assistant message_end (stopReason "error" + errorMessage) — "" when the
+// message ended normally or carries no error. Long provider bodies are
+// capped: the error travels into node feedback and must stay readable.
+func messageEndProviderError(raw json.RawMessage) string {
+	var wrapper struct {
+		Message struct {
+			Role         string `json:"role"`
+			StopReason   string `json:"stopReason"`
+			ErrorMessage string `json:"errorMessage"`
+		} `json:"message"`
+	}
+	if err := json.Unmarshal(raw, &wrapper); err != nil {
+		return ""
+	}
+	m := wrapper.Message
+	if m.Role != "assistant" {
+		return ""
+	}
+	msg := strings.TrimSpace(m.ErrorMessage)
+	if msg == "" {
+		if m.StopReason == "error" {
+			return "stopReason=error (provider gave no error message)"
+		}
+		return ""
+	}
+	const maxProviderError = 600
+	if len(msg) > maxProviderError {
+		msg = msg[:maxProviderError] + "…"
+	}
+	return msg
 }
 
 // toolEndDetails extracts a structured result's `details` object, or nil for

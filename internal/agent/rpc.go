@@ -312,6 +312,12 @@ func (r *RPC) Prompt(ctx context.Context, message, label string) (Event, int, Us
 				if text := messageEndContent(ev.Raw); text != "" {
 					capture.Response = text
 				}
+				// Capture a provider error recorded on the assistant message_end
+				// so the empty-completion failure names the real cause instead of
+				// a generic zero-token message.
+				if perr := messageEndProviderError(ev.Raw); perr != "" {
+					capture.AssistantError = perr
+				}
 			case "extension_error":
 				// An extension handler threw: pi continues with that
 				// extension inert (#426 r5 — the raw event previously only

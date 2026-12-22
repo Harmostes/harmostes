@@ -883,6 +883,15 @@ var jobEnvAllowlist = []string{
 	// the run. Forwarded so attempt Jobs (where the model pin happens)
 	// see the same decision the pool and controller see. Unset = inert.
 	"HARMOSTES_AGENT_PROFILE",
+	// HARMOSTES_AGENT_MODEL (#1142): the deployment's generic model
+	// default — the THIRD tier of the run-model chain (profile windows →
+	// template windows/model → this), rendered on the worker pool by the
+	// chart. A pool-pod-only no-op without the forward (same class as
+	// LITELLM_FALLBACKS, #359 r4 P4.1): a windowed AgentProfile whose
+	// window is inactive at run time fell through to an EMPTY model and
+	// every agent run outside the window got an empty completion. A model
+	// id, not a credential.
+	"HARMOSTES_AGENT_MODEL",
 	// CLI-canonical alias names (#374 protocol): the chart aliases the
 	// shared forge secrets at the exact names the agent CLIs read natively
 	// (worker-pool.yaml "CLI aliases" block) — the review agents drive

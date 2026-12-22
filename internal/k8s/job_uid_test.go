@@ -128,6 +128,13 @@ func TestBuildJobRunUIDArmsSeparation(t *testing.T) {
 			t.Fatalf("ownership command missing %q", want)
 		}
 	}
+	// The HOME DIRECTORY must be chowned, not just the seeded .gitconfig:
+	// pi mkdirs ~/.pi/agent at startup (trust lock, credential store, model
+	// catalog); a root-owned 0755 home makes that mkdir EACCES and the run
+	// dies with an empty completion before turn one (#1142 live outage).
+	if !strings.Contains(cmd, `chown -R "$uid:$uid" "$home"`) {
+		t.Fatalf("ownership command must chown the per-pod home directory itself so ~/.pi is writable, got %q", cmd)
+	}
 	// SCOPE: the init must mount the WORKFLOW LEAF (SubPath), not the claim root.
 	// A root mount makes `chown -R /sessions` migrate every workflow's tree on
 	// the shared claim — the cross-workflow write this boundary exists to stop.

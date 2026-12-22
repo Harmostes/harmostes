@@ -358,7 +358,14 @@ mkdir -p "$home"
 git config --file "$home/.gitconfig" user.name 'harmostes-bot'
 git config --file "$home/.gitconfig" user.email 'harmostes-bot@harmostes.dev'
 git config --file "$home/.gitconfig" --add safe.directory '*'
-chown "$uid:$uid" "$home/.gitconfig"
+# The home DIRECTORY itself must belong to the run uid, not just the seeded
+# .gitconfig: pi (the agent harness) mkdirs ~/.pi/agent for its trust lock,
+# credential store and model catalog at startup. A root-owned 0755 home makes
+# that mkdir EACCES, which pi surfaces as an empty model completion ("provider
+# error: Credential store read failed ... mkdir '/home/<uid>/.pi/agent'") —
+# every review dispatch dies before turn one. chown -R covers any future seeded
+# entries too; the emptyDir is per-pod so there is nothing to preserve.
+chown -R "$uid:$uid" "$home"
 echo "[session-ownership] uid $uid: lineage migrated=$migrated, home seeded at $home"`
 
 const pluginsMountPrefix = "/plugins"
