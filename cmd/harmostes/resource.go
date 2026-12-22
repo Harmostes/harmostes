@@ -35,7 +35,7 @@ func nounUsage(noun string) string {
 		b.WriteString("\nwait:  --timeout 30m, --interval 3s · logs: --tail 200")
 	}
 	if noun == "graph" {
-		b.WriteString("\nquery: --target <id|term> --limit 40 --reverse --depth N --to <id|name> --kinds k1,k2 --budget 6000 --files a,b --tests-only --fail · env RIG_EXPECTED_SHA pins; RIG_REQUIRE_SHA=1 refuses unpinned")
+		b.WriteString("\nquery: --target <id|term> --limit 40 --reverse --depth N --to <id|name> --kinds k1,k2 --budget 6000 --files a,b --tests-only --fail · gc: --repo X --keep N --dry-run · env RIG_EXPECTED_SHA pins; RIG_REQUIRE_SHA=1 refuses unpinned")
 	}
 	return b.String()
 }
@@ -60,6 +60,9 @@ func cmdResource(ctx context.Context, noun string, args []string, stdout, stderr
 	fs.StringVar(&g.graphFiles, "files", "", "graph query affected: comma-separated changed paths (e.g. git diff --name-only)")
 	fs.BoolVar(&g.graphTestsOnly, "tests-only", false, "graph query affected: keep only test entities (kind test, or *_test.* / test/ path)")
 	fs.BoolVar(&g.graphFail, "fail", false, "graph query cycles: exit 1 when cycles are found (CI gate)")
+	fs.StringVar(&g.graphRepo, "repo", "", "graph gc: limit to one repo (canonical identity, scope slug, or slug fold)")
+	fs.IntVar(&g.graphKeep, "keep", 0, "graph gc: keep the newest N scopes per repo (required; or $HARMOSTES_KNOWLEDGE_RETENTION_KEEP)")
+	fs.BoolVar(&g.graphDryRun, "dry-run", false, "graph gc: print the plan, delete nothing")
 
 	rest, err := parseInterleaved(fs, args)
 	if err != nil {

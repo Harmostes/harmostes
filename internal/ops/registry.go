@@ -74,6 +74,10 @@ var capabilities = []Capability{
 		Summary: "SHA-pinned code-graph query over the Knowledge Store (overview|entity|search|routes|deps)"},
 	{Resource: "KnowledgeScope", Noun: "graph", Verb: "context", Args: "<repo> <sha> <target>",
 		Summary: "bounded neighbourhood dossier: subject + neighbours grouped by (direction, kind) inside a character budget"},
+	{Resource: "KnowledgeScope", Noun: "graph", Verb: "diff", Args: "<repo> <shaA> <shaB>",
+		Summary: "revision-to-revision set difference of one repo's code graph (added/removed entities + edges)"},
+	{Resource: "KnowledgeScope", Noun: "graph", Verb: "gc", Args: "",
+		Summary: "retention pass: keep the newest N scopes per repo (--keep N required, --repo filter, --dry-run plan only)"},
 
 	// ConnectionProfile — external system bindings (hosts + auth transports)
 	{Resource: "ConnectionProfile", Noun: "connectionprofile", Verb: "list", Args: "",

@@ -36,8 +36,9 @@ tools (generated from the surface registry — see the CLI Reference):
   workflow_list / workflow_get / workflow_trigger
   attempt_list / attempt_get / attempt_logs / attempt_wait
   template_list / template_get
-  graph_query / graph_context (need a co-located store:
-              --knowledge-root or $HARMOSTES_KNOWLEDGE_DIR)
+  graph_query / graph_context / graph_diff / graph_gc (need a
+              co-located store: --knowledge-root or
+              $HARMOSTES_KNOWLEDGE_DIR)
   connectionprofile_list / connectionprofile_get
   agentprofile_list / agentprofile_get
 
@@ -79,6 +80,19 @@ type graphQueryIn struct {
 	Budget    int      `json:"budget,omitempty" jsonschema:"context only: character budget for the payload, 500..20000 (default 6000)"`
 	Files     []string `json:"files,omitempty" jsonschema:"affected only: changed paths (e.g. git diff --name-only) — reverse reachability walks from the entities located in them"`
 	TestsOnly bool     `json:"testsOnly,omitempty" jsonschema:"affected only: keep only test entities (kind test, else *_test.* or a test/tests path component)"`
+}
+
+type graphDiffIn struct {
+	Repo  string `json:"repo" jsonschema:"canonical repo identity (owner/name) the graph was ingested for"`
+	SHA   string `json:"sha,omitempty" jsonschema:"the BASE revision pin (7..40 hex) — required unless RIG_EXPECTED_SHA is armed"`
+	To    string `json:"to" jsonschema:"the OTHER revision to compare against (7..40 hex); both revisions must be ingested"`
+	Limit int    `json:"limit,omitempty" jsonschema:"cap per list (default 40, max 200)"`
+}
+
+type graphGCIn struct {
+	Repo   string `json:"repo,omitempty" jsonschema:"limit to one repo (canonical identity, scope slug, or slug fold); empty = every repo"`
+	Keep   int    `json:"keep" jsonschema:"keep the newest N scopes per repo (required, 1..500) — a deployment decision value, never a kernel default"`
+	DryRun bool   `json:"dryRun,omitempty" jsonschema:"print the plan, delete nothing (do this first)"`
 }
 
 type graphContextIn struct {
@@ -257,6 +271,26 @@ func mcpHandlers(core *ops.Core) map[string]func(*mcp.Server) {
 						Kinds:  in.Kinds,
 						Budget: in.Budget,
 					})
+				})
+		},
+		"graph_diff": func(server *mcp.Server) {
+			add(server, "graph_diff",
+				"Revision-to-revision set difference of one repo's code graph: entities and edges present in `to` but not in `sha` (added) and present in `sha` but not in `to` (removed), with entity kind counts per side. Entity ids are content-hash identities — a move (same name, changed file) shows as remove + add, never a rename. Both revisions must be ingested (a miss refuses and lists the ingested revisions); the same pin/identity checks as graph_query apply to both. Lists are deterministic (entities by kind, name, id; edges by from, to, kind) and each is capped by `limit` with `truncated`.",
+				func(ctx context.Context, req *mcp.CallToolRequest, in graphDiffIn) (*ops.GraphQueryResult, error) {
+					return core.GraphQuery(ctx, ops.GraphQueryInput{
+						Repo:  in.Repo,
+						SHA:   in.SHA,
+						Op:    ops.GraphOpDiff,
+						To:    in.To,
+						Limit: in.Limit,
+					})
+				})
+		},
+		"graph_gc": func(server *mcp.Server) {
+			add(server, "graph_gc",
+				"Knowledge Scope retention: keep the newest `keep` code-graph scopes per repo (ordered by import time — scope file mtime — then revision) and remove the rest. `keep` is REQUIRED (1..500) and is a deployment decision value (the k8s-config CronJob supplies it), never a kernel default. `dryRun: true` prints the plan and deletes nothing — do this first. A scope whose revision has an active (non-terminal) attempt is kept regardless of rank (`protected`). Refuses to plan over an unreadable scope and refuses a plan that would leave a repo with no scope. Returns each scope (scope, repo, revision, sizeBytes, importedAt, kept, removed, protected) + removed count + reclaimedBytes.",
+				func(ctx context.Context, req *mcp.CallToolRequest, in graphGCIn) (*ops.GraphGCResult, error) {
+					return core.GraphGC(ctx, ops.GraphGCInput{Repo: in.Repo, Keep: in.Keep, DryRun: in.DryRun})
 				})
 		},
 		"connectionprofile_list": func(server *mcp.Server) {
