@@ -42,12 +42,13 @@ const (
 	GraphOpImpact          = "impact"          // reverse BFS up to depth — the blast radius
 	GraphOpPath            = "path"            // shortest directed path Target -> To
 	GraphOpImplementations = "implementations" // implements/extends/overrides neighbours
+	GraphOpUnresolved      = "unresolved"      // one entity's PARKED edges (targets outside this scope)
 )
 
 // graphOps is the valid op set (validated exactly once, here).
 var graphOps = map[string]bool{
 	GraphOpOverview: true, GraphOpEntity: true, GraphOpSearch: true,
-	GraphOpRoutes: true, GraphOpDeps: true,
+	GraphOpRoutes: true, GraphOpDeps: true, GraphOpUnresolved: true,
 	GraphOpCallers: true, GraphOpCallees: true, GraphOpImpact: true,
 	GraphOpPath: true, GraphOpImplementations: true,
 }
@@ -108,6 +109,9 @@ type GraphQueryResult struct {
 	// overview
 	KindCounts         map[string]int `json:"kindCounts,omitempty"`
 	RelationKindCounts map[string]int `json:"relationKindCounts,omitempty"`
+	// PendingRelationCount is the overview's unresolved-edge line: edges
+	// this scope parks because their target lives in another scope.
+	PendingRelationCount int `json:"pendingRelationCount,omitempty"`
 
 	// entity / search
 	Entity   *GraphEntity  `json:"entity,omitempty"`
@@ -152,11 +156,14 @@ type GraphEntity struct {
 }
 
 // GraphEdge is one edge, rendered with its endpoints' ids (the ids are
-// content-hash identities — resolvable via op=entity).
+// content-hash identities — resolvable via op=entity) and its attributes
+// (the evidence the importer recorded: matched-route confidence/method/
+// route, wire extras like target_origin, snapshot_id, target name).
 type GraphEdge struct {
-	From string `json:"from"`
-	To   string `json:"to"`
-	Kind string `json:"kind"`
+	From       string            `json:"from"`
+	To         string            `json:"to"`
+	Kind       string            `json:"kind"`
+	Attributes map[string]string `json:"attributes,omitempty"`
 }
 
 // graphQueryEnvSHA is the seam tests use to arm the pin without
@@ -255,6 +262,9 @@ func (c *Core) GraphQuery(ctx context.Context, in GraphQueryInput) (*GraphQueryR
 		if out.RelationKindCounts, err = st.RelationKindCounts(ctx); err != nil {
 			return nil, err
 		}
+		if out.PendingRelationCount, err = st.PendingRelationCount(ctx); err != nil {
+			return nil, err
+		}
 	case GraphOpSearch:
 		if strings.TrimSpace(in.Target) == "" {
 			return nil, errors.New("search needs a target (the query — free text plus optional kind:/path:/language:/generated: filters; FTS over entity names and descriptions)")
@@ -296,6 +306,35 @@ func (c *Core) GraphQuery(ctx context.Context, in GraphQueryInput) (*GraphQueryR
 			out.Truncated = true
 		}
 		out.Edges = graphEdges(rels)
+	case GraphOpUnresolved:
+		if strings.TrimSpace(in.Target) == "" {
+			return nil, errors.New("unresolved needs a target (an entity id — 32-hex content hash — or its exact name; op=search finds ids)")
+		}
+		e, err := graphResolveEntity(ctx, st, in.Target)
+		if err != nil {
+			return nil, err
+		}
+		out.Entity = e
+		rels, err := st.PendingRelationsFor(ctx, e.ID)
+		if err != nil {
+			return nil, err
+		}
+		if len(rels) > limit {
+			rels = rels[:limit]
+			out.Truncated = true
+		}
+		out.Edges = graphEdges(rels)
+		ids := make([]string, 0, len(rels))
+		for _, r := range rels {
+			if r.FromID == e.ID {
+				ids = append(ids, r.ToID)
+			} else {
+				ids = append(ids, r.FromID)
+			}
+		}
+		if out.Entities, err = graphEntitiesByID(ctx, st, ids); err != nil {
+			return nil, err
+		}
 	case GraphOpRoutes:
 		rels, err := st.RelationsByKind(ctx, "matched-route", limit+1)
 		if err != nil {
@@ -867,9 +906,36 @@ func graphEntities(rows []model.Entity) []GraphEntity {
 func graphEdges(rels []model.Relation) []GraphEdge {
 	out := make([]GraphEdge, 0, len(rels))
 	for _, r := range rels {
-		out = append(out, GraphEdge{From: r.FromID, To: r.ToID, Kind: r.Kind})
+		out = append(out, GraphEdge{From: r.FromID, To: r.ToID, Kind: r.Kind, Attributes: r.Attributes})
 	}
 	return out
+}
+
+// graphEntitiesByID resolves edge endpoints into rows for an answer:
+// sorted by id, deduplicated, missing endpoints skipped (a pending edge's
+// target is outside the scope by definition; the store's FK makes any
+// other miss unreachable, and tolerating it beats failing a whole answer
+// over one dangling id).
+func graphEntitiesByID(ctx context.Context, st *store.ScopeStore, ids []string) ([]GraphEntity, error) {
+	sorted := append([]string(nil), ids...)
+	sort.Strings(sorted)
+	out := make([]GraphEntity, 0, len(sorted))
+	var prev string
+	for _, id := range sorted {
+		if id == "" || id == prev {
+			continue
+		}
+		prev = id
+		e, err := st.Entity(ctx, id)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				continue
+			}
+			return nil, err
+		}
+		out = append(out, graphEntity(e))
+	}
+	return out, nil
 }
 
 // atoiSafe parses a non-negative integer attribute; garbage is absence
