@@ -258,31 +258,40 @@ func (s *Server) handleArchitectureScope(w http.ResponseWriter, r *http.Request)
 	data["RoutesTruncated"] = truncated
 
 	// Entity search — the scope page's ?q= contract, codegraph flavor.
+	// The query is the shared search DSL (store.ParseSearchQuery): free
+	// text plus kind:/path:/language:/generated: filters — the same
+	// parser the graph_query search op calls. A malformed filter is
+	// stated on the page, never silently treated as free text.
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	data["Query"] = q
 	if q != "" {
-		hits, err := st.SearchEntities(ctx, q, knowledgeListLimit)
-		if err != nil {
-			s.renderErrorStatus(w, r, http.StatusInternalServerError, "Failed to read the knowledge store: "+knowledgeErrText(err))
-			return
-		}
-		rows := make([]archEntityRow, 0, len(hits))
-		for _, e := range hits {
-			line := 0
-			if n, ok := archAtoi(e.Attributes["line"]); ok {
-				line = n
+		filter, perr := store.ParseSearchQuery(q)
+		if perr != nil {
+			data["SearchError"] = perr.Error()
+		} else {
+			hits, err := st.SearchEntitiesFiltered(ctx, filter, knowledgeListLimit)
+			if err != nil {
+				s.renderErrorStatus(w, r, http.StatusInternalServerError, "Failed to read the knowledge store: "+knowledgeErrText(err))
+				return
 			}
-			rows = append(rows, archEntityRow{
-				Name:  e.Name,
-				Kind:  e.Kind,
-				ID:    e.ID,
-				Href:  knowledgeEntityPath(scope, e.ID),
-				File:  e.Attributes["file"],
-				Line:  line,
-				Stamp: e.Attributes["ingested_repo"],
-			})
+			rows := make([]archEntityRow, 0, len(hits))
+			for _, e := range hits {
+				line := 0
+				if n, ok := archAtoi(e.Attributes["line"]); ok {
+					line = n
+				}
+				rows = append(rows, archEntityRow{
+					Name:  e.Name,
+					Kind:  e.Kind,
+					ID:    e.ID,
+					Href:  knowledgeEntityPath(scope, e.ID),
+					File:  e.Attributes["file"],
+					Line:  line,
+					Stamp: e.Attributes["ingested_repo"],
+				})
+			}
+			data["Entities"] = rows
 		}
-		data["Entities"] = rows
 	}
 	s.render(w, r, "pages/architecture_scope.html", data)
 }
