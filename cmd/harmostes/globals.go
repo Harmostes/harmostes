@@ -27,6 +27,7 @@ type globals struct {
 	graphDepth   int
 	graphTo      string
 	graphKinds   string
+	graphBudget  int
 }
 
 func registerFlags(fs *flag.FlagSet, g *globals) {

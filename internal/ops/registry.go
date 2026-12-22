@@ -72,6 +72,8 @@ var capabilities = []Capability{
 	// in nonCRDResources below (visible, reasoned, reviewable).
 	{Resource: "KnowledgeScope", Noun: "graph", Verb: "query", Args: "<repo> <sha> [op]",
 		Summary: "SHA-pinned code-graph query over the Knowledge Store (overview|entity|search|routes|deps)"},
+	{Resource: "KnowledgeScope", Noun: "graph", Verb: "context", Args: "<repo> <sha> <target>",
+		Summary: "bounded neighbourhood dossier: subject + neighbours grouped by (direction, kind) inside a character budget"},
 
 	// ConnectionProfile — external system bindings (hosts + auth transports)
 	{Resource: "ConnectionProfile", Noun: "connectionprofile", Verb: "list", Args: "",

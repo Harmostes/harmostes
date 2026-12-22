@@ -36,8 +36,8 @@ tools (generated from the surface registry — see the CLI Reference):
   workflow_list / workflow_get / workflow_trigger
   attempt_list / attempt_get / attempt_logs / attempt_wait
   template_list / template_get
-  graph_query (needs a co-located store: --knowledge-root or
-              $HARMOSTES_KNOWLEDGE_DIR)
+  graph_query / graph_context (need a co-located store:
+              --knowledge-root or $HARMOSTES_KNOWLEDGE_DIR)
   connectionprofile_list / connectionprofile_get
   agentprofile_list / agentprofile_get
 
@@ -69,13 +69,23 @@ type attemptWaitIn struct {
 type graphQueryIn struct {
 	Repo    string   `json:"repo" jsonschema:"canonical repo identity (owner/name) the graph was ingested for"`
 	SHA     string   `json:"sha,omitempty" jsonschema:"revision pin (7..40 hex) — required unless RIG_EXPECTED_SHA is armed on the server"`
-	Op      string   `json:"op,omitempty" jsonschema:"overview (default) | entity | search | routes | deps | callers | callees | impact | path | implementations | unresolved"`
-	Target  string   `json:"target,omitempty" jsonschema:"entity id (32-hex content hash) or exact name for entity/deps/callers/callees/impact/path/implementations/unresolved; search query for search (free text plus optional kind:/path:/language:/generated: filters)"`
+	Op      string   `json:"op,omitempty" jsonschema:"overview (default) | entity | search | routes | deps | callers | callees | impact | path | implementations | unresolved | context"`
+	Target  string   `json:"target,omitempty" jsonschema:"entity id (32-hex content hash) or exact name for entity/deps/callers/callees/impact/path/implementations/unresolved/context; search query for search (free text plus optional kind:/path:/language:/generated: filters)"`
 	Limit   int      `json:"limit,omitempty" jsonschema:"row cap (default 40, max 200)"`
 	Reverse bool     `json:"reverse,omitempty" jsonschema:"deps only: incoming edges (blast radius)"`
-	Depth   int      `json:"depth,omitempty" jsonschema:"impact only: reverse BFS depth 1..5 (default 2)"`
+	Depth   int      `json:"depth,omitempty" jsonschema:"impact: reverse BFS depth 1..5 (default 2); context: neighbourhood depth 1..2 (default 1)"`
 	To      string   `json:"to,omitempty" jsonschema:"path only: destination entity id (32-hex content hash) or exact name"`
-	Kinds   []string `json:"kinds,omitempty" jsonschema:"optional edge-kind allowlist (callers, callees, impact, path, implementations); empty = every kind"`
+	Kinds   []string `json:"kinds,omitempty" jsonschema:"optional edge-kind allowlist (callers, callees, impact, path, implementations, context); empty = every kind"`
+	Budget  int      `json:"budget,omitempty" jsonschema:"context only: character budget for the payload, 500..20000 (default 6000)"`
+}
+
+type graphContextIn struct {
+	Repo   string   `json:"repo" jsonschema:"canonical repo identity (owner/name) the graph was ingested for"`
+	SHA    string   `json:"sha,omitempty" jsonschema:"revision pin (7..40 hex) — required unless RIG_EXPECTED_SHA is armed on the server"`
+	Target string   `json:"target" jsonschema:"the subject entity: entity id (32-hex content hash) or exact name"`
+	Depth  int      `json:"depth,omitempty" jsonschema:"neighbourhood depth 1..2 (default 1)"`
+	Kinds  []string `json:"kinds,omitempty" jsonschema:"optional edge-kind allowlist; empty = every kind"`
+	Budget int      `json:"budget,omitempty" jsonschema:"character budget for the payload: 500..20000 (default 6000)"`
 }
 
 // ---- tool outputs (thin wrappers where a named envelope helps) ----
@@ -214,7 +224,7 @@ func mcpHandlers(core *ops.Core) map[string]func(*mcp.Server) {
 		},
 		"graph_query": func(server *mcp.Server) {
 			add(server, "graph_query",
-				"SHA-pinned code-graph query over the Knowledge Store (the re-platformed rig surface): overview | entity | search | routes | deps | callers | callees | impact | path | implementations | unresolved. callers/callees are direct kind-filterable edges; impact is the reverse BFS (depth 1..5, default 2, returns affected entities with hops + discovery edges); path is the shortest directed route (needs to); implementations resolves implements/extends/overrides neighbours (empty + note when the snapshot has none). Edges carry their attributes (matched-route confidence/method/route, wire extras like target_origin, snapshot_id, target name); overview reports pendingRelationCount — edges whose target lives in another scope, parked instead of dropped (#1135) — and unresolved lists the parked edges touching one entity. search accepts the shared search DSL: free text plus kind:/path:/language:/generated: filters (an unknown key refuses, never silently becomes text); generated/vendored matches are damped below non-generated ones and the parsed filters are echoed in `filters`. The scope is derived by the importer's own identity function (codegraph-<repo>-<sha>), so a pin can only ever reach ITS revision's graph. Refusals: no store root (co-located access only), unpinned query, RIG_EXPECTED_SHA mismatch, unknown revision (lists the ingested ones)",
+				"SHA-pinned code-graph query over the Knowledge Store (the re-platformed rig surface): overview | entity | search | routes | deps | callers | callees | impact | path | implementations | unresolved | context (the bounded neighbourhood dossier — prefer the dedicated graph_context tool for context reads). callers/callees are direct kind-filterable edges; impact is the reverse BFS (depth 1..5, default 2, returns affected entities with hops + discovery edges); path is the shortest directed route (needs to); implementations resolves implements/extends/overrides neighbours (empty + note when the snapshot has none). Edges carry their attributes (matched-route confidence/method/route, wire extras like target_origin, snapshot_id, target name); overview reports pendingRelationCount — edges whose target lives in another scope, parked instead of dropped (#1135) — and unresolved lists the parked edges touching one entity. search accepts the shared search DSL: free text plus kind:/path:/language:/generated: filters (an unknown key refuses, never silently becomes text); generated/vendored matches are damped below non-generated ones and the parsed filters are echoed in `filters`. The scope is derived by the importer's own identity function (codegraph-<repo>-<sha>), so a pin can only ever reach ITS revision's graph. Refusals: no store root (co-located access only), unpinned query, RIG_EXPECTED_SHA mismatch, unknown revision (lists the ingested ones)",
 				func(ctx context.Context, req *mcp.CallToolRequest, in graphQueryIn) (*ops.GraphQueryResult, error) {
 					return core.GraphQuery(ctx, ops.GraphQueryInput{
 						Repo:    in.Repo,
@@ -226,6 +236,22 @@ func mcpHandlers(core *ops.Core) map[string]func(*mcp.Server) {
 						Depth:   in.Depth,
 						To:      in.To,
 						Kinds:   in.Kinds,
+						Budget:  in.Budget,
+					})
+				})
+		},
+		"graph_context": func(server *mcp.Server) {
+			add(server, "graph_context",
+				"Bounded neighbourhood dossier for one code-graph entity: the subject plus its neighbours grouped by (direction, relation kind) — direction 'out' (edges leaving the subject) or 'in' (edges pointing at it) — inside a DETERMINISTIC character budget. The payload is measured as the canonical JSON length of the payload content (subject, groups, depth, truncation markers — the budget and usedChars echo fields are outside the measure); budget defaults to 6000 and accepts 500..20000 (out of range refuses). Truncation drops from the tail of the last group, then whole groups from the end (groups ordered by (direction, kind); entities inside a group by non-generated first, then name, then id); `truncated` + `truncatedReason` say why: 'budget' means items were dropped to fit, 'subject-exceeds-budget' means even the subject alone overruns and is returned anyway, marked. Entities carry file:line POINTERS into your own checkout — the store holds locations and descriptions, never source text, so read the file at the returned file:line; nothing here is source. depth 1..2 (default 1) expands the neighbourhood; kinds is an optional edge-kind allowlist. Same SHA-pin rules as graph_query (repo + sha; the scope is derived by the importer's identity function so a pin only ever reaches ITS revision's graph).",
+				func(ctx context.Context, req *mcp.CallToolRequest, in graphContextIn) (*ops.GraphQueryResult, error) {
+					return core.GraphQuery(ctx, ops.GraphQueryInput{
+						Repo:   in.Repo,
+						SHA:    in.SHA,
+						Op:     ops.GraphOpContext,
+						Target: in.Target,
+						Depth:  in.Depth,
+						Kinds:  in.Kinds,
+						Budget: in.Budget,
 					})
 				})
 		},

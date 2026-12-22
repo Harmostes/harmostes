@@ -202,3 +202,131 @@ func TestMCPGraphQueryMultiHop(t *testing.T) {
 		t.Fatalf("path via MCP steps = %+v, want matched-route then declares (to must reach the op)", out.Steps)
 	}
 }
+
+// TestGraphContextCLIAndMCP: the context dossier reaches the CLI verb,
+// the `graph query ... context` form, and both MCP tools (graph_context
+// and graph_query op=context) — one ops implementation behind all of
+// them.
+func TestGraphContextCLIAndMCP(t *testing.T) {
+	dir := graphCLIFixture(t)
+	factory := func(cfg ops.Config) (*ops.Core, error) {
+		return ops.NewWithClientAndKnowledge(nil, "fleet", nil, cfg.KnowledgeDir), nil
+	}
+	run := func(args ...string) (int, string, string) {
+		var out, errb bytes.Buffer
+		code := run(context.Background(), args, &out, &errb, factory)
+		return code, out.String(), errb.String()
+	}
+	const (
+		serverModule = "5a91f0d2c29a914dcf2dff3e828df834"
+	)
+
+	// graph context <repo> <sha> <target> — the dedicated CLI verb.
+	code, stdout, stderr := run("graph", "context", "acme/widget", "abc1234def0", serverModule,
+		"--knowledge-root", dir, "-o", "json")
+	if code != 0 {
+		t.Fatalf("graph context: code=%d stderr=%q", code, stderr)
+	}
+	var res ops.GraphQueryResult
+	if err := json.Unmarshal([]byte(stdout), &res); err != nil {
+		t.Fatalf("json: %v (%q)", err, stdout)
+	}
+	if res.Op != "context" || res.Context == nil || res.Context.Subject == nil || res.Context.Subject.ID != serverModule {
+		t.Fatalf("graph context payload = %+v", res.Context)
+	}
+	if len(res.Context.Groups) != 2 {
+		t.Fatalf("groups = %+v, want in/declares + in/depends_on", res.Context.Groups)
+	}
+
+	// Missing positionals is a usage error, not a query.
+	code, _, stderr = run("graph", "context", "acme/widget", "abc1234def0")
+	if code != 2 || !strings.Contains(stderr, "graph context needs <repo> <sha> <target>") {
+		t.Fatalf("graph context usage: code=%d stderr=%q", code, stderr)
+	}
+
+	// graph query ... context --budget reaches the op (and refuses out of range).
+	code, stdout, stderr = run("graph", "query", "acme/widget", "abc1234def0", "context", serverModule,
+		"--budget", "20000", "--knowledge-root", dir, "-o", "json")
+	if code != 0 {
+		t.Fatalf("graph query context: code=%d stderr=%q", code, stderr)
+	}
+	res = ops.GraphQueryResult{}
+	if err := json.Unmarshal([]byte(stdout), &res); err != nil {
+		t.Fatalf("json: %v (%q)", err, stdout)
+	}
+	if res.Context == nil || res.Context.Budget != 20000 {
+		t.Fatalf("--budget did not reach the op: %+v", res.Context)
+	}
+	code, _, stderr = run("graph", "query", "acme/widget", "abc1234def0", "context", serverModule,
+		"--budget", "100", "--knowledge-root", dir)
+	if code == 0 || !strings.Contains(stderr, "budget must be 500..20000") {
+		t.Fatalf("--budget out of range: code=%d stderr=%q", code, stderr)
+	}
+
+	// CLI context table renders the dossier (not just JSON).
+	code, stdout, stderr = run("graph", "context", "acme/widget", "abc1234def0", serverModule, "--knowledge-root", dir)
+	if code != 0 {
+		t.Fatalf("graph context table: code=%d stderr=%q", code, stderr)
+	}
+	if !strings.Contains(stdout, "in declares:") || !strings.Contains(stdout, "budget ") {
+		t.Fatalf("context table = %q", stdout)
+	}
+
+	core := ops.NewWithClientAndKnowledge(nil, "fleet", nil, dir)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	server := serverFor(core, versionValue)
+	go func() { _ = server.Run(ctx, serverTransport) }()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+	sess, err := client.Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sess.Close() })
+
+	// graph_context: the dedicated tool carries the dossier contract.
+	resp, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: "graph_context", Arguments: map[string]any{
+		"repo": "acme/widget", "sha": "abc1234def0", "target": serverModule, "budget": 20000,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.IsError {
+		t.Fatalf("graph_context errored: %s", firstText(t, resp))
+	}
+	res = ops.GraphQueryResult{}
+	if err := json.Unmarshal([]byte(firstText(t, resp)), &res); err != nil {
+		t.Fatalf("graph_context output must be JSON: %v (%s)", err, firstText(t, resp))
+	}
+	if res.Context == nil || res.Context.Subject == nil || res.Context.Budget != 20000 {
+		t.Fatalf("graph_context via MCP = %+v", res.Context)
+	}
+	// budget refusal surfaces as a tool error naming the range.
+	resp, err = sess.CallTool(ctx, &mcp.CallToolParams{Name: "graph_context", Arguments: map[string]any{
+		"repo": "acme/widget", "sha": "abc1234def0", "target": serverModule, "budget": 100,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !resp.IsError || !strings.Contains(firstText(t, resp), "budget must be 500..20000") {
+		t.Fatalf("graph_context bad budget: isError=%v text=%s", resp.IsError, firstText(t, resp))
+	}
+	// graph_query op=context with budget still works (one implementation).
+	resp, err = sess.CallTool(ctx, &mcp.CallToolParams{Name: "graph_query", Arguments: map[string]any{
+		"repo": "acme/widget", "sha": "abc1234def0", "op": "context", "target": serverModule, "budget": 20000,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.IsError {
+		t.Fatalf("graph_query context errored: %s", firstText(t, resp))
+	}
+	res = ops.GraphQueryResult{}
+	if err := json.Unmarshal([]byte(firstText(t, resp)), &res); err != nil {
+		t.Fatalf("graph_query context output must be JSON: %v (%s)", err, firstText(t, resp))
+	}
+	if res.Context == nil || res.Context.Budget != 20000 {
+		t.Fatalf("graph_query context budget did not reach the op: %+v", res.Context)
+	}
+}

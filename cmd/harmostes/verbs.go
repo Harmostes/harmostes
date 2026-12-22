@@ -46,6 +46,8 @@ func routeVerb(ctx context.Context, noun, verb string, core *ops.Core, g globals
 		return verbAgentProfileList(ctx, core, g, stdout, stderr)
 	case "graph query":
 		return verbGraphQuery(ctx, core, g, positional, stdout, stderr)
+	case "graph context":
+		return verbGraphContext(ctx, core, g, positional, stdout, stderr)
 	case "agentprofile get":
 		return verbAgentProfileGet(ctx, core, g, positional[0], stdout, stderr)
 	default:
@@ -234,6 +236,7 @@ func verbGraphQuery(ctx context.Context, core *ops.Core, g globals, positional [
 		Depth:   g.graphDepth,
 		To:      g.graphTo,
 		Kinds:   splitCSV(g.graphKinds),
+		Budget:  g.graphBudget,
 	}
 	if len(positional) > 0 {
 		in.Repo = positional[0]
@@ -244,7 +247,39 @@ func verbGraphQuery(ctx context.Context, core *ops.Core, g globals, positional [
 	if len(positional) > 2 {
 		in.Op = positional[2]
 	}
+	// `graph query <repo> <sha> <op> <target>`: the op's target may ride
+	// the command line positionally (the context form the docs show) —
+	// --target still wins when both are given.
+	if len(positional) > 3 && in.Target == "" {
+		in.Target = positional[3]
+	}
 	res, err := core.GraphQuery(ctx, in)
+	if err != nil {
+		return fail(stderr, err)
+	}
+	if g.output == "json" {
+		return printJSON(stdout, res)
+	}
+	printGraphQueryTable(stdout, res)
+	return 0
+}
+
+// verbGraphContext — the bounded neighbourhood dossier (`graph context
+// <repo> <sha> <target>`): CLI sugar over the SAME GraphQuery the
+// `graph query ... context` form and the MCP tools call.
+func verbGraphContext(ctx context.Context, core *ops.Core, g globals, positional []string, stdout, stderr io.Writer) int {
+	if len(positional) != 3 {
+		return usageError(stderr, nounUsage("graph"), "graph context needs <repo> <sha> <target>")
+	}
+	res, err := core.GraphQuery(ctx, ops.GraphQueryInput{
+		Repo:   positional[0],
+		SHA:    positional[1],
+		Op:     ops.GraphOpContext,
+		Target: positional[2],
+		Depth:  g.graphDepth,
+		Kinds:  splitCSV(g.graphKinds),
+		Budget: g.graphBudget,
+	})
 	if err != nil {
 		return fail(stderr, err)
 	}
@@ -304,6 +339,30 @@ func printGraphQueryTable(stdout io.Writer, r *ops.GraphQueryResult) {
 	}
 	for _, ed := range r.Edges {
 		sayf(stdout, "  %s --%s--> %s", shortID(ed.From), ed.Kind, shortID(ed.To))
+	}
+	if r.Context != nil {
+		c := r.Context
+		if c.Subject != nil {
+			loc := ""
+			if c.Subject.File != "" {
+				loc = fmt.Sprintf(" (%s:%d)", c.Subject.File, c.Subject.Line)
+			}
+			sayf(stdout, "context %s %s %s%s", c.Subject.Kind, c.Subject.Name, shortID(c.Subject.ID), loc)
+		}
+		for _, g := range c.Groups {
+			sayf(stdout, "  %s %s:", g.Direction, g.Kind)
+			for _, e := range g.Entities {
+				loc := ""
+				if e.File != "" {
+					loc = fmt.Sprintf(" (%s:%d)", e.File, e.Line)
+				}
+				sayf(stdout, "    %s %s %s%s", e.Kind, e.Name, shortID(e.ID), loc)
+			}
+		}
+		sayf(stdout, "  budget %d/%d chars", c.UsedChars, c.Budget)
+		if c.Truncated {
+			sayf(stdout, "  truncated: %s", c.TruncatedReason)
+		}
 	}
 	if r.Note != "" {
 		sayf(stdout, "note: %s", r.Note)

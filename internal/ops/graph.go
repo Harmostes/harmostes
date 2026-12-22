@@ -18,6 +18,7 @@ package ops
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -43,6 +44,7 @@ const (
 	GraphOpPath            = "path"            // shortest directed path Target -> To
 	GraphOpImplementations = "implementations" // implements/extends/overrides neighbours
 	GraphOpUnresolved      = "unresolved"      // one entity's PARKED edges (targets outside this scope)
+	GraphOpContext         = "context"         // bounded neighbourhood dossier (subject + grouped neighbours)
 )
 
 // graphOps is the valid op set (validated exactly once, here).
@@ -52,6 +54,7 @@ var graphOps = map[string]bool{
 	GraphOpCallers: true, GraphOpCallees: true, GraphOpImpact: true,
 	GraphOpPath: true, GraphOpImplementations: true,
 	GraphOpUnresolved: true,
+	GraphOpContext:    true,
 }
 
 // graphTargetOps are the ops that address one entity by Target (search
@@ -62,14 +65,36 @@ var graphTargetOps = map[string]bool{
 	GraphOpCallers: true, GraphOpCallees: true, GraphOpImpact: true,
 	GraphOpPath: true, GraphOpImplementations: true,
 	GraphOpUnresolved: true,
+	GraphOpContext:    true,
 }
 
 // graphOpList is the registry line in the unknown-op refusal.
-const graphOpList = "overview|entity|search|routes|deps|callers|callees|impact|path|implementations|unresolved"
+const graphOpList = "overview|entity|search|routes|deps|callers|callees|impact|path|implementations|unresolved|context"
 
 const (
 	graphDepthDefault = 2 // impact's default BFS depth
 	graphDepthMax     = 5 // the ceiling — beyond this the answer stops being a radius
+)
+
+// The context op's bounded dossier: a deterministic character budget on
+// the payload CONTENT (the canonical JSON length of subject, groups,
+// depth and truncation markers — the budget and usedChars echo fields
+// are outside the measure). A budget outside the range is a caller
+// error, not a silently clamped answer.
+const (
+	graphContextBudgetDefault = 6000
+	graphContextBudgetMin     = 500
+	graphContextBudgetMax     = 20000
+	graphContextDepthDefault  = 1
+	graphContextDepthMax      = 2
+)
+
+// TruncatedReason values for op=context. "budget" = items were dropped
+// from the tail to fit; "subject-exceeds-budget" = even the subject
+// alone overruns — returned anyway, marked (the caller sees why).
+const (
+	graphContextReasonBudget  = "budget"
+	graphContextReasonSubject = "subject-exceeds-budget"
 )
 
 // graphImplementationKinds is the type-relation vocabulary
@@ -94,8 +119,11 @@ type GraphQueryInput struct {
 	// To is the destination for path (an entity id or exact name).
 	To string
 	// Kinds is an optional edge-kind allowlist (callers, callees,
-	// impact, path, implementations); empty = every kind.
+	// impact, path, implementations, context); empty = every kind.
 	Kinds []string
+	// Budget is the context op's character budget for its payload:
+	// default 6000, 500..20000 (refused out of range).
+	Budget int
 }
 
 // GraphQueryResult echoes the identity it served (scope + revision —
@@ -130,8 +158,42 @@ type GraphQueryResult struct {
 	// search: the parsed key:value filters that narrowed the answer
 	// (kind/path/language/generated) — the caller sees what was applied.
 	Filters map[string]string `json:"filters,omitempty"`
+	// context: the bounded neighbourhood dossier (op=context).
+	Context *GraphContext `json:"context,omitempty"`
 
 	Truncated bool `json:"truncated,omitempty"`
+}
+
+// GraphContext is the bounded neighbourhood dossier op=context returns.
+// Entities carry file:line POINTERS into the caller's own checkout — the
+// store holds locations and descriptions, never source text, so there
+// is nothing to slice here (and nothing pretended).
+type GraphContext struct {
+	Subject *GraphEntity   `json:"subject,omitempty"`
+	Groups  []ContextGroup `json:"groups,omitempty"`
+	Depth   int            `json:"depth"`
+	Budget  int            `json:"budget"`
+	// UsedChars is the canonical JSON length of the payload content — the
+	// subject, the groups, the depth and the truncation markers — which is
+	// the exact measure the budget is enforced on. The budget/usedChars
+	// echo fields themselves are outside the measure (a self-referential
+	// count would shift with its own digit width).
+	UsedChars       int    `json:"usedChars"`
+	Truncated       bool   `json:"truncated,omitempty"`
+	TruncatedReason string `json:"truncatedReason,omitempty"`
+}
+
+// ContextGroup is one (direction, relation kind) bucket of the
+// neighbourhood: direction "out" (edges leaving the subject) or "in"
+// (edges pointing at it), the relation kind, the peer entities sorted
+// (non-generated first, name, id) and their edges. Groups are ordered by
+// (direction, kind); truncation drops from the tail of the last group,
+// then whole groups from the end.
+type ContextGroup struct {
+	Direction string        `json:"direction"`
+	Kind      string        `json:"kind"`
+	Entities  []GraphEntity `json:"entities"`
+	Edges     []GraphEdge   `json:"edges,omitempty"`
 }
 
 // GraphStep is one edge on a path answer, in traversal order.
@@ -208,12 +270,27 @@ func (c *Core) GraphQuery(ctx context.Context, in GraphQueryInput) (*GraphQueryR
 	// Multi-hop inputs are validated once, here: the depth ceiling and
 	// the path destination are caller errors, not empty answers.
 	depth := in.Depth
+	budget := in.Budget
 	if op == GraphOpImpact {
 		if depth == 0 {
 			depth = graphDepthDefault
 		}
 		if depth < 1 || depth > graphDepthMax {
 			return nil, fmt.Errorf("depth must be 1..%d (got %d)", graphDepthMax, depth)
+		}
+	}
+	if op == GraphOpContext {
+		if depth == 0 {
+			depth = graphContextDepthDefault
+		}
+		if depth < 1 || depth > graphContextDepthMax {
+			return nil, fmt.Errorf("depth must be 1..%d for op %s (got %d)", graphContextDepthMax, op, depth)
+		}
+		if budget == 0 {
+			budget = graphContextBudgetDefault
+		}
+		if budget < graphContextBudgetMin || budget > graphContextBudgetMax {
+			return nil, fmt.Errorf("budget must be %d..%d (got %d)", graphContextBudgetMin, graphContextBudgetMax, budget)
 		}
 	}
 	kinds := graphKindSet(in.Kinds)
@@ -364,6 +441,10 @@ func (c *Core) GraphQuery(ctx context.Context, in GraphQueryInput) (*GraphQueryR
 		}
 	case GraphOpImplementations:
 		if err := graphQueryImplementations(ctx, st, out, in.Target, limit, kinds); err != nil {
+			return nil, err
+		}
+	case GraphOpContext:
+		if err := graphQueryContext(ctx, st, out, in.Target, depth, budget, kinds); err != nil {
 			return nil, err
 		}
 	}
@@ -748,6 +829,227 @@ func graphQueryImplementations(ctx context.Context, st *store.ScopeStore, out *G
 	}
 	out.Entities, err = graphEntitiesByID(ctx, st, ids)
 	return err
+}
+
+// graphQueryContext serves the bounded neighbourhood dossier (op=context):
+// the subject entity plus its neighbours up to depth (1 default, 2 max),
+// grouped by (direction, relation kind), fitted into a deterministic
+// character budget. Ordering is fixed — groups by (direction, kind),
+// entities within a group by (non-generated first, name, id), edges by
+// (from, to, kind) — so the same store state yields identical JSON
+// bytes. No ranking model is invented: the graph's own edges order the
+// answer. Truncation drops from the tail of the last group, then whole
+// groups from the end; the payload is never split mid-entity. When the
+// subject alone overruns the budget it is returned anyway with
+// TruncatedReason="subject-exceeds-budget".
+func graphQueryContext(ctx context.Context, st *store.ScopeStore, out *GraphQueryResult, target string, depth, budget int, kinds map[string]bool) error {
+	subject, err := graphResolveEntity(ctx, st, target)
+	if err != nil {
+		return err
+	}
+
+	type groupKey struct{ dir, kind string }
+	type bucket struct {
+		peers map[string]bool
+		edges map[string]GraphEdge
+	}
+	buckets := map[groupKey]*bucket{}
+	hops := map[string]int{subject.ID: 0}
+
+	type node struct {
+		id   string
+		hops int
+	}
+	queue := []node{{id: subject.ID}}
+	seen := map[string]bool{subject.ID: true}
+
+	add := func(dir, peerID string, e GraphEdge) {
+		if peerID == subject.ID {
+			return
+		}
+		k := groupKey{dir, e.Kind}
+		b := buckets[k]
+		if b == nil {
+			b = &bucket{peers: map[string]bool{}, edges: map[string]GraphEdge{}}
+			buckets[k] = b
+		}
+		b.peers[peerID] = true
+		b.edges[e.From+"\x00"+e.To+"\x00"+e.Kind] = e
+	}
+
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		if cur.hops >= depth {
+			continue
+		}
+		from, err := st.RelationsFrom(ctx, cur.id)
+		if err != nil {
+			return err
+		}
+		to, err := st.RelationsTo(ctx, cur.id)
+		if err != nil {
+			return err
+		}
+		from = graphFilterRels(from, kinds)
+		to = graphFilterRels(to, kinds)
+		sort.SliceStable(from, func(i, j int) bool {
+			if from[i].ToID != from[j].ToID {
+				return from[i].ToID < from[j].ToID
+			}
+			return from[i].Kind < from[j].Kind
+		})
+		sort.SliceStable(to, func(i, j int) bool {
+			if to[i].FromID != to[j].FromID {
+				return to[i].FromID < to[j].FromID
+			}
+			return to[i].Kind < to[j].Kind
+		})
+		visit := func(peerID string) {
+			if seen[peerID] {
+				return
+			}
+			seen[peerID] = true
+			hops[peerID] = cur.hops + 1
+			if cur.hops+1 < depth {
+				queue = append(queue, node{id: peerID, hops: cur.hops + 1})
+			}
+		}
+		for _, r := range from {
+			add("out", r.ToID, GraphEdge{From: r.FromID, To: r.ToID, Kind: r.Kind, Attributes: r.Attributes})
+			visit(r.ToID)
+		}
+		for _, r := range to {
+			add("in", r.FromID, GraphEdge{From: r.FromID, To: r.ToID, Kind: r.Kind, Attributes: r.Attributes})
+			visit(r.FromID)
+		}
+	}
+
+	keys := make([]groupKey, 0, len(buckets))
+	for k := range buckets {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].dir != keys[j].dir {
+			return keys[i].dir < keys[j].dir
+		}
+		return keys[i].kind < keys[j].kind
+	})
+
+	groups := make([]ContextGroup, 0, len(keys))
+	for _, k := range keys {
+		b := buckets[k]
+		ids := make([]string, 0, len(b.peers))
+		for id := range b.peers {
+			ids = append(ids, id)
+		}
+		ents, err := graphEntitiesByID(ctx, st, ids)
+		if err != nil {
+			return err
+		}
+		for i := range ents {
+			ents[i].Hops = hops[ents[i].ID]
+		}
+		sort.SliceStable(ents, func(i, j int) bool {
+			gi, gj := graphEntityGenerated(ents[i]), graphEntityGenerated(ents[j])
+			if gi != gj {
+				return !gi // non-generated first
+			}
+			if ents[i].Name != ents[j].Name {
+				return ents[i].Name < ents[j].Name
+			}
+			return ents[i].ID < ents[j].ID
+		})
+		edges := make([]GraphEdge, 0, len(b.edges))
+		for _, e := range b.edges {
+			edges = append(edges, e)
+		}
+		edges = graphSortEdges(edges)
+		groups = append(groups, ContextGroup{Direction: k.dir, Kind: k.kind, Entities: ents, Edges: edges})
+	}
+
+	gc := &GraphContext{Subject: subject, Groups: groups, Depth: depth, Budget: budget}
+	for {
+		gc.UsedChars = graphContextPayloadLen(gc)
+		if gc.UsedChars <= budget {
+			break
+		}
+		if !graphContextDropTail(gc) {
+			gc.Truncated = true
+			gc.TruncatedReason = graphContextReasonSubject
+			break
+		}
+		gc.Truncated = true
+		gc.TruncatedReason = graphContextReasonBudget
+	}
+	gc.UsedChars = graphContextPayloadLen(gc)
+	out.Context = gc
+	out.Truncated = gc.Truncated
+	return nil
+}
+
+// graphContextPayloadLen is the canonical JSON length of the context
+// payload content (subject, groups, depth, truncation markers) — the
+// measure the budget is enforced on. The budget/usedChars echo fields
+// are deliberately outside it: counting them would make the number shift
+// with its own digit width.
+func graphContextPayloadLen(gc *GraphContext) int {
+	payload := struct {
+		Subject         *GraphEntity   `json:"subject,omitempty"`
+		Groups          []ContextGroup `json:"groups,omitempty"`
+		Depth           int            `json:"depth"`
+		Truncated       bool           `json:"truncated,omitempty"`
+		TruncatedReason string         `json:"truncatedReason,omitempty"`
+	}{
+		Subject:         gc.Subject,
+		Groups:          gc.Groups,
+		Depth:           gc.Depth,
+		Truncated:       gc.Truncated,
+		TruncatedReason: gc.TruncatedReason,
+	}
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return 0
+	}
+	return len(b)
+}
+
+// graphContextDropTail removes the lowest-ranked item still in the
+// dossier: the last entity of the last group (with the edges that
+// pointed at it); an emptied group is removed whole — a group header is
+// never left without an item. Reports whether anything was dropped.
+func graphContextDropTail(gc *GraphContext) bool {
+	for i := len(gc.Groups) - 1; i >= 0; i-- {
+		g := &gc.Groups[i]
+		if len(g.Entities) == 0 {
+			continue
+		}
+		last := g.Entities[len(g.Entities)-1]
+		g.Entities = g.Entities[:len(g.Entities)-1]
+		kept := make([]GraphEdge, 0, len(g.Edges))
+		for _, e := range g.Edges {
+			peer := e.To
+			if g.Direction == "in" {
+				peer = e.From
+			}
+			if peer == last.ID {
+				continue
+			}
+			kept = append(kept, e)
+		}
+		g.Edges = kept
+		if len(g.Entities) == 0 {
+			gc.Groups = append(gc.Groups[:i], gc.Groups[i+1:]...)
+		}
+		return true
+	}
+	return false
+}
+
+// graphEntityGenerated reports the deterministic generated flag the
+// importer stamped on an entity (search damping reuses the semantics).
+func graphEntityGenerated(e GraphEntity) bool {
+	return strings.EqualFold(e.Attributes["generated"], "true")
 }
 
 // graphKindLabelFromCounts names the relation kinds a snapshot actually

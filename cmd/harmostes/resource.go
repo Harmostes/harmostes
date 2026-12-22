@@ -35,7 +35,7 @@ func nounUsage(noun string) string {
 		b.WriteString("\nwait:  --timeout 30m, --interval 3s · logs: --tail 200")
 	}
 	if noun == "graph" {
-		b.WriteString("\nquery: --target <id|term> --limit 40 --reverse --depth N --to <id|name> --kinds k1,k2 · env RIG_EXPECTED_SHA pins; RIG_REQUIRE_SHA=1 refuses unpinned")
+		b.WriteString("\nquery: --target <id|term> --limit 40 --reverse --depth N --to <id|name> --kinds k1,k2 --budget 6000 · env RIG_EXPECTED_SHA pins; RIG_REQUIRE_SHA=1 refuses unpinned")
 	}
 	return b.String()
 }
@@ -56,6 +56,7 @@ func cmdResource(ctx context.Context, noun string, args []string, stdout, stderr
 	fs.IntVar(&g.graphDepth, "depth", 0, "graph query impact: BFS depth 1..5 (default 2)")
 	fs.StringVar(&g.graphTo, "to", "", "graph query path: destination entity id or exact name")
 	fs.StringVar(&g.graphKinds, "kinds", "", "graph query: comma-separated edge-kind allowlist (default: every kind)")
+	fs.IntVar(&g.graphBudget, "budget", 0, "graph query context: character budget for the payload (500..20000, default 6000)")
 
 	rest, err := parseInterleaved(fs, args)
 	if err != nil {
