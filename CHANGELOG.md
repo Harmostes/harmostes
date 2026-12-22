@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.32](https://github.com/Harmostes/harmostes/compare/v1.12.31...v1.12.32) (2026-12-22)
+
+
+### Bug Fixes
+
+* **worker:** restore the fleet review — model chain + per-pod HOME chown + provider-error diagnostics ([#1142](https://github.com/Harmostes/harmostes/issues/1142)) ([#1143](https://github.com/Harmostes/harmostes/issues/1143)) ([afae5ec](https://github.com/Harmostes/harmostes/commit/afae5ec05fea3fc03aa6748b77011876304e25e1))
+
 ## [1.12.31](https://github.com/Harmostes/harmostes/compare/v1.12.30...v1.12.31) (2026-12-20)
 
 
