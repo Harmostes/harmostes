@@ -130,7 +130,7 @@ dockers_v2:
       org.opencontainers.image.version: "{{ .Version }}"
 
   - id: worker
-    ids: [worker, agent]
+    ids: [worker, agent, cli]
     dockerfile: .github/Dockerfile.worker.release
     images:
       - ghcr.io/harmostes/harmostes-worker

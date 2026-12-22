@@ -67,6 +67,10 @@ RUN curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors "https://github.com/
 # Framework binaries (pre-built by GoReleaser).
 COPY ${TARGETPLATFORM}/harmostes-worker /usr/local/bin/harmostes-worker
 COPY ${TARGETPLATFORM}/harmostes-agent  /usr/local/bin/harmostes-agent
+# The ops CLI rides in the worker image so cluster-scheduled jobs (the
+# knowledge retention CronJob in k8s-config — #1137) run the same binary
+# the operator runs: `harmostes graph gc --keep N` over the knowledge PVC.
+COPY ${TARGETPLATFORM}/harmostes        /usr/local/bin/harmostes
 
 
 # fj CLI — the rezuscloud fork's client, used by the review agents for

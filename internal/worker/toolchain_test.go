@@ -38,3 +38,59 @@ func TestToolchainBaselineInImage(t *testing.T) {
 		}
 	}
 }
+
+// TestWorkerImageShipsCLI pins the #1137 contract: the worker image must
+// carry the `harmostes` CLI (`/usr/local/bin/harmostes`) — the scheduled
+// knowledge retention CronJob in k8s-config invokes `harmostes graph gc`
+// on that image, so a release image that ships only the worker/agent
+// binaries would leave retention silently broken. Three files must agree:
+// the dev image recipe, the release image recipe, and GoReleaser's worker
+// docker build ids (the release image COPYs ${TARGETPLATFORM}/harmostes
+// from the `cli` build).
+func TestWorkerImageShipsCLI(t *testing.T) {
+	_, thisFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("cannot locate the test file")
+	}
+	root := filepath.Join(filepath.Dir(thisFile), "..", "..")
+
+	dev, err := os.ReadFile(filepath.Join(root, "Dockerfile.worker"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(dev), "./cmd/harmostes") {
+		t.Error("Dockerfile.worker must build ./cmd/harmostes — the cluster-scheduled GC CronJob runs harmostes graph gc on the worker image")
+	}
+	if !strings.Contains(string(dev), "/usr/local/bin/harmostes\n") {
+		t.Error("Dockerfile.worker must copy the CLI to /usr/local/bin/harmostes")
+	}
+
+	rel, err := os.ReadFile(filepath.Join(root, ".github", "Dockerfile.worker.release"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(rel), "COPY ${TARGETPLATFORM}/harmostes ") || !strings.Contains(string(rel), "/usr/local/bin/harmostes\n") {
+		t.Error("release worker Dockerfile must COPY ${TARGETPLATFORM}/harmostes to /usr/local/bin/harmostes")
+	}
+
+	gr, err := os.ReadFile(filepath.Join(root, ".github", "goreleaser.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dockers := strings.Index(string(gr), "\ndockers_v2:")
+	if dockers < 0 {
+		t.Fatal("goreleaser.yaml lost the dockers_v2 section")
+	}
+	section := string(gr)[dockers:]
+	widx := strings.Index(section, "\n  - id: worker")
+	if widx < 0 {
+		t.Fatal("goreleaser.yaml lost the worker docker image")
+	}
+	window := section[widx:]
+	if next := strings.Index(window[1:], "\n  - id: "); next > 0 {
+		window = window[:next+1]
+	}
+	if !strings.Contains(window, "ids: [worker, agent, cli]") {
+		t.Error("goreleaser.yaml worker image must stage the cli build (ids: [worker, agent, cli]) or the release image has no harmostes binary to COPY")
+	}
+}
