@@ -27,7 +27,8 @@ type NodeSpec struct {
 	// Type is the node type (determines the executor):
 	// plugin | agent | gate | branch | dapr-state-get | dapr-state-set |
 	// dapr-publish | vela-app | flux-reconcile | http-call | human-gate |
-	// knowledge-write | knowledge-read | external
+	// knowledge-write | knowledge-read | codegraph | wiki-import |
+	// store-validate | codegraph-validate | external
 	//
 	// "external" nodes are NEVER executed: they declare out-of-band systems
 	// that participate in the workflow outside the kernel (async agents,
@@ -126,6 +127,12 @@ const (
 	// violation is a RED node with the findings as feedback (the gate
 	// contract), not a system error.
 	NodeTypeStoreValidate = "store-validate"
+	// NodeTypeCodeGraphValidate is the code-graph import gate (follow-up to
+	// #1134): it runs the deterministic `cycles` op over the scope a
+	// codegraph node imported. A finding is a RED node with the findings as
+	// feedback (the gate contract), not a system error; a read produces no
+	// claims and no evidence references.
+	NodeTypeCodeGraphValidate = "codegraph-validate"
 )
 
 // GraphHasKnowledgeNodes reports whether the graph declares at least one
@@ -140,7 +147,7 @@ func GraphHasKnowledgeNodes(g *GraphSpec) bool {
 	for i := range g.Nodes {
 		switch g.Nodes[i].Type {
 		case NodeTypeKnowledgeWrite, NodeTypeKnowledgeRead, NodeTypeCodeGraph,
-			NodeTypeWikiImport, NodeTypeStoreValidate:
+			NodeTypeWikiImport, NodeTypeStoreValidate, NodeTypeCodeGraphValidate:
 			return true
 		}
 	}

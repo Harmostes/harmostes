@@ -217,7 +217,7 @@ spec:
                           id: { type: string }
                           type:
                             type: string
-                            enum: [plugin, agent, gate, branch, dapr-state-get, dapr-state-set, dapr-publish, vela-app, flux-reconcile, http-call, human-gate, knowledge-write, knowledge-read, codegraph, wiki-import, store-validate, external]
+                            enum: [plugin, agent, gate, branch, dapr-state-get, dapr-state-set, dapr-publish, vela-app, flux-reconcile, http-call, human-gate, knowledge-write, knowledge-read, codegraph, codegraph-validate, wiki-import, store-validate, external]
                           label: { type: string, description: "Optional display label for the map (falls back to id)" }
                           config: { type: object, x-kubernetes-preserve-unknown-fields: true }
                           outputs: { type: array, items: { type: string } }

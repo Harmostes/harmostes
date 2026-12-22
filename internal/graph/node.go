@@ -19,6 +19,7 @@ import (
 	"sort"
 
 	"github.com/Harmostes/harmostes/internal/knowledge/store"
+	"github.com/Harmostes/harmostes/internal/ops"
 	"github.com/Harmostes/harmostes/internal/timeline"
 
 	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
@@ -186,6 +187,12 @@ type Dependencies struct {
 	// are disabled in this process; executing one fails loudly.
 	KnowledgeStores KnowledgeStoreOpener // optional — nil-safe.
 
+	// GraphQuery runs one pinned code-graph op through ops.Core.GraphQuery —
+	// THE read surface (ADR-0024/ADR-0028): the gate executors (codegraph-
+	// validate) read the graph through it, never around it. Nil when
+	// HARMOSTES_KNOWLEDGE_DIR is unset; executing a gate fails loudly.
+	GraphQuery GraphQueryFunc // optional — nil-safe.
+
 	// Session capture (Phase 1): when non-nil, the agent executor injects these
 	// into agent.Task so the session transcript (prompts, tools, responses,
 	// gate outcomes) is written to Dapr state + published via pub/sub.
@@ -216,6 +223,12 @@ type AgentRunner interface {
 type TaskResolver interface {
 	Get(ctx context.Context, ref string) (string, error)
 }
+
+// GraphQueryFunc is the one pinned graph-read entry point the gate nodes
+// call (ops.Core.GraphQuery's signature). A seam so graph executor tests
+// drive a real ops.Core over their temp store and the worker wires the same
+// function the CLI and MCP serve.
+type GraphQueryFunc func(ctx context.Context, in ops.GraphQueryInput) (*ops.GraphQueryResult, error)
 
 // KnowledgeStoreOpener opens the ScopeStore handle for one Knowledge Scope
 // (ADR-0028). The knowledge executors open at Execute start and close on
@@ -275,5 +288,8 @@ func NewDefaultRegistry(deps Dependencies) *Registry {
 	// the code-graph executor.
 	r.Register(NewWikiImportExecutor(deps.KnowledgeStores))
 	r.Register(NewStoreValidateExecutor(deps.KnowledgeStores))
+	// Code-graph import gate (follow-up to #1134): cycles over the imported
+	// scope through ops.Core.GraphQuery — nil query func fails loudly.
+	r.Register(NewCodeGraphValidateExecutor(deps.GraphQuery))
 	return r
 }
