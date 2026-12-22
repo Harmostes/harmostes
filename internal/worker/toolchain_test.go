@@ -93,4 +93,18 @@ func TestWorkerImageShipsCLI(t *testing.T) {
 	if !strings.Contains(window, "ids: [worker, agent, cli]") {
 		t.Error("goreleaser.yaml worker image must stage the cli build (ids: [worker, agent, cli]) or the release image has no harmostes binary to COPY")
 	}
+
+	// Preview images build with the same release Dockerfile from a hand-made
+	// context: it must build the CLI and copy it into the context too, or
+	// every PR preview image build fails on the missing linux/amd64/harmostes.
+	prev, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "preview-artifacts.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(prev), "./cmd/harmostes") {
+		t.Error("preview-artifacts.yml must build ./cmd/harmostes — the worker Dockerfile COPYs it")
+	}
+	if !strings.Contains(string(prev), "cp dist/linux/amd64/harmostes previewctx/linux/amd64/") {
+		t.Error("preview-artifacts.yml must copy the harmostes CLI into the docker build context (the harmostes-* glob does not match it)")
+	}
 }

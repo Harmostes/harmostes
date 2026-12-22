@@ -48,7 +48,7 @@ jobs:
 
       # Mirrors .github/goreleaser.yaml `builds` (same flags + ldflags; the
       # version is the PR's — the binaries self-report it). The worker image
-      # bundles worker + agent (goreleaser ids: [worker, agent]).
+      # bundles worker + agent + the ops CLI (goreleaser ids: [worker, agent, cli]).
       - name: Build binaries
         run: |
           set -euo pipefail
@@ -63,6 +63,7 @@ jobs:
           CGO_ENABLED=0 go build -trimpath -ldflags "$LDFLAGS" -o dist/linux/amd64/harmostes-worker ./cmd/harmostes-worker
           CGO_ENABLED=0 go build -trimpath -ldflags "$LDFLAGS" -o dist/linux/amd64/harmostes-agent ./cmd/harmostes-agent
           CGO_ENABLED=0 go build -trimpath -ldflags "$LDFLAGS" -o dist/linux/amd64/harmostes-ui ./cmd/harmostes-ui
+          CGO_ENABLED=0 go build -trimpath -ldflags "$LDFLAGS" -o dist/linux/amd64/harmostes ./cmd/harmostes
 
       # The release Dockerfiles COPY from goreleaser's context shape:
       # binaries at linux/amd64/, plus plugins/ + extensions/ for the worker
@@ -72,6 +73,7 @@ jobs:
           set -euo pipefail
           mkdir -p previewctx/linux/amd64
           cp dist/linux/amd64/harmostes-* previewctx/linux/amd64/
+          cp dist/linux/amd64/harmostes previewctx/linux/amd64/
           cp -r plugins extensions previewctx/
 
       - name: Log in to GHCR
