@@ -173,6 +173,12 @@ func Import(ctx context.Context, st *store.ScopeStore, snap *Snapshot, prov mode
 		attrs["snapshot_id"] = snap.Receipt.SnapshotID
 		attrs["enola_version"] = snap.Receipt.EnolaVersion
 		attrs["ingested_repo"] = repo
+		if snap.Receipt.Git.Commit != "" {
+			// The full commit the scope was built from: the scope NAME folds
+			// the 12-hex ShortSHA, so without this stamp graph_status could
+			// only echo the pin, never the revision it names.
+			attrs["revision"] = snap.Receipt.Git.Commit
+		}
 		entities = append(entities, model.EntityWrite{
 			ID:         id,
 			Kind:       f.Kind,

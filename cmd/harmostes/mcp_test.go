@@ -159,3 +159,36 @@ func firstText(t *testing.T, res *mcp.CallToolResult) string {
 	}
 	return tc.Text
 }
+
+// TestMCPInstructions: the server's Instructions field is populated with
+// the truthful agent guide — tools named, SHA-pin rule, co-located store,
+// pointers-not-source, budget/truncation semantics.
+func TestMCPInstructions(t *testing.T) {
+	sess := mcpSession(t)
+	init := sess.InitializeResult()
+	if init == nil {
+		t.Fatal("no initialize result")
+	}
+	instr := init.Instructions
+	if instr == "" {
+		t.Fatal("MCP server Instructions is empty")
+	}
+	for _, want := range []string{
+		"graph_status",
+		"graph_query",
+		"graph_context",
+		"graph_diff",
+		"graph_gc",
+		"Pin a revision",
+		"Co-located store only",
+		"file:line",
+		"not source",
+		"budget",
+		"truncatedReason",
+		"graph_status",
+	} {
+		if !strings.Contains(instr, want) {
+			t.Errorf("MCP Instructions missing %q", want)
+		}
+	}
+}

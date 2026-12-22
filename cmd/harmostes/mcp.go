@@ -36,8 +36,8 @@ tools (generated from the surface registry — see the CLI Reference):
   workflow_list / workflow_get / workflow_trigger
   attempt_list / attempt_get / attempt_logs / attempt_wait
   template_list / template_get
-  graph_query / graph_context / graph_diff / graph_gc (need a
-              co-located store: --knowledge-root or
+  graph_status / graph_query / graph_context / graph_diff / graph_gc
+              (need a co-located store: --knowledge-root or
               $HARMOSTES_KNOWLEDGE_DIR)
   connectionprofile_list / connectionprofile_get
   agentprofile_list / agentprofile_get
@@ -80,6 +80,10 @@ type graphQueryIn struct {
 	Budget    int      `json:"budget,omitempty" jsonschema:"context only: character budget for the payload, 500..20000 (default 6000)"`
 	Files     []string `json:"files,omitempty" jsonschema:"affected only: changed paths (e.g. git diff --name-only) — reverse reachability walks from the entities located in them"`
 	TestsOnly bool     `json:"testsOnly,omitempty" jsonschema:"affected only: keep only test entities (kind test, else *_test.* or a test/tests path component)"`
+}
+
+type graphStatusIn struct {
+	Repo string `json:"repo" jsonschema:"canonical repo identity (owner/name) to inspect"`
 }
 
 type graphDiffIn struct {
@@ -149,7 +153,8 @@ func runMCP(ctx context.Context, core *ops.Core, version string, t mcp.Transport
 // must cover every capability; a missing entry fails loudly here (the
 // conformance test pins coverage before this can ever run).
 func serverFor(core *ops.Core, version string) *mcp.Server {
-	server := mcp.NewServer(&mcp.Implementation{Name: "harmostes", Version: version}, nil)
+	server := mcp.NewServer(&mcp.Implementation{Name: "harmostes", Version: version},
+		&mcp.ServerOptions{Instructions: mcpServerInstructions})
 	handlers := mcpHandlers(core)
 	for _, c := range ops.Capabilities() {
 		h, ok := handlers[c.MCPTool()]
@@ -273,6 +278,13 @@ func mcpHandlers(core *ops.Core) map[string]func(*mcp.Server) {
 					})
 				})
 		},
+		"graph_status": func(server *mcp.Server) {
+			add(server, "graph_status",
+				"What is ingested for one repo in the Knowledge Store and what watches it: revisions (sha12 pin + full revision when the scope stamped it, scope name, entity/relation counts, ingested_repo stamp, import age) and the code-graph-template workflows whose config.repo matches (name, template, disabled, triggerPending, last attempt revision + phase). Start here when you do not know a <sha12> pin. An unknown repo answers empty with a note (never an error); cluster-side state (workflows/attempts) degrades to a note when unreachable.",
+				func(ctx context.Context, req *mcp.CallToolRequest, in graphStatusIn) (*ops.GraphStatusResult, error) {
+					return core.GraphStatus(ctx, in.Repo)
+				})
+		},
 		"graph_diff": func(server *mcp.Server) {
 			add(server, "graph_diff",
 				"Revision-to-revision set difference of one repo's code graph: entities and edges present in `to` but not in `sha` (added) and present in `sha` but not in `to` (removed), with entity kind counts per side. Entity ids are content-hash identities — a move (same name, changed file) shows as remove + add, never a rename. Both revisions must be ingested (a miss refuses and lists the ingested revisions); the same pin/identity checks as graph_query apply to both. Lists are deterministic (entities by kind, name, id; edges by from, to, kind) and each is capped by `limit` with `truncated`.",
@@ -350,6 +362,27 @@ func hasJSONKey(req *mcp.CallToolRequest, key string) bool {
 	_, present := args[key]
 	return present
 }
+
+// mcpServerInstructions is the MCP server's Instructions field: the
+// short truthful guide an MCP client surfaces to its agent. It names
+// the tools, the SHA-pin rule, the co-located store (no network), that
+// context returns file:line pointers not source, and the
+// budget/truncation semantics.
+const mcpServerInstructions = `Harmostes operations over MCP: Workflow / Attempt / WorkflowTemplate / ConnectionProfile / AgentProfile lifecycle plus the SHA-pinned code graph over the co-located Knowledge Store.
+
+Code-graph tools:
+- graph_status(repo) — what is ingested for a repo: revisions (sha12 pin + full revision when stamped, entity/relation counts, import age) and the code-graph workflows watching it (disabled / triggerPending / last attempt). Start here when you do not know a pin; an unknown repo answers empty with a note.
+- graph_query(repo, sha, op, ...) — the SHA-pinned query: overview, entity, search (shared DSL: free text + kind:/path:/language:/generated: filters; unknown keys refuse), routes, deps, unresolved, callers, callees, impact, path, implementations, context, dead-code, cycles, affected, diff.
+- graph_context(repo, sha, target, ...) — the bounded neighbourhood dossier: subject + neighbours grouped by (direction, kind), depth 1..2, deterministic character budget (default 6000, 500..20000, out of range refuses).
+- graph_diff(repo, sha, to) — revision-to-revision set difference (added/removed entities + edges, kind counts).
+- graph_gc(repo?, keep, dryRun) — scope retention; keep is a deployment decision value (k8s-config); run dryRun first.
+
+Rules that cannot be waived:
+- Pin a revision. The store serves one immutable scope per revision (codegraph-<slug>-<sha12>); a query never picks a revision for you. Pass a <sha12> from graph_status — or, inside an armed review session, the server injects RIG_EXPECTED_SHA for the reviewed repo and refuses mismatches.
+- Co-located store only. The store root is the knowledge PVC mount (--knowledge-root / $HARMOSTES_KNOWLEDGE_DIR); SQLite is never reached over a network.
+- Pointers, not source. Entities carry file:line into your own checkout; the store holds locations and descriptions, never source text. graph_context returns file:line pointers — read the file, nothing there is source.
+- Budgets and truncation are explicit. graph_context enforces a deterministic character budget measured as the canonical JSON length of the payload content (echo fields excluded); items drop from the tail of the last group, then whole groups. truncated=true plus truncatedReason says why: "budget" (items dropped to fit) or "subject-exceeds-budget" (the subject alone overruns — returned anyway, marked). Other list ops cap with limit (default 40, max 200) and mark truncated.
+- A miss is not evidence of absence. Only enola-indexed kinds are in the graph; empty answers carry a note naming what was searched (kinds, vocabulary) — read it before concluding nothing exists.`
 
 func secondsOrDefault(n int, def time.Duration) time.Duration {
 	if n <= 0 {

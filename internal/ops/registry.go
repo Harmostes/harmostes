@@ -78,6 +78,8 @@ var capabilities = []Capability{
 		Summary: "revision-to-revision set difference of one repo's code graph (added/removed entities + edges)"},
 	{Resource: "KnowledgeScope", Noun: "graph", Verb: "gc", Args: "",
 		Summary: "retention pass: keep the newest N scopes per repo (--keep N required, --repo filter, --dry-run plan only)"},
+	{Resource: "KnowledgeScope", Noun: "graph", Verb: "status", Args: "<repo>",
+		Summary: "what is ingested for a repo (revisions, counts, import age) + the code-graph workflows watching it"},
 
 	// ConnectionProfile — external system bindings (hosts + auth transports)
 	{Resource: "ConnectionProfile", Noun: "connectionprofile", Verb: "list", Args: "",

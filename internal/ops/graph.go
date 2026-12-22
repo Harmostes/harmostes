@@ -307,12 +307,21 @@ type GraphEdge struct {
 // mutating process state.
 var graphQueryEnvSHA = os.Getenv
 
+// The refusal wording lives in ONE place per cause (exact-string tests
+// pin these): each carries the next step that actually exists.
+const (
+	graphRefusalNoStore    = "graph query needs a co-located Knowledge Store — set HARMOSTES_KNOWLEDGE_DIR (the knowledge PVC mount) or --knowledge-root; SQLite is served where it lives, not over a network mount"
+	graphRefusalUnpinned   = "sha is required — pin the revision (≥12 hex); the store serves graphs per revision and never picks one for you; `graph_status` lists the ingested revisions and their <sha12> pins"
+	graphRefusalNoIngest   = "no code-graph scope %q is ingested for repo %q at revision %s — run the code-graph workflow (push the revision, or trigger it) and query again; `graph_status %s` shows whether a workflow watches the repo"
+	graphRefusalUnknownRev = "no code-graph scope for repo %q at revision %s (would be %q) — ingested revisions: %s; pin one of those — see `graph_status` for the repo's ingested revisions and watching workflow (serving another revision's graph is the staleness class this tool exists to refuse)"
+)
+
 // GraphQuery runs one pinned code-graph query. Errors are refusals —
 // worded so the caller can act (pin a revision, refine a search) rather
 // than retry blind.
 func (c *Core) GraphQuery(ctx context.Context, in GraphQueryInput) (*GraphQueryResult, error) {
 	if c.knowledgeDir == "" {
-		return nil, errors.New("graph query needs a co-located Knowledge Store — set HARMOSTES_KNOWLEDGE_DIR (the knowledge PVC mount) or --knowledge-root; SQLite is served where it lives, not over a network mount")
+		return nil, errors.New(graphRefusalNoStore)
 	}
 	if in.Repo == "" {
 		return nil, errors.New("repo is required — the canonical repo identity (owner/name) the graph was ingested for")
@@ -1488,7 +1497,7 @@ func graphPin(repo, sha string) (string, error) {
 
 	if armed == "" {
 		if sha == "" {
-			return "", errors.New("sha is required — pin the revision (≥12 hex); the store serves graphs per revision and never picks one for you")
+			return "", errors.New(graphRefusalUnpinned)
 		}
 		return sha12OrRefuse(sha)
 	}
@@ -1555,9 +1564,9 @@ func graphOpenScope(ctx context.Context, dir, repo, sha12 string) (*store.ScopeS
 		}
 		avail, aerr := graphRevisions(ctx, dir, repo)
 		if aerr != nil || len(avail) == 0 {
-			return nil, fmt.Errorf("no code-graph scope %q is ingested for repo %q at revision %s — run the code-graph workflow (push the revision, or trigger it) and query again", scope, repo, sha12)
+			return nil, fmt.Errorf(graphRefusalNoIngest, scope, repo, sha12, repo)
 		}
-		return nil, fmt.Errorf("no code-graph scope for repo %q at revision %s (would be %q) — ingested revisions: %s; pin one of those (serving another revision's graph is the staleness class this tool exists to refuse)", repo, sha12, scope, strings.Join(avail, ", "))
+		return nil, fmt.Errorf(graphRefusalUnknownRev, repo, sha12, scope, strings.Join(avail, ", "))
 	}
 	st, err := store.OpenReadOnly(ctx, dir, scope)
 	if err != nil {

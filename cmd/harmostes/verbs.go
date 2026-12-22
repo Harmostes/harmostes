@@ -55,6 +55,8 @@ func routeVerb(ctx context.Context, noun, verb string, core *ops.Core, g globals
 		return verbGraphDiff(ctx, core, g, positional, stdout, stderr)
 	case "graph gc":
 		return verbGraphGC(ctx, core, g, positional, stdout, stderr)
+	case "graph status":
+		return verbGraphStatus(ctx, core, g, positional, stdout, stderr)
 	case "agentprofile get":
 		return verbAgentProfileGet(ctx, core, g, positional[0], stdout, stderr)
 	default:
@@ -278,6 +280,68 @@ func verbGraphQuery(ctx context.Context, core *ops.Core, g globals, positional [
 	if g.graphFail && res.Op == ops.GraphOpCycles && len(res.Cycles) > 0 {
 		sayf(stderr, "cycles: %d found (--fail)\n", len(res.Cycles))
 		return 1
+	}
+	return 0
+}
+
+// verbGraphStatus — `graph status <repo>`: what is ingested for the
+// repo and what watches it. The store side and the cluster side degrade
+// independently (their notes ride the same answer).
+func verbGraphStatus(ctx context.Context, core *ops.Core, g globals, positional []string, stdout, stderr io.Writer) int {
+	if len(positional) != 1 {
+		return usageError(stderr, nounUsage("graph"), "graph status needs <repo>")
+	}
+	res, err := core.GraphStatus(ctx, positional[0])
+	if err != nil {
+		return fail(stderr, err)
+	}
+	if g.output == "json" {
+		return printJSON(stdout, res)
+	}
+	sayf(stdout, "repo %s (slug %s)", res.Repo, res.Slug)
+	if len(res.Revisions) == 0 {
+		sayf(stdout, "  no revisions ingested")
+	}
+	for _, r := range res.Revisions {
+		if r.Err != "" {
+			sayf(stdout, "  %s %s — unreadable: %s", r.SHA12, r.Scope, r.Err)
+			continue
+		}
+		rev := r.SHA12
+		if r.Revision != "" && r.Revision != r.SHA12 {
+			rev = r.SHA12 + " (" + r.Revision + ")"
+		}
+		stamp := r.IngestedRepo
+		if stamp == "" {
+			stamp = "unstamped"
+		}
+		sayf(stdout, "  %s  entities=%d relations=%d  imported %s  stamped=%s",
+			rev, r.Entities, r.Relations, r.Age, stamp)
+	}
+	if len(res.Watching) == 0 && !strings.Contains(res.Note, "workflow state unavailable") {
+		sayf(stdout, "  no code-graph workflow watches this repo")
+	}
+	for _, w := range res.Watching {
+		state := "watching"
+		if w.Disabled {
+			state = "disabled"
+		}
+		if w.TriggerPending {
+			state += " trigger-pending"
+		}
+		line := fmt.Sprintf("  workflow %s (template %s, %s)", w.Name, w.Template, state)
+		if w.LastAttempt != nil {
+			line += fmt.Sprintf(" · last attempt %s %s", w.LastAttempt.Name, w.LastAttempt.Phase)
+			if w.LastAttempt.Revision != "" {
+				line += " @" + w.LastAttempt.Revision
+			}
+		} else {
+			line += " · no attempts yet"
+		}
+		sayf(stdout, "%s", line)
+	}
+	if res.Note != "" {
+		sayf(stdout, "note: %s", res.Note)
 	}
 	return 0
 }
