@@ -230,13 +230,15 @@ func verbAgentProfileGet(ctx context.Context, core *ops.Core, g globals, name st
 // <repo> <sha> [op]; flags --target/--limit/--reverse carry the rest.
 func verbGraphQuery(ctx context.Context, core *ops.Core, g globals, positional []string, stdout, stderr io.Writer) int {
 	in := ops.GraphQueryInput{
-		Target:  g.graphTarget,
-		Limit:   g.graphLimit,
-		Reverse: g.graphReverse,
-		Depth:   g.graphDepth,
-		To:      g.graphTo,
-		Kinds:   splitCSV(g.graphKinds),
-		Budget:  g.graphBudget,
+		Target:    g.graphTarget,
+		Limit:     g.graphLimit,
+		Reverse:   g.graphReverse,
+		Depth:     g.graphDepth,
+		To:        g.graphTo,
+		Kinds:     splitCSV(g.graphKinds),
+		Budget:    g.graphBudget,
+		Files:     splitCSV(g.graphFiles),
+		TestsOnly: g.graphTestsOnly,
 	}
 	if len(positional) > 0 {
 		in.Repo = positional[0]
@@ -258,9 +260,18 @@ func verbGraphQuery(ctx context.Context, core *ops.Core, g globals, positional [
 		return fail(stderr, err)
 	}
 	if g.output == "json" {
-		return printJSON(stdout, res)
+		if code := printJSON(stdout, res); code != 0 {
+			return code
+		}
+	} else {
+		printGraphQueryTable(stdout, res)
 	}
-	printGraphQueryTable(stdout, res)
+	// --fail turns op=cycles into a CI gate: the answer is printed, the
+	// exit code carries the verdict (the ops core stays exit-code-free).
+	if g.graphFail && res.Op == ops.GraphOpCycles && len(res.Cycles) > 0 {
+		sayf(stderr, "cycles: %d found (--fail)\n", len(res.Cycles))
+		return 1
+	}
 	return 0
 }
 
@@ -321,7 +332,21 @@ func printGraphQueryTable(stdout io.Writer, r *ops.GraphQueryResult) {
 		if e.File != "" {
 			loc = fmt.Sprintf(" (%s:%d)", e.File, e.Line)
 		}
-		sayf(stdout, "  %s %s %s%s", e.Kind, e.Name, shortID(e.ID), loc)
+		extra := ""
+		if e.Hops > 0 {
+			extra += fmt.Sprintf(" hops=%d", e.Hops)
+		}
+		if e.Reason != "" {
+			extra += " " + e.Reason
+		}
+		sayf(stdout, "  %s %s %s%s%s", e.Kind, e.Name, shortID(e.ID), loc, extra)
+	}
+	for _, c := range r.Cycles {
+		parts := make([]string, 0, len(c.Entities))
+		for _, e := range c.Entities {
+			parts = append(parts, e.Name+" "+shortID(e.ID))
+		}
+		sayf(stdout, "  cycle: %s", strings.Join(parts, " -> "))
 	}
 	if r.Entity != nil {
 		e := r.Entity

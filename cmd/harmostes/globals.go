@@ -21,13 +21,16 @@ type globals struct {
 	// graph query flags (registered per-FlagSet in cmdResource, like
 	// --tail/--timeout — the struct is shared, the registration is the
 	// noun's).
-	graphTarget  string
-	graphLimit   int
-	graphReverse bool
-	graphDepth   int
-	graphTo      string
-	graphKinds   string
-	graphBudget  int
+	graphTarget    string
+	graphLimit     int
+	graphReverse   bool
+	graphDepth     int
+	graphTo        string
+	graphKinds     string
+	graphBudget    int
+	graphFiles     string
+	graphTestsOnly bool
+	graphFail      bool
 }
 
 func registerFlags(fs *flag.FlagSet, g *globals) {
