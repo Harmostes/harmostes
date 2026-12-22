@@ -38,6 +38,7 @@
 					<th class="ds-table-th">Revision</th>
 					<th class="ds-table-th">Entities</th>
 					<th class="ds-table-th">Edges</th>
+					<th class="ds-table-th">Freshness</th>
 				</tr>
 			</thead>
 			<tbody>
@@ -45,12 +46,13 @@
 				<tr data-testid="arch-repo-row-{{.Name}}">
 					<td class="ds-table-td"><a href="/architecture/{{.Name}}" class="ds-link" data-testid="arch-scope-name"><code>{{.Name}}</code></a></td>
 					{{- if .Err}}
-					<td class="ds-table-td" colspan="4" data-testid="arch-repo-unavailable"><span class="chip chip--fail">{{.Err}}</span></td>
+					<td class="ds-table-td" colspan="5" data-testid="arch-repo-unavailable"><span class="chip chip--fail">{{.Err}}</span></td>
 					{{- else}}
 					<td class="ds-table-td">{{if .Repo}}<code data-testid="arch-repo-stamp">{{.Repo}}</code>{{else}}<span class="chip chip--warn" data-testid="arch-repo-unstamped">legacy — unstamped</span>{{end}}</td>
 					<td class="ds-table-td"><code>{{.Revision}}</code></td>
 					<td class="ds-table-td">{{.Entities}}</td>
 					<td class="ds-table-td">{{.Edges}}</td>
+					<td class="ds-table-td" data-testid="arch-staleness-chip">served <code>{{.Staleness.Served}}</code> · latest ingested <code data-testid="arch-staleness-latest">{{.Staleness.Latest}}</code>{{if .Staleness.LatestAge}} ({{.Staleness.LatestAge}}){{end}}{{if .Staleness.Stale}} <span class="chip chip--warn" data-testid="arch-staleness-stale">stale</span>{{end}} · <span data-testid="arch-staleness-state">{{if .Staleness.WorkflowState}}{{.Staleness.WorkflowState}}{{else}}{{.Staleness.WorkflowNote}}{{end}}</span></td>
 					{{- end}}
 				</tr>
 				{{- end}}

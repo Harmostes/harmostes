@@ -1,0 +1,48 @@
+{{define "pages/architecture_path.html"}}
+{{- /* architecture_path.html — the code-graph path view (#1138): the
+      shortest directed path between two entities, straight from the ops
+      path op. An ordered step list (no client-side graph library): each
+      hop names the edge kind and both endpoints with their file:line
+      pointers into the caller's checkout. */ -}}
+<div class="page-content">
+	<div class="ds-section">
+		<h1 class="ds-h1" data-testid="arch-path-title">Path in <code>{{.Scope}}</code></h1>
+		<p class="ds-empty-text">{{if .Repo}}Ingested from <code>{{.Repo}}</code> · {{end}}revision <code>{{.Revision}}</code> — the shortest directed path over the relations stored for this revision.</p>
+		<form method="get" action="/architecture/{{.Scope}}/path" class="ds-form" data-testid="arch-path-form">
+			<input type="text" name="from" value="{{.From}}" placeholder="from — entity id or exact name" class="ds-input" data-testid="arch-path-from">
+			<input type="text" name="to" value="{{.To}}" placeholder="to — entity id or exact name" class="ds-input" data-testid="arch-path-to">
+			<button type="submit" class="ds-btn" data-testid="arch-path-submit">Find path</button>
+		</form>
+	</div>
+
+	<div class="ds-section">
+		{{if .Steps}}
+		<div class="ds-table-wrap">
+			<table class="ds-table" data-testid="arch-path-steps">
+				<thead>
+					<tr>
+						<th class="ds-table-th">From</th>
+						<th class="ds-table-th">Edge</th>
+						<th class="ds-table-th">To</th>
+					</tr>
+				</thead>
+				<tbody>
+					{{- range .Steps}}
+					<tr data-testid="arch-path-step">
+						<td class="ds-table-td"><a href="{{.FromHref}}" class="ds-link"><code>{{.FromKind}} {{.FromName}}</code></a>{{if .FromFile}} <code>{{.FromFile}}{{if .FromLine}}:{{.FromLine}}{{end}}</code>{{end}}</td>
+						<td class="ds-table-td"><span class="chip">—{{.Kind}}→</span></td>
+						<td class="ds-table-td"><a href="{{.ToHref}}" class="ds-link"><code>{{.ToKind}} {{.ToName}}</code></a>{{if .ToFile}} <code>{{.ToFile}}{{if .ToLine}}:{{.ToLine}}{{end}}</code>{{end}}</td>
+					</tr>
+					{{- end}}
+				</tbody>
+			</table>
+		</div>
+		{{else}}
+		<div class="ds-empty" data-testid="arch-path-empty">
+			<span class="ds-empty-title">No directed path in this revision</span>
+			<p class="ds-empty-text" data-testid="arch-path-note">{{.Note}}</p>
+		</div>
+		{{end}}
+	</div>
+</div>
+{{end}}

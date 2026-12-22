@@ -328,6 +328,7 @@ func (s *Server) Routes() http.Handler {
 	// Architecture.md/model.c4 rendering (ADR-0028 §4, ADR-0009 amended).
 	pages.HandleFunc("GET /architecture", s.handleArchitecture)
 	pages.HandleFunc("GET /architecture/{scope}", s.handleArchitectureScope)
+	pages.HandleFunc("GET /architecture/{scope}/path", s.handleArchitecturePath)
 
 	// Templates — read-only catalog (WorkflowTemplate CRs discovered from the cluster)
 	pages.HandleFunc("GET /templates", s.handleTemplateList)
@@ -595,6 +596,8 @@ func pageTitle(page string) string {
 		return "Architecture"
 	case "pages/architecture_scope.html":
 		return "Architecture Scope"
+	case "pages/architecture_path.html":
+		return "Architecture Path"
 	case "pages/error.html":
 		return "Error"
 	default:

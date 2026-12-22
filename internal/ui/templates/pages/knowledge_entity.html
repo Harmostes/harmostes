@@ -24,6 +24,17 @@
 		<a href="{{.ScopeHref}}" class="ds-btn ds-btn--secondary ds-btn--xs" title="Back to the scope's entity list">← {{.Scope}}</a>
 	</div>
 
+	{{- if .PathAction}}
+	<div class="ds-section">
+		<h3 class="ds-section-heading">Graph path</h3>
+		<form method="get" action="{{.PathAction}}" class="ds-form" data-testid="arch-path-form">
+			<input type="hidden" name="from" value="{{.PathFrom}}">
+			<input type="text" name="to" placeholder="to — entity id or exact name" class="ds-input" data-testid="arch-path-to">
+			<button type="submit" class="ds-btn" data-testid="arch-path-submit">Find path from here</button>
+		</form>
+	</div>
+	{{- end}}
+
 	{{- /* The decision record banner: the durable machine record of one
 	     adjudication (ADR-0028 §5.2) — which fact was accepted, under
 	     which rule, and why. One banner per adjudicated predicate. */ -}}
