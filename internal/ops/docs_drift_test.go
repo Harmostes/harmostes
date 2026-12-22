@@ -51,20 +51,61 @@ func TestDocsTrackRegistry(t *testing.T) {
 		t.Skip("wiki checkout not found (HARMOSTES_WIKI_DIR or <repo>/../harmostes.wiki) — the drift gate runs where CI clones the wiki")
 	}
 
-	// the generated command inventory, verbatim — one exact line each
-	cliLines := map[string]bool{}
+	// The generated command inventory renders one line per noun
+	// ("<noun> <verb>|<verb>|…"). Docs are pushed AHEAD of the kernel
+	// (and stacked PRs share one wiki revision), so the wiki may carry
+	// MORE verbs for a noun than this branch's registry declares — the
+	// docs describe the merged surface. The gate therefore requires every
+	// registry noun/verb to be DOCUMENTED for its noun; a documented verb
+	// this branch does not declare is not drift (the next branch will).
+	nouns := map[string]bool{}
+	for _, n := range Nouns() {
+		nouns[n] = true
+	}
+	cliVerbs := map[string]map[string]bool{}
 	cliRef, err := os.Open(filepath.Join(wiki, "CLI-Reference.md"))
 	if err != nil {
 		t.Fatalf("CLI-Reference.md unreadable in %s: %v", wiki, err)
 	}
 	sc := bufio.NewScanner(cliRef)
 	for sc.Scan() {
-		cliLines[strings.TrimSpace(sc.Text())] = true
+		fields := strings.Fields(strings.TrimSpace(sc.Text()))
+		if len(fields) != 2 || !nouns[fields[0]] {
+			continue
+		}
+		verbs := strings.Split(fields[1], "|")
+		ok := true
+		for _, v := range verbs {
+			if v == "" {
+				ok = false
+				break
+			}
+		}
+		if !ok {
+			continue
+		}
+		if cliVerbs[fields[0]] == nil {
+			cliVerbs[fields[0]] = map[string]bool{}
+		}
+		for _, v := range verbs {
+			cliVerbs[fields[0]][v] = true
+		}
 	}
 	_ = cliRef.Close()
-	for _, line := range HelpLines() {
-		if !cliLines[line] {
-			t.Errorf("CLI-Reference.md lost the generated inventory line %q — the docs render the registry; restore it (ADR-0025)", line)
+	registryVerbs := map[string][]string{}
+	for _, c := range Capabilities() {
+		registryVerbs[c.Noun] = append(registryVerbs[c.Noun], c.Verb)
+	}
+	for noun, verbs := range registryVerbs {
+		doc, ok := cliVerbs[noun]
+		if !ok {
+			t.Errorf("CLI-Reference.md lost the generated inventory line for noun %q — the docs render the registry; restore it (ADR-0025)", noun)
+			continue
+		}
+		for _, v := range verbs {
+			if !doc[v] {
+				t.Errorf("CLI-Reference.md lost the generated inventory verb %q for noun %q — the docs render the registry; restore it (ADR-0025)", v, noun)
+			}
 		}
 	}
 	// one tool, one section — exact heading match
