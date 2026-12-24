@@ -239,6 +239,9 @@ func TestEnolaLanguageMatrix(t *testing.T) {
 			langSeen := map[string]bool{}
 			hasLang := false
 			crossFile := false
+			// Pass 1: index every fact before resolving targets — a
+			// relation may point at a fact that appears later in the
+			// file (cross-file links are order-independent).
 			for _, f := range snap.Facts {
 				byID[f.ID] = f
 				factKinds[f.Kind] = true
@@ -248,10 +251,20 @@ func TestEnolaLanguageMatrix(t *testing.T) {
 						hasLang = true
 					}
 				}
+			}
+			// Pass 2: vocabulary + cross-file assertion. A module fact's
+			// file is the directory that owns it, so its structural
+			// declares→module edge always "differs in file" without being
+			// a cross-file reference: exclude module targets — cross-file
+			// means a real peer link (calls/imports/instantiates/…).
+			for _, f := range snap.Facts {
 				for _, r := range f.Relations {
 					relKinds[r.Kind] = true
 					target, ok := byID[r.TargetID]
 					if !ok || r.TargetID == "" || f.File == "" || target.File == "" {
+						continue
+					}
+					if target.Kind == "module" {
 						continue
 					}
 					if f.File != target.File {
