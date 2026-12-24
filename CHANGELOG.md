@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.37](https://github.com/Harmostes/harmostes/compare/v1.12.36...v1.12.37) (2026-12-24)
+
+
+### Features
+
+* **codegraph:** analytics ops — dead-code, cycles, affected ([#1134](https://github.com/Harmostes/harmostes/issues/1134)) ([#1150](https://github.com/Harmostes/harmostes/issues/1150)) ([53da5bf](https://github.com/Harmostes/harmostes/commit/53da5bfaac22cc808a0f3f8a69e577f64ccd35b2))
+
 ## [1.12.36](https://github.com/Harmostes/harmostes/compare/v1.12.35...v1.12.36) (2026-12-24)
 
 
