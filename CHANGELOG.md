@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.36](https://github.com/Harmostes/harmostes/compare/v1.12.35...v1.12.36) (2026-12-24)
+
+
+### Features
+
+* **codegraph:** bounded context dossier — op=context, graph_context tool ([#1133](https://github.com/Harmostes/harmostes/issues/1133)) ([#1149](https://github.com/Harmostes/harmostes/issues/1149)) ([ced59b8](https://github.com/Harmostes/harmostes/commit/ced59b8aa060789f22094f4859348158f01c7a9d))
+
 ## [1.12.35](https://github.com/Harmostes/harmostes/compare/v1.12.34...v1.12.35) (2026-12-24)
 
 
