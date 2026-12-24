@@ -50,6 +50,7 @@ import (
 	"github.com/Harmostes/harmostes/internal/graph"
 	"github.com/Harmostes/harmostes/internal/k8s"
 	"github.com/Harmostes/harmostes/internal/observability"
+	"github.com/Harmostes/harmostes/internal/ops"
 	"github.com/Harmostes/harmostes/internal/piargs"
 	"github.com/Harmostes/harmostes/internal/sessionstore"
 	"github.com/Harmostes/harmostes/internal/timeline"
@@ -819,10 +820,14 @@ func runOneShot() {
 		// fleet's HARMOSTES_KNOWLEDGE_PVC is set). Unset = nil opener:
 		// knowledge nodes are disabled here and fail loudly when executed.
 		KnowledgeStores: graph.KnowledgeDirOpener(envOr("HARMOSTES_KNOWLEDGE_DIR", "")),
-		SessionWriter:   sessionWriter,
-		ToolPublisher:   toolPublisher,
-		TurnPublisher:   turnPublisher,
-		SessionMeta:     sessionMeta,
+		// Code-graph gates read through THE ops core (ADR-0024/ADR-0028):
+		// same pinned query surface the CLI and MCP serve, over the same
+		// co-located store root.
+		GraphQuery:    ops.NewWithClientAndKnowledge(nil, namespace, nil, envOr("HARMOSTES_KNOWLEDGE_DIR", "")).GraphQuery,
+		SessionWriter: sessionWriter,
+		ToolPublisher: toolPublisher,
+		TurnPublisher: turnPublisher,
+		SessionMeta:   sessionMeta,
 	}
 	graphDeps.Timeline = runTL
 	result, gErr := graph.ExecuteGraph(graphCtx, execGraph, wf.Name, graphDeps,
