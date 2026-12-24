@@ -49,6 +49,7 @@ const (
 	GraphOpDeadCode        = "dead-code"       // entities with zero incoming relations (entry kinds excluded)
 	GraphOpCycles          = "cycles"          // strongly connected components over the import/dependency kinds
 	GraphOpAffected        = "affected"        // reverse reachability from changed files (which entities a diff touches)
+	GraphOpDiff            = "diff"            // revision-to-revision set difference (entities + edges added/removed)
 )
 
 // graphOps is the valid op set (validated exactly once, here).
@@ -62,6 +63,7 @@ var graphOps = map[string]bool{
 	GraphOpDeadCode:   true,
 	GraphOpCycles:     true,
 	GraphOpAffected:   true,
+	GraphOpDiff:       true,
 }
 
 // graphTargetOps are the ops that address one entity by Target (search
@@ -76,7 +78,7 @@ var graphTargetOps = map[string]bool{
 }
 
 // graphOpList is the registry line in the unknown-op refusal.
-const graphOpList = "overview|entity|search|routes|deps|callers|callees|impact|path|implementations|unresolved|context|dead-code|cycles|affected"
+const graphOpList = "overview|entity|search|routes|deps|callers|callees|impact|path|implementations|unresolved|context|dead-code|cycles|affected|diff"
 
 const (
 	graphDepthDefault = 2 // impact's default BFS depth
@@ -141,7 +143,8 @@ type GraphQueryInput struct {
 	// Depth bounds multi-hop traversal: impact (default 2, 1..5),
 	// context (default 1, 1..2) and affected (default 1, 1..5).
 	Depth int
-	// To is the destination for path (an entity id or exact name).
+	// To is the destination for path (an entity id or exact name) or,
+	// for diff, the OTHER revision to compare against (a sha, 7..40 hex).
 	To string
 	// Kinds is an optional allowlist: edge kinds for callers, callees,
 	// impact, path, implementations, context, cycles and affected;
@@ -198,6 +201,8 @@ type GraphQueryResult struct {
 	// carrying its entities sorted by id; components sorted by smallest
 	// entity id, then size).
 	Cycles []GraphCycle `json:"cycles,omitempty"`
+	// diff: the revision-to-revision set difference (op=diff).
+	Diff *GraphDiff `json:"diff,omitempty"`
 
 	Truncated bool `json:"truncated,omitempty"`
 }
@@ -207,6 +212,24 @@ type GraphQueryResult struct {
 // self-edge.
 type GraphCycle struct {
 	Entities []GraphEntity `json:"entities"`
+}
+
+// GraphDiff is the revision-to-revision set difference op=diff returns.
+// Entity ids are content-hash identities, so an added entity is a
+// genuinely new identity; a move (same name, changed file) shows as
+// remove + add — never a rename. Each list is sorted deterministically
+// (entities by kind, name, id; edges by from, to, kind) and capped by
+// limit with truncated. AddedCounts/RemovedCounts are entity kind
+// counts for the two sides.
+type GraphDiff struct {
+	From            string         `json:"from"`
+	To              string         `json:"to"`
+	AddedEntities   []GraphEntity  `json:"addedEntities,omitempty"`
+	RemovedEntities []GraphEntity  `json:"removedEntities,omitempty"`
+	AddedEdges      []GraphEdge    `json:"addedEdges,omitempty"`
+	RemovedEdges    []GraphEdge    `json:"removedEdges,omitempty"`
+	AddedCounts     map[string]int `json:"addedCounts,omitempty"`
+	RemovedCounts   map[string]int `json:"removedCounts,omitempty"`
 }
 
 // GraphContext is the bounded neighbourhood dossier op=context returns.
@@ -343,6 +366,9 @@ func (c *Core) GraphQuery(ctx context.Context, in GraphQueryInput) (*GraphQueryR
 			return nil, fmt.Errorf("budget must be %d..%d (got %d)", graphContextBudgetMin, graphContextBudgetMax, budget)
 		}
 	}
+	if op == GraphOpDiff && strings.TrimSpace(in.To) == "" {
+		return nil, errors.New("diff needs a destination revision (to) — the other revision to compare against (a sha, 7..40 hex); graph status lists the ingested revisions")
+	}
 	if op == GraphOpAffected {
 		if depth == 0 {
 			depth = graphAffectedDepthDefault
@@ -358,38 +384,11 @@ func (c *Core) GraphQuery(ctx context.Context, in GraphQueryInput) (*GraphQueryR
 	kinds := graphKindSet(in.Kinds)
 
 	scope := codegraph.ScopeFor(in.Repo, sha12)
-	scopePath := filepath.Join(c.knowledgeDir, scope+".db")
-	if _, serr := os.Stat(scopePath); serr != nil {
-		if !errors.Is(serr, os.ErrNotExist) {
-			return nil, fmt.Errorf("code-graph scope %q exists but cannot be reached: %v", scope, serr)
-		}
-		// The one refusal with an answer attached: which revisions ARE
-		// reachable for this repo slug. Indistinguishable-from-missing
-		// is not good enough (the rig walk's r28 lesson).
-		avail, aerr := graphRevisions(ctx, c.knowledgeDir, in.Repo)
-		if aerr != nil || len(avail) == 0 {
-			return nil, fmt.Errorf("no code-graph scope %q is ingested for repo %q at revision %s — run the code-graph workflow (push the revision, or trigger it) and query again", scope, in.Repo, sha12)
-		}
-		return nil, fmt.Errorf("no code-graph scope for repo %q at revision %s (would be %q) — ingested revisions: %s; pin one of those (serving another revision's graph is the staleness class this tool exists to refuse)", in.Repo, sha12, scope, strings.Join(avail, ", "))
-	}
-	st, err := store.OpenReadOnly(ctx, c.knowledgeDir, scope)
+	st, err := graphOpenScope(ctx, c.knowledgeDir, in.Repo, sha12)
 	if err != nil {
-		// The path exists but will not open (perm-denied under a
-		// non-root deployment, a directory landed at the scope path, I/O)
-		// — surface the ACTUAL failure, never the "not ingested" guidance.
-		return nil, fmt.Errorf("code-graph scope %q cannot be opened: %v", scope, err)
-	}
-	defer func() { _ = st.Close() }()
-
-	// Identity verification (the slug-fold collision guard): the scope
-	// NAME folds the repo and folds collide — my/org-widgets and
-	// my-org/widgets derive the same scope. The importer stamps the
-	// unfolded identity on every entity; one probe-read verifies it, so
-	// a colliding caller gets a refusal naming the foreign identity
-	// instead of a foreign graph with satisfied-looking provenance.
-	if err := graphVerifyIdentity(ctx, st, in.Repo, scope); err != nil {
 		return nil, err
 	}
+	defer func() { _ = st.Close() }()
 
 	out := &GraphQueryResult{Scope: scope, Repo: in.Repo, Revision: sha12, Op: op}
 	if graphTargetOps[op] && strings.TrimSpace(in.Target) == "" {
@@ -519,6 +518,10 @@ func (c *Core) GraphQuery(ctx context.Context, in GraphQueryInput) (*GraphQueryR
 		}
 	case GraphOpAffected:
 		if err := graphQueryAffected(ctx, st, out, in.Files, depth, limit, kinds, in.TestsOnly); err != nil {
+			return nil, err
+		}
+	case GraphOpDiff:
+		if err := graphQueryDiff(ctx, c.knowledgeDir, st, out, in.Repo, sha12, in.To, limit); err != nil {
 			return nil, err
 		}
 	}
@@ -1534,6 +1537,159 @@ func graphPrefixMatch(a, b string) bool {
 		short, long = long, short
 	}
 	return strings.HasPrefix(long, short)
+}
+
+// graphOpenScope opens one revision's scope read-only after the same
+// checks every op needs: the scope file must exist (a miss REFUSES and
+// lists the ingested revisions — indistinguishable-from-missing is not
+// good enough), it must open (the ACTUAL failure, never the
+// "not ingested" guidance), and its entities must prove whose graph it
+// is (the slug-fold collision guard: slice names fold, the importer
+// stamps the unfolded identity).
+func graphOpenScope(ctx context.Context, dir, repo, sha12 string) (*store.ScopeStore, error) {
+	scope := codegraph.ScopeFor(repo, sha12)
+	scopePath := filepath.Join(dir, scope+".db")
+	if _, err := os.Stat(scopePath); err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("code-graph scope %q exists but cannot be reached: %v", scope, err)
+		}
+		avail, aerr := graphRevisions(ctx, dir, repo)
+		if aerr != nil || len(avail) == 0 {
+			return nil, fmt.Errorf("no code-graph scope %q is ingested for repo %q at revision %s — run the code-graph workflow (push the revision, or trigger it) and query again", scope, repo, sha12)
+		}
+		return nil, fmt.Errorf("no code-graph scope for repo %q at revision %s (would be %q) — ingested revisions: %s; pin one of those (serving another revision's graph is the staleness class this tool exists to refuse)", repo, sha12, scope, strings.Join(avail, ", "))
+	}
+	st, err := store.OpenReadOnly(ctx, dir, scope)
+	if err != nil {
+		return nil, fmt.Errorf("code-graph scope %q cannot be opened: %v", scope, err)
+	}
+	if err := graphVerifyIdentity(ctx, st, repo, scope); err != nil {
+		_ = st.Close()
+		return nil, err
+	}
+	return st, nil
+}
+
+// graphQueryDiff serves op=diff: the pure set difference between two
+// ingested revisions of one repo (the store holds one immutable scope
+// per SHA, so "what changed in the graph" is entities/edges present in
+// one scope and absent in the other). Entity identities are content
+// hashes — a move shows as remove + add. Both scopes are opened through
+// the same checks as every op (pin, existence with the ingested list,
+// identity stamp). Each list is sorted and capped by limit; truncated
+// marks any cut.
+func graphQueryDiff(ctx context.Context, dir string, a *store.ScopeStore, out *GraphQueryResult, repo, sha12A, to string, limit int) error {
+	sha12B, err := sha12OrRefuse(normalizeSHAPrefix(to))
+	if err != nil {
+		return fmt.Errorf("diff destination: %w", err)
+	}
+	b, err := graphOpenScope(ctx, dir, repo, sha12B)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = b.Close() }()
+
+	diff := &GraphDiff{From: sha12A, To: sha12B}
+	out.Diff = diff
+	if sha12B == sha12A {
+		return nil
+	}
+	entsA, err := a.AllEntities(ctx)
+	if err != nil {
+		return err
+	}
+	entsB, err := b.AllEntities(ctx)
+	if err != nil {
+		return err
+	}
+	relsA, err := a.AllRelations(ctx)
+	if err != nil {
+		return err
+	}
+	relsB, err := b.AllRelations(ctx)
+	if err != nil {
+		return err
+	}
+
+	byID := func(ents []model.Entity) map[string]model.Entity {
+		m := make(map[string]model.Entity, len(ents))
+		for _, e := range ents {
+			m[e.ID] = e
+		}
+		return m
+	}
+	setA, setB := byID(entsA), byID(entsB)
+	edgeKey := func(e GraphEdge) string { return e.From + "\x00" + e.To + "\x00" + e.Kind }
+	edgesByKind := func(rels []model.Relation) map[string]GraphEdge {
+		m := make(map[string]GraphEdge, len(rels))
+		for _, e := range graphEdges(rels) {
+			m[edgeKey(e)] = e
+		}
+		return m
+	}
+	relA, relB := edgesByKind(relsA), edgesByKind(relsB)
+
+	addedCounts, removedCounts := map[string]int{}, map[string]int{}
+	for _, e := range entsB {
+		if _, ok := setA[e.ID]; ok {
+			continue
+		}
+		diff.AddedEntities = append(diff.AddedEntities, graphEntity(e))
+		addedCounts[e.Kind]++
+	}
+	for _, e := range entsA {
+		if _, ok := setB[e.ID]; ok {
+			continue
+		}
+		diff.RemovedEntities = append(diff.RemovedEntities, graphEntity(e))
+		removedCounts[e.Kind]++
+	}
+	for k, e := range relB {
+		if _, ok := relA[k]; !ok {
+			diff.AddedEdges = append(diff.AddedEdges, e)
+		}
+	}
+	for k, e := range relA {
+		if _, ok := relB[k]; !ok {
+			diff.RemovedEdges = append(diff.RemovedEdges, e)
+		}
+	}
+
+	sortGraphEntities := func(ents []GraphEntity) []GraphEntity {
+		sort.SliceStable(ents, func(i, j int) bool {
+			if ents[i].Kind != ents[j].Kind {
+				return ents[i].Kind < ents[j].Kind
+			}
+			if ents[i].Name != ents[j].Name {
+				return ents[i].Name < ents[j].Name
+			}
+			return ents[i].ID < ents[j].ID
+		})
+		return ents
+	}
+	diff.AddedEntities = sortGraphEntities(diff.AddedEntities)
+	diff.RemovedEntities = sortGraphEntities(diff.RemovedEntities)
+	diff.AddedEdges = graphSortEdges(diff.AddedEdges)
+	diff.RemovedEdges = graphSortEdges(diff.RemovedEdges)
+	if len(addedCounts) > 0 {
+		diff.AddedCounts = addedCounts
+	}
+	if len(removedCounts) > 0 {
+		diff.RemovedCounts = removedCounts
+	}
+
+	capList := func(n int) int {
+		if n > limit {
+			out.Truncated = true
+			return limit
+		}
+		return n
+	}
+	diff.AddedEntities = diff.AddedEntities[:capList(len(diff.AddedEntities))]
+	diff.RemovedEntities = diff.RemovedEntities[:capList(len(diff.RemovedEntities))]
+	diff.AddedEdges = diff.AddedEdges[:capList(len(diff.AddedEdges))]
+	diff.RemovedEdges = diff.RemovedEdges[:capList(len(diff.RemovedEdges))]
+	return nil
 }
 
 // graphRevisions lists the ingested revisions for one repo slug, newest

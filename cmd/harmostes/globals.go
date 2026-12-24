@@ -31,6 +31,9 @@ type globals struct {
 	graphFiles     string
 	graphTestsOnly bool
 	graphFail      bool
+	graphRepo      string
+	graphKeep      int
+	graphDryRun    bool
 }
 
 func registerFlags(fs *flag.FlagSet, g *globals) {

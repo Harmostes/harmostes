@@ -5,9 +5,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -48,6 +51,10 @@ func routeVerb(ctx context.Context, noun, verb string, core *ops.Core, g globals
 		return verbGraphQuery(ctx, core, g, positional, stdout, stderr)
 	case "graph context":
 		return verbGraphContext(ctx, core, g, positional, stdout, stderr)
+	case "graph diff":
+		return verbGraphDiff(ctx, core, g, positional, stdout, stderr)
+	case "graph gc":
+		return verbGraphGC(ctx, core, g, positional, stdout, stderr)
 	case "agentprofile get":
 		return verbAgentProfileGet(ctx, core, g, positional[0], stdout, stderr)
 	default:
@@ -275,6 +282,81 @@ func verbGraphQuery(ctx context.Context, core *ops.Core, g globals, positional [
 	return 0
 }
 
+// verbGraphDiff — `graph diff <repo> <shaA> <shaB>`: CLI sugar over
+// op=diff (the revision-to-revision set difference).
+func verbGraphDiff(ctx context.Context, core *ops.Core, g globals, positional []string, stdout, stderr io.Writer) int {
+	if len(positional) != 3 {
+		return usageError(stderr, nounUsage("graph"), "graph diff needs <repo> <shaA> <shaB>")
+	}
+	res, err := core.GraphQuery(ctx, ops.GraphQueryInput{
+		Repo:  positional[0],
+		SHA:   positional[1],
+		Op:    ops.GraphOpDiff,
+		To:    positional[2],
+		Limit: g.graphLimit,
+	})
+	if err != nil {
+		return fail(stderr, err)
+	}
+	if g.output == "json" {
+		return printJSON(stdout, res)
+	}
+	printGraphQueryTable(stdout, res)
+	return 0
+}
+
+// verbGraphGC — `graph gc --keep N [--repo X] [--dry-run]`: the
+// retention pass. The keep count is a deployment decision (k8s-config):
+// the flag wins, then HARMOSTES_KNOWLEDGE_RETENTION_KEEP, and an absent
+// value REFUSES — the kernel ships no default that could silently
+// delete. Output lines mirror the mutations audit register (`gc removed
+// scope=<name> bytes=<n>`; dry-run prints `gc would remove ...`).
+func verbGraphGC(ctx context.Context, core *ops.Core, g globals, positional []string, stdout, stderr io.Writer) int {
+	if len(positional) != 0 {
+		return usageError(stderr, nounUsage("graph"), "graph gc takes no positional args — use --repo/--keep/--dry-run")
+	}
+	keep := g.graphKeep
+	if keep == 0 {
+		if env := strings.TrimSpace(os.Getenv("HARMOSTES_KNOWLEDGE_RETENTION_KEEP")); env != "" {
+			n, err := strconv.Atoi(env)
+			if err != nil {
+				return fail(stderr, fmt.Errorf("HARMOSTES_KNOWLEDGE_RETENTION_KEEP=%q is not a number", env))
+			}
+			keep = n
+		}
+	}
+	if keep == 0 {
+		return fail(stderr, errors.New("keep is required — pass --keep N or set HARMOSTES_KNOWLEDGE_RETENTION_KEEP (the k8s-config CronJob's decision value); the kernel ships no retention default"))
+	}
+	res, err := core.GraphGC(ctx, ops.GraphGCInput{Repo: g.graphRepo, Keep: keep, DryRun: g.graphDryRun})
+	if err != nil {
+		return fail(stderr, err)
+	}
+	if g.output == "json" {
+		return printJSON(stdout, res)
+	}
+	for _, s := range res.Scopes {
+		switch {
+		case s.Removed && res.DryRun:
+			sayf(stdout, "gc would remove scope=%s bytes=%d\n", s.Scope, s.SizeBytes)
+		case s.Removed:
+			sayf(stdout, "gc removed scope=%s bytes=%d\n", s.Scope, s.SizeBytes)
+		case s.Protected:
+			sayf(stdout, "gc kept scope=%s bytes=%d protected=mid-attempt\n", s.Scope, s.SizeBytes)
+		default:
+			sayf(stdout, "gc kept scope=%s bytes=%d\n", s.Scope, s.SizeBytes)
+		}
+	}
+	if res.DryRun {
+		sayf(stdout, "gc plan: %d scope(s) inspected, %d to remove, %d bytes to reclaim (keep %d, dry-run)\n",
+			len(res.Scopes), res.Removed, res.ReclaimedBytes, res.Keep)
+	} else {
+		sayf(stdout, "gc: %d scope(s) inspected, %d removed, %d bytes reclaimed (keep %d)\n",
+			len(res.Scopes), res.Removed, res.ReclaimedBytes, res.Keep)
+	}
+	return 0
+}
+
 // verbGraphContext — the bounded neighbourhood dossier (`graph context
 // <repo> <sha> <target>`): CLI sugar over the SAME GraphQuery the
 // `graph query ... context` form and the MCP tools call.
@@ -347,6 +429,22 @@ func printGraphQueryTable(stdout io.Writer, r *ops.GraphQueryResult) {
 			parts = append(parts, e.Name+" "+shortID(e.ID))
 		}
 		sayf(stdout, "  cycle: %s", strings.Join(parts, " -> "))
+	}
+	if r.Diff != nil {
+		d := r.Diff
+		sayf(stdout, "diff %s -> %s", d.From, d.To)
+		for _, e := range d.AddedEntities {
+			sayf(stdout, "  + %s %s %s", e.Kind, e.Name, shortID(e.ID))
+		}
+		for _, e := range d.RemovedEntities {
+			sayf(stdout, "  - %s %s %s", e.Kind, e.Name, shortID(e.ID))
+		}
+		for _, ed := range d.AddedEdges {
+			sayf(stdout, "  + %s --%s--> %s", shortID(ed.From), ed.Kind, shortID(ed.To))
+		}
+		for _, ed := range d.RemovedEdges {
+			sayf(stdout, "  - %s --%s--> %s", shortID(ed.From), ed.Kind, shortID(ed.To))
+		}
 	}
 	if r.Entity != nil {
 		e := r.Entity
