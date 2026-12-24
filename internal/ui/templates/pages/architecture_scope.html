@@ -47,6 +47,12 @@
 						<td class="ds-table-td">{{.Count}}</td>
 					</tr>
 					{{- end}}
+					{{- if .PendingEdges}}
+					<tr data-testid="arch-edge-census-row-unresolved">
+						<td class="ds-table-td">unresolved (parked)</td>
+						<td class="ds-table-td">{{.PendingEdges}}</td>
+					</tr>
+					{{- end}}
 				</tbody>
 			</table>
 		</div>

@@ -179,6 +179,15 @@ func (e *CodeGraphExecutor) Execute(ctx context.Context, node v1alpha1.NodeSpec,
 	// just the Stats struct: downstream when:-routing or a guard node can
 	// treat a high count as a signal. The Feedback names it too, so a
 	// green node with a partial parse is visible in the timeline.
+	// pending: parked edges the scope holds after this import (edges whose
+	// target lives in another scope) — distinct from outOfSnapshot, which
+	// is how many THIS snapshot parked.
+	pendingTotal, perr := st.PendingRelationCount(ctx)
+	if perr != nil {
+		err := fmt.Errorf("codegraph: pending relation count: %w", perr)
+		span.SetStatus(codes.Error, err.Error())
+		return NodeResult{Status: StatusFailed, Feedback: "codegraph: " + err.Error()}, err
+	}
 	outputs := NodeOutputs{
 		"scope":         scope,
 		"revision":      snap.Receipt.Git.Commit,
@@ -188,12 +197,17 @@ func (e *CodeGraphExecutor) Execute(ctx context.Context, node v1alpha1.NodeSpec,
 		"routes":        fmt.Sprintf("%d", stats.MatchedRoutes),
 		"skipped":       fmt.Sprintf("%d", stats.SkippedNoTarget),
 		"outOfSnapshot": fmt.Sprintf("%d", stats.SkippedOutOfSnapshot),
+		"pending":       fmt.Sprintf("%d", pendingTotal),
+		"promoted":      fmt.Sprintf("%d", stats.Promoted),
 		"parseErrors":   fmt.Sprintf("%d", stats.ParseErrors),
 	}
 	feedback := fmt.Sprintf("codegraph: %s@%s → %s (%d entities, %d relations, %d routes)",
 		repo, shortSHA(snap.Receipt.Git.Commit), scope, stats.Entities, stats.Relations, stats.MatchedRoutes)
 	if stats.SkippedOutOfSnapshot > 0 {
-		feedback += fmt.Sprintf(" [%d out-of-snapshot edges skipped]", stats.SkippedOutOfSnapshot)
+		feedback += fmt.Sprintf(" [%d out-of-snapshot edges parked]", stats.SkippedOutOfSnapshot)
+	}
+	if stats.Promoted > 0 {
+		feedback += fmt.Sprintf(" [%d parked edges promoted]", stats.Promoted)
 	}
 	if stats.ParseErrors > 0 {
 		feedback += fmt.Sprintf(" [%d parse errors surfaced]", stats.ParseErrors)
