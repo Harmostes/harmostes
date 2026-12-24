@@ -35,7 +35,7 @@ func nounUsage(noun string) string {
 		b.WriteString("\nwait:  --timeout 30m, --interval 3s · logs: --tail 200")
 	}
 	if noun == "graph" {
-		b.WriteString("\nquery: --target <id|term> --limit 40 --reverse --depth N --to <id|name|sha> --kinds k1,k2 --budget 6000 --files a,b --tests-only --fail · gc: --repo X --keep N --dry-run · env RIG_EXPECTED_SHA pins; RIG_REQUIRE_SHA=1 refuses unpinned")
+		b.WriteString("\nquery: --target <id|term> --limit 40 --reverse --depth N --to <id|name|sha> --kinds k1,k2 --budget 6000 --files a,b --tests-only --fail · status <repo> · gc: --repo X --keep N --dry-run · env RIG_EXPECTED_SHA pins; RIG_REQUIRE_SHA=1 refuses unpinned")
 	}
 	return b.String()
 }

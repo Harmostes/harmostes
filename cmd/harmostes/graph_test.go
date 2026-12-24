@@ -662,3 +662,79 @@ func TestGraphDiffAndGCCLIAndMCP(t *testing.T) {
 		t.Fatalf("graph gc output = %q", stdout)
 	}
 }
+
+// TestGraphStatusCLIAndMCP: `graph status <repo>` answers from the store
+// (the cluster half degrades to a note when no client is wired) and the
+// graph_status MCP tool is registered and serves the same result.
+func TestGraphStatusCLIAndMCP(t *testing.T) {
+	dir := graphCLIFixture(t)
+	factory := func(cfg ops.Config) (*ops.Core, error) {
+		return ops.NewWithClientAndKnowledge(nil, "fleet", nil, cfg.KnowledgeDir), nil
+	}
+	run := func(args ...string) (int, string, string) {
+		var out, errb bytes.Buffer
+		code := run(context.Background(), args, &out, &errb, factory)
+		return code, out.String(), errb.String()
+	}
+
+	code, stdout, stderr := run("graph", "status", "acme/widget", "--knowledge-root", dir, "-o", "json")
+	if code != 0 {
+		t.Fatalf("graph status: code=%d stderr=%q", code, stderr)
+	}
+	var res ops.GraphStatusResult
+	if err := json.Unmarshal([]byte(stdout), &res); err != nil {
+		t.Fatalf("json: %v (%q)", err, stdout)
+	}
+	if res.Repo != "acme/widget" || len(res.Revisions) != 1 {
+		t.Fatalf("graph status = %+v", res)
+	}
+	if res.Revisions[0].Revision != "abc1234def0" || res.Revisions[0].Entities == 0 {
+		t.Fatalf("revision row = %+v", res.Revisions[0])
+	}
+	if !strings.Contains(res.Note, "workflow state unavailable") {
+		t.Fatalf("note = %q, want the degraded-cluster note", res.Note)
+	}
+
+	code, stdout, stderr = run("graph", "status", "acme/widget", "--knowledge-root", dir)
+	if code != 0 {
+		t.Fatalf("graph status table: code=%d stderr=%q", code, stderr)
+	}
+	if !strings.Contains(stdout, "repo acme/widget") || !strings.Contains(stdout, "stamped=acme/widget") {
+		t.Fatalf("graph status table = %q", stdout)
+	}
+
+	code, _, stderr = run("graph", "status", "--knowledge-root", dir)
+	if code != 2 || !strings.Contains(stderr, "graph status needs <repo>") {
+		t.Fatalf("graph status usage: code=%d stderr=%q", code, stderr)
+	}
+
+	// MCP: graph_status registered and answers.
+	core := ops.NewWithClientAndKnowledge(nil, "fleet", nil, dir)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	server := serverFor(core, versionValue)
+	go func() { _ = server.Run(ctx, serverTransport) }()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+	sess, err := client.Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sess.Close() })
+	resp, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: "graph_status", Arguments: map[string]any{
+		"repo": "acme/widget",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.IsError {
+		t.Fatalf("graph_status errored: %s", firstText(t, resp))
+	}
+	res = ops.GraphStatusResult{}
+	if err := json.Unmarshal([]byte(firstText(t, resp)), &res); err != nil {
+		t.Fatalf("graph_status output must be JSON: %v (%s)", err, firstText(t, resp))
+	}
+	if len(res.Revisions) != 1 || res.Revisions[0].Revision != "abc1234def0" {
+		t.Fatalf("graph_status via MCP = %+v", res)
+	}
+}
