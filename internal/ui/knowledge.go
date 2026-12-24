@@ -364,7 +364,7 @@ func (s *Server) handleKnowledgeEntity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.render(w, r, "pages/knowledge_entity.html", map[string]any{
+	data := map[string]any{
 		"Mounted":   true,
 		"Scope":     scope,
 		"ScopeHref": "/knowledge/" + scope,
@@ -375,7 +375,15 @@ func (s *Server) handleKnowledgeEntity(w http.ResponseWriter, r *http.Request) {
 		"Facts":     factRows,
 		"Out":       knowledgeRelationRows(relationsOut, id),
 		"In":        knowledgeRelationRows(relationsIn, id),
-	})
+	}
+	// Code-graph scopes carry the path view (item #1138): the dossier
+	// links into /architecture/{scope}/path with this entity as the from
+	// end. Wiki scopes have no graph — no form.
+	if strings.HasPrefix(scope, codegraphScopePrefix) {
+		data["PathAction"] = "/architecture/" + scope + "/path"
+		data["PathFrom"] = id
+	}
+	s.render(w, r, "pages/knowledge_entity.html", data)
 }
 
 // handleKnowledgeConflicts renders GET /knowledge/{scope}/conflicts — the

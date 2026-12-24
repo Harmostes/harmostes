@@ -16,12 +16,19 @@ package ui
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
+	"github.com/Harmostes/harmostes/api/v1alpha1"
+	"github.com/Harmostes/harmostes/internal/knowledge/codegraph"
 	"github.com/Harmostes/harmostes/internal/knowledge/store"
+	"github.com/Harmostes/harmostes/internal/ops"
 )
 
 // codegraphScopePrefix — scopes the architecture views own. The importer
@@ -37,10 +44,35 @@ type archRepoRow struct {
 	Revision string // the revision suffix (the scope key's ShortSHA)
 	Entities int64
 	Edges    int64
-	Err      string
+	// ModTime is the scope file mtime (the durable import time the
+	// staleness chip orders "latest ingested" by).
+	ModTime   time.Time
+	Staleness archStaleness
+	Err       string
 	// errReason carries the raw failure from archRow to the handler (the
 	// template sees the mapped Err; the log sees the raw text).
 	errReason string
+}
+
+// archStaleness is the freshness chip (#1138): what this page serves
+// against the newest ingest for the same repo, plus the code-graph
+// workflow's state. Served/Latest are the 12-hex revision suffixes;
+// WorkflowState is the watcher's live text (pending trigger, last
+// attempt failed, watching); WorkflowNote is the honest degrade when the
+// workflow lookup itself was impossible (no client, API error).
+type archStaleness struct {
+	Served        string
+	Latest        string
+	LatestAge     string
+	Stale         bool
+	WorkflowState string
+	WorkflowNote  string
+}
+
+// archLatest is one repo's newest ingested revision.
+type archLatest struct {
+	rev string
+	mod time.Time
 }
 
 // archKindRow is one census line on the scope page.
@@ -109,30 +141,259 @@ func (s *Server) handleArchitecture(w http.ResponseWriter, r *http.Request) {
 		}
 		rows = append(rows, row)
 	}
+	// Staleness chip: served vs latest ingested per repo (grouped by the
+	// unfolded stamp, legacy rows by their slug fold) + what the
+	// code-graph workflow says. The store listing is already in hand; the
+	// workflow states are one best-effort list call.
+	states, wfNote := s.archWorkflowStates(r)
+	latest := map[string]archLatest{}
+	for _, row := range rows {
+		if row.Err != "" {
+			continue
+		}
+		key := archRepoKey(row.Repo, row.Name)
+		cur, ok := latest[key]
+		if !ok || row.ModTime.After(cur.mod) {
+			latest[key] = archLatest{rev: row.Revision, mod: row.ModTime}
+		}
+	}
+	for i := range rows {
+		if rows[i].Err != "" {
+			continue
+		}
+		key := archRepoKey(rows[i].Repo, rows[i].Name)
+		rows[i].Staleness = archStalenessFor(key, rows[i].Revision, latest[key], states, wfNote)
+	}
 	s.render(w, r, "pages/architecture.html", map[string]any{
 		"Mounted": true,
 		"Scopes":  rows,
 	})
 }
 
+// archRepoKey groups scopes by their repo identity: the unfolded
+// ingested_repo stamp when present, else the scope name's slug fold.
+func archRepoKey(repo, scope string) string {
+	if repo != "" {
+		return repo
+	}
+	name := strings.TrimPrefix(scope, codegraphScopePrefix)
+	if i := strings.LastIndex(name, "-"); i >= 0 {
+		return name[:i]
+	}
+	return name
+}
+
+// archStalenessFor builds the chip view for one served revision: served
+// vs latest ingested (+ age) and the watcher state (or the degrade note,
+// or the plain no-watcher statement).
+func archStalenessFor(key, served string, latest archLatest, states map[string]string, wfNote string) archStaleness {
+	st := archStaleness{Served: served, Latest: served, WorkflowState: states[key], WorkflowNote: wfNote}
+	if latest.rev != "" {
+		st.Latest = latest.rev
+		if !latest.mod.IsZero() {
+			st.LatestAge = archAge(time.Since(latest.mod))
+		}
+		st.Stale = latest.rev != served
+	}
+	if st.WorkflowState == "" && st.WorkflowNote == "" {
+		st.WorkflowNote = "no workflow watches this repo"
+	}
+	return st
+}
+
+// archAge humanizes an import age the way the CLI/MCP summaries do.
+func archAge(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	switch {
+	case d < time.Minute:
+		return "now"
+	case d < time.Hour:
+		return itoa(int(d.Minutes())) + "m"
+	case d < 24*time.Hour:
+		return itoa(int(d.Hours())) + "h"
+	default:
+		return itoa(int(d.Hours()/24)) + "d"
+	}
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var b [20]byte
+	i := len(b)
+	for n > 0 {
+		i--
+		b[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(b[i:])
+}
+
+// archAttemptInfo is the newest attempt of one workflow, as the chip
+// needs it.
+type archAttemptInfo struct {
+	name  string
+	phase string
+	rev   string
+	at    time.Time
+}
+
+// archWorkflowStates lists the code-graph-template workflows per repo
+// (config.repo) and folds each repo's state into one line: pending
+// trigger, last attempt failed/phase, disabled, or watching. Best
+// effort: no client / API error returns a degrade note instead of
+// pretending no workflow exists.
+func (s *Server) archWorkflowStates(r *http.Request) (map[string]string, string) {
+	if s.k8sClient == nil {
+		return nil, "workflow state unavailable (no cluster client)"
+	}
+	wfs, err := s.listWorkflows(r, "")
+	if err != nil {
+		return nil, "workflow state unavailable: " + knowledgeErrText(err)
+	}
+	latest := map[string]archAttemptInfo{}
+	attemptsNote := ""
+	attempts, aerr := s.listAttempts(r, "")
+	if aerr != nil {
+		attemptsNote = "attempt state unavailable"
+	} else {
+		for i := range attempts {
+			att := &attempts[i]
+			wfName := att.Spec.WorkflowRef
+			if slash := strings.LastIndex(wfName, "/"); slash >= 0 {
+				wfName = wfName[slash+1:]
+			}
+			at := att.Status.LastRunAt.Time
+			if at.IsZero() {
+				at = att.CreationTimestamp.Time
+			}
+			info := archAttemptInfo{
+				name:  att.Name,
+				phase: att.Status.Phase,
+				rev:   att.Spec.Objective.TargetedState,
+				at:    at,
+			}
+			if cur, ok := latest[wfName]; ok {
+				if info.at.Before(cur.at) || (info.at.Equal(cur.at) && info.name < cur.name) {
+					continue
+				}
+			}
+			latest[wfName] = info
+		}
+	}
+	byRepo := map[string][]v1alpha1.Workflow{}
+	for i := range wfs {
+		wf := &wfs[i]
+		if !strings.HasPrefix(wf.Spec.TemplateRef, graphTemplatePrefix) {
+			continue
+		}
+		var cfg struct {
+			Repo string `json:"repo"`
+		}
+		if len(wf.Spec.Config) > 0 {
+			_ = json.Unmarshal(wf.Spec.Config, &cfg)
+		}
+		repo := strings.TrimSpace(cfg.Repo)
+		if repo == "" {
+			continue
+		}
+		byRepo[repo] = append(byRepo[repo], *wf)
+	}
+	states := map[string]string{}
+	for repo, list := range byRepo {
+		sort.SliceStable(list, func(i, j int) bool { return list[i].Name < list[j].Name })
+		parts := make([]string, 0, len(list))
+		for _, wf := range list {
+			parts = append(parts, archWorkflowStateText(wf, latest[wf.Name]))
+		}
+		state := strings.Join(parts, " · ")
+		if attemptsNote != "" {
+			state += "; " + attemptsNote
+		}
+		states[repo] = state
+	}
+	return states, ""
+}
+
+// graphTemplatePrefix mirrors ops.graph_status's archetype match: a
+// watching workflow's templateRef names the code-graph template.
+const graphTemplatePrefix = "code-graph"
+
+// archWorkflowStateText renders one watching workflow's state line.
+func archWorkflowStateText(wf v1alpha1.Workflow, last archAttemptInfo) string {
+	if wf.Spec.Disabled {
+		return "workflow " + wf.Name + " disabled"
+	}
+	if rev := wf.Annotations[v1alpha1.TriggerRevisionAnnotation]; rev != "" {
+		return "pending trigger " + rev
+	}
+	if last.name != "" {
+		if last.phase == "failed" {
+			return "last attempt failed (" + last.name + " @ " + last.rev + ")"
+		}
+		return "last attempt " + last.phase + " (" + last.name + ")"
+	}
+	return "workflow " + wf.Name + " watching (no attempts yet)"
+}
+
+// archLatestIngested finds the newest ingested revision for the repo a
+// scope belongs to (by the scope file mtime — the same durable time the
+// landing uses).
+func (s *Server) archLatestIngested(ctx context.Context, repo, scope string) archLatest {
+	slug := ""
+	if repo != "" {
+		slug = codegraph.SlugFor(repo)
+	} else {
+		slug = archRepoKey("", scope)
+	}
+	prefix := codegraphScopePrefix + slug + "-"
+	names, err := store.Scopes(ctx, s.knowledgeRoot)
+	if err != nil {
+		return archLatest{}
+	}
+	var best archLatest
+	for _, name := range names {
+		if !strings.HasPrefix(name, prefix) {
+			continue
+		}
+		info, serr := os.Stat(filepath.Join(s.knowledgeRoot, name+".db"))
+		if serr != nil {
+			continue
+		}
+		mod := info.ModTime().UTC()
+		if best.rev == "" || mod.After(best.mod) {
+			best = archLatest{rev: archRevision(name), mod: mod}
+		}
+	}
+	return best
+}
+
 // archRow builds one landing row: a short-lived read-only open carrying
 // the counts and the identity stamp. Never a held handle.
 func archRow(ctx context.Context, root, name string) archRepoRow {
+	row := archRepoRow{Name: name}
+	if info, serr := os.Stat(filepath.Join(root, name+".db")); serr == nil {
+		row.ModTime = info.ModTime().UTC()
+	}
 	st, err := store.OpenReadOnly(ctx, root, name)
 	if err != nil {
-		return archRepoRow{Name: name, Err: knowledgeErrText(err), errReason: err.Error()}
+		row.Err = knowledgeErrText(err)
+		row.errReason = err.Error()
+		return row
 	}
 	defer func() { _ = st.Close() }()
 	stats, err := st.Stats(ctx)
 	if err != nil {
-		return archRepoRow{Name: name, Err: knowledgeErrText(err), errReason: err.Error()}
+		row.Err = knowledgeErrText(err)
+		row.errReason = err.Error()
+		return row
 	}
-	row := archRepoRow{
-		Name:     name,
-		Revision: archRevision(name),
-		Entities: stats.Entities,
-		Edges:    stats.Relations,
-	}
+	row.Revision = archRevision(name)
+	row.Entities = stats.Entities
+	row.Edges = stats.Relations
 	// The identity stamp: one probe-read (the importer stamps ALL
 	// entities with the same value, so any one row answers for the
 	// scope). Empty = a pre-stamping legacy scope; the UI displays that
@@ -265,6 +526,13 @@ func (s *Server) handleArchitectureScope(w http.ResponseWriter, r *http.Request)
 	data["Routes"] = edgeList
 	data["RoutesTruncated"] = truncated
 
+	// Staleness chip (#1138): what this page serves vs the newest ingest
+	// for the same repo, plus the code-graph workflow state.
+	key := archRepoKey(stamp, scope)
+	states, wfNote := s.archWorkflowStates(r)
+	latest := s.archLatestIngested(ctx, stamp, scope)
+	data["Staleness"] = archStalenessFor(key, archRevision(scope), latest, states, wfNote)
+
 	// Entity search — the scope page's ?q= contract, codegraph flavor.
 	// The query is the shared search DSL (store.ParseSearchQuery): free
 	// text plus kind:/path:/language:/generated: filters — the same
@@ -302,6 +570,100 @@ func (s *Server) handleArchitectureScope(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	s.render(w, r, "pages/architecture_scope.html", data)
+}
+
+// archPathStep is one hop of the path view, with both endpoints'
+// display fields resolved (the ops path answer carries ids + steps;
+// the page shows names + file:line pointers and links the dossiers).
+type archPathStep struct {
+	FromKind string
+	FromName string
+	FromFile string
+	FromLine int
+	FromHref string
+	Kind     string
+	ToKind   string
+	ToName   string
+	ToFile   string
+	ToLine   int
+	ToHref   string
+}
+
+// handleArchitecturePath renders GET /architecture/{scope}/path?from=&to=
+// (#1138): the shortest directed path between two entities over the
+// code graph, straight from ops.GraphQuery's path op (one implementation
+// — the UI does not walk relations itself). Missing params are a 400;
+// an unknown entity is the 404 not-found path; a scope without an
+// identity stamp says so instead of guessing a repo.
+func (s *Server) handleArchitecturePath(w http.ResponseWriter, r *http.Request) {
+	scope := r.PathValue("scope")
+	if !s.architectureCheckScope(w, r, scope) {
+		return
+	}
+	from := strings.TrimSpace(r.URL.Query().Get("from"))
+	to := strings.TrimSpace(r.URL.Query().Get("to"))
+	if from == "" || to == "" {
+		s.renderErrorStatus(w, r, http.StatusBadRequest,
+			"Path view needs both ends: /architecture/"+scope+"/path?from=<entity id or name>&to=<entity id or name>")
+		return
+	}
+	st, err := store.OpenReadOnly(r.Context(), s.knowledgeRoot, scope)
+	if err != nil {
+		s.logger.Error("architecture path scope open", "scope", scope, "err", err)
+		s.renderErrorStatus(w, r, http.StatusInternalServerError, "Failed to read the knowledge store: "+knowledgeErrText(err))
+		return
+	}
+	stamp := ""
+	if ents, eerr := st.Entities(r.Context(), 1); eerr == nil && len(ents) > 0 {
+		stamp = ents[0].Attributes["ingested_repo"]
+	}
+	_ = st.Close()
+	if stamp == "" {
+		s.renderErrorStatus(w, r, http.StatusBadRequest,
+			"Scope "+scope+" is unstamped (legacy) — the path view needs the ingested_repo identity stamp; re-import this revision to query it")
+		return
+	}
+	view := map[string]any{
+		"Scope":    scope,
+		"Repo":     stamp,
+		"Revision": archRevision(scope),
+		"From":     from,
+		"To":       to,
+	}
+	core := ops.NewWithClientAndKnowledge(nil, s.namespace, nil, s.knowledgeRoot)
+	res, qerr := core.GraphQuery(r.Context(), ops.GraphQueryInput{
+		Repo:   stamp,
+		SHA:    archRevision(scope),
+		Op:     ops.GraphOpPath,
+		Target: from,
+		To:     to,
+	})
+	if qerr != nil {
+		if strings.Contains(qerr.Error(), "no entity") {
+			s.renderErrorStatus(w, r, http.StatusNotFound, qerr.Error())
+			return
+		}
+		s.renderErrorStatus(w, r, http.StatusBadRequest, qerr.Error())
+		return
+	}
+	byID := map[string]ops.GraphEntity{}
+	for _, e := range res.Entities {
+		byID[e.ID] = e
+	}
+	steps := make([]archPathStep, 0, len(res.Steps))
+	for _, stp := range res.Steps {
+		f, t := byID[stp.From], byID[stp.To]
+		steps = append(steps, archPathStep{
+			FromKind: f.Kind, FromName: f.Name, FromFile: f.File, FromLine: f.Line,
+			FromHref: knowledgeEntityPath(scope, f.ID),
+			Kind:     stp.Kind,
+			ToKind:   t.Kind, ToName: t.Name, ToFile: t.File, ToLine: t.Line,
+			ToHref: knowledgeEntityPath(scope, t.ID),
+		})
+	}
+	view["Steps"] = steps
+	view["Note"] = res.Note
+	s.render(w, r, "pages/architecture_path.html", view)
 }
 
 // censusRows renders a counts map as sorted rows (kind order stable for

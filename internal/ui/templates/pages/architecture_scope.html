@@ -9,6 +9,17 @@
 		<p class="ds-empty-text">
 			{{if .Repo}}Ingested from <code data-testid="arch-scope-repo">{{.Repo}}</code> · {{end}}revision <code data-testid="arch-scope-revision">{{.Revision}}</code> — deterministic per SHA; re-importing the same tree changes nothing.
 		</p>
+		<p class="ds-empty-text" data-testid="arch-staleness-chip">served <code>{{.Staleness.Served}}</code> · latest ingested <code data-testid="arch-staleness-latest">{{.Staleness.Latest}}</code>{{if .Staleness.LatestAge}} ({{.Staleness.LatestAge}}){{end}}{{if .Staleness.Stale}} <span class="chip chip--warn" data-testid="arch-staleness-stale">stale</span>{{end}} · <span data-testid="arch-staleness-state">{{if .Staleness.WorkflowState}}{{.Staleness.WorkflowState}}{{else}}{{.Staleness.WorkflowNote}}{{end}}</span></p>
+	</div>
+
+	<div class="ds-section">
+		<h2 class="ds-h2">Path</h2>
+		<p class="ds-empty-text">How two entities connect in this revision — the shortest directed path over the stored relations.</p>
+		<form method="get" action="/architecture/{{.Scope}}/path" class="ds-form" data-testid="arch-path-form">
+			<input type="text" name="from" placeholder="from — entity id or exact name" class="ds-input" data-testid="arch-path-from">
+			<input type="text" name="to" placeholder="to — entity id or exact name" class="ds-input" data-testid="arch-path-to">
+			<button type="submit" class="ds-btn" data-testid="arch-path-submit">Find path</button>
+		</form>
 	</div>
 
 	<div class="ds-section">

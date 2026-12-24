@@ -21,6 +21,11 @@ import (
 // KnowledgeScope is the fixture scope name the knowledge pages list.
 const KnowledgeScope = "wiki-harmostes"
 
+// CodeGraphScope is the fixture code-graph scope (#1138): the architecture
+// views list it, the path view walks its matched-route edge, the chip
+// shows its freshness.
+const CodeGraphScope = "codegraph-acme-widget-abc1234def0"
+
 // seedKnowledge opens a real scope under a fresh temp dir and seeds it:
 // three entities, two live facts, one wiki-vs-enriched adjudication (the
 // decision record the dossier banner shows), two relations in and one out
@@ -125,6 +130,49 @@ func seedKnowledge(logger *slog.Logger) (string, error) {
 		_ = os.RemoveAll(dir)
 		return "", fmt.Errorf("close fixture scope: %w", err)
 	}
-	logger.Info("knowledge fixture seeded", "dir", dir, "scope", KnowledgeScope)
+
+	// One real code-graph scope (#1138): the architecture views, the path
+	// view and the staleness chip need live data in the fixture world too.
+	// Seeded through the same production Open path, stamped the way the
+	// importer leaves it (ingested_repo, revision, file, line).
+	cg, err := store.Open(ctx, dir, CodeGraphScope)
+	if err != nil {
+		_ = os.RemoveAll(dir)
+		return "", fmt.Errorf("open fixture code-graph scope: %w", err)
+	}
+	cgProv := prov("codegraph")
+	for _, e := range []model.EntityWrite{
+		{ID: "module-src", Kind: "module", Name: "src",
+			Attributes: map[string]string{
+				"file": "src/index.js", "line": "1", "language": "javascript",
+				"repo": "server", "ingested_repo": "acme/widget", "revision": "abc1234def0",
+			},
+			Provenance: cgProv},
+		{ID: "route-/api/orders/list", Kind: "route", Name: "/api/orders/list",
+			Attributes: map[string]string{
+				"file": "src/routes/orders.js", "line": "8", "language": "javascript",
+				"repo": "server", "ingested_repo": "acme/widget", "revision": "abc1234def0",
+			},
+			Provenance: cgProv},
+	} {
+		if err := cg.UpsertEntity(ctx, e); err != nil {
+			_ = cg.Close()
+			_ = os.RemoveAll(dir)
+			return "", fmt.Errorf("upsert fixture code-graph entity %s: %w", e.ID, err)
+		}
+	}
+	if err := cg.UpsertRelation(ctx, model.Relation{
+		FromID: "module-src", ToID: "route-/api/orders/list", Kind: "matched-route",
+		Provenance: cgProv,
+	}); err != nil {
+		_ = cg.Close()
+		_ = os.RemoveAll(dir)
+		return "", fmt.Errorf("upsert fixture code-graph relation: %w", err)
+	}
+	if err := cg.Close(); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", fmt.Errorf("close fixture code-graph scope: %w", err)
+	}
+	logger.Info("knowledge fixture seeded", "dir", dir, "scope", KnowledgeScope, "codeGraph", CodeGraphScope)
 	return dir, nil
 }
