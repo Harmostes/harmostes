@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.38](https://github.com/Harmostes/harmostes/compare/v1.12.37...v1.12.38) (2026-12-24)
+
+
+### Features
+
+* **codegraph:** revision diff op + scope retention GC ([#1137](https://github.com/Harmostes/harmostes/issues/1137)) ([#1151](https://github.com/Harmostes/harmostes/issues/1151)) ([0e47c66](https://github.com/Harmostes/harmostes/commit/0e47c66486ef7dd1242fa377f9c8d601cb5b54fd))
+
 ## [1.12.37](https://github.com/Harmostes/harmostes/compare/v1.12.36...v1.12.37) (2026-12-24)
 
 
