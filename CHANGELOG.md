@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.35](https://github.com/Harmostes/harmostes/compare/v1.12.34...v1.12.35) (2026-12-24)
+
+
+### Features
+
+* **store:** shared search DSL — kind/path/language/generated filters + generated-file damping ([#1144](https://github.com/Harmostes/harmostes/issues/1144)) ([5cb4402](https://github.com/Harmostes/harmostes/commit/5cb44023b820feca418ab67161565313939a906a))
+
 ## [1.12.34](https://github.com/Harmostes/harmostes/compare/v1.12.33...v1.12.34) (2026-12-24)
 
 
