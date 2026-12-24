@@ -93,10 +93,15 @@
 	<div class="ds-section">
 		<h2 class="ds-h2">Entities</h2>
 		<form method="get" action="/architecture/{{.Scope}}" class="ds-form" data-testid="arch-search-form">
-			<input type="search" name="q" value="{{.Query}}" placeholder="Search entities (names and descriptions)…" class="ds-input" data-testid="arch-search-input">
+			<input type="search" name="q" value="{{.Query}}" placeholder="Search — text, or kind:route path:services/ language:go generated:false" class="ds-input" data-testid="arch-search-input">
 			<button type="submit" class="ds-btn" data-testid="arch-search-submit">Search</button>
 		</form>
-		{{if .Query}}
+		{{if .SearchError}}
+			<div class="ds-empty" data-testid="arch-search-error">
+				<span class="ds-empty-title">{{.SearchError}}</span>
+				<p class="ds-empty-text">Filters: <code>kind:</code> <code>path:</code> <code>language:</code> <code>generated:true|false</code> — every other word is free text.</p>
+			</div>
+		{{else if .Query}}
 			{{if not .Entities}}
 			<div class="ds-empty" data-testid="arch-search-empty">
 				<span class="ds-empty-title">No matches for “{{.Query}}”</span>
