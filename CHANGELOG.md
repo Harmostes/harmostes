@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.33](https://github.com/Harmostes/harmostes/compare/v1.12.32...v1.12.33) (2026-12-24)
+
+
+### Features
+
+* **ops:** code-graph multi-hop traversal ops — callers, callees, impact, path, implementations ([#1141](https://github.com/Harmostes/harmostes/issues/1141)) ([4d6d6c1](https://github.com/Harmostes/harmostes/commit/4d6d6c112e11a71914be1561978d69534b1cacd7)), closes [#1131](https://github.com/Harmostes/harmostes/issues/1131)
+
 ## [1.12.32](https://github.com/Harmostes/harmostes/compare/v1.12.31...v1.12.32) (2026-12-22)
 
 
