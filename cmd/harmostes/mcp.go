@@ -67,16 +67,18 @@ type attemptWaitIn struct {
 }
 
 type graphQueryIn struct {
-	Repo    string   `json:"repo" jsonschema:"canonical repo identity (owner/name) the graph was ingested for"`
-	SHA     string   `json:"sha,omitempty" jsonschema:"revision pin (7..40 hex) — required unless RIG_EXPECTED_SHA is armed on the server"`
-	Op      string   `json:"op,omitempty" jsonschema:"overview (default) | entity | search | routes | deps | callers | callees | impact | path | implementations | unresolved | context"`
-	Target  string   `json:"target,omitempty" jsonschema:"entity id (32-hex content hash) or exact name for entity/deps/callers/callees/impact/path/implementations/unresolved/context; search query for search (free text plus optional kind:/path:/language:/generated: filters)"`
-	Limit   int      `json:"limit,omitempty" jsonschema:"row cap (default 40, max 200)"`
-	Reverse bool     `json:"reverse,omitempty" jsonschema:"deps only: incoming edges (blast radius)"`
-	Depth   int      `json:"depth,omitempty" jsonschema:"impact: reverse BFS depth 1..5 (default 2); context: neighbourhood depth 1..2 (default 1)"`
-	To      string   `json:"to,omitempty" jsonschema:"path only: destination entity id (32-hex content hash) or exact name"`
-	Kinds   []string `json:"kinds,omitempty" jsonschema:"optional edge-kind allowlist (callers, callees, impact, path, implementations, context); empty = every kind"`
-	Budget  int      `json:"budget,omitempty" jsonschema:"context only: character budget for the payload, 500..20000 (default 6000)"`
+	Repo      string   `json:"repo" jsonschema:"canonical repo identity (owner/name) the graph was ingested for"`
+	SHA       string   `json:"sha,omitempty" jsonschema:"revision pin (7..40 hex) — required unless RIG_EXPECTED_SHA is armed on the server"`
+	Op        string   `json:"op,omitempty" jsonschema:"overview (default) | entity | search | routes | deps | callers | callees | impact | path | implementations | unresolved | context | dead-code | cycles | affected"`
+	Target    string   `json:"target,omitempty" jsonschema:"entity id (32-hex content hash) or exact name for entity/deps/callers/callees/impact/path/implementations/unresolved/context; search query for search (free text plus optional kind:/path:/language:/generated: filters)"`
+	Limit     int      `json:"limit,omitempty" jsonschema:"row cap (default 40, max 200)"`
+	Reverse   bool     `json:"reverse,omitempty" jsonschema:"deps only: incoming edges (blast radius)"`
+	Depth     int      `json:"depth,omitempty" jsonschema:"impact: reverse BFS depth 1..5 (default 2); context: neighbourhood depth 1..2 (default 1); affected: reverse reachability depth 1..5 (default 1)"`
+	To        string   `json:"to,omitempty" jsonschema:"path only: destination entity id (32-hex content hash) or exact name"`
+	Kinds     []string `json:"kinds,omitempty" jsonschema:"optional allowlist: edge kinds for callers/callees/impact/path/implementations/context/cycles/affected; entity kinds for dead-code (replaces the entry-kind exclusion); empty = every kind/default policy"`
+	Budget    int      `json:"budget,omitempty" jsonschema:"context only: character budget for the payload, 500..20000 (default 6000)"`
+	Files     []string `json:"files,omitempty" jsonschema:"affected only: changed paths (e.g. git diff --name-only) — reverse reachability walks from the entities located in them"`
+	TestsOnly bool     `json:"testsOnly,omitempty" jsonschema:"affected only: keep only test entities (kind test, else *_test.* or a test/tests path component)"`
 }
 
 type graphContextIn struct {
@@ -224,19 +226,21 @@ func mcpHandlers(core *ops.Core) map[string]func(*mcp.Server) {
 		},
 		"graph_query": func(server *mcp.Server) {
 			add(server, "graph_query",
-				"SHA-pinned code-graph query over the Knowledge Store (the re-platformed rig surface): overview | entity | search | routes | deps | callers | callees | impact | path | implementations | unresolved | context (the bounded neighbourhood dossier — prefer the dedicated graph_context tool for context reads). callers/callees are direct kind-filterable edges; impact is the reverse BFS (depth 1..5, default 2, returns affected entities with hops + discovery edges); path is the shortest directed route (needs to); implementations resolves implements/extends/overrides neighbours (empty + note when the snapshot has none). Edges carry their attributes (matched-route confidence/method/route, wire extras like target_origin, snapshot_id, target name); overview reports pendingRelationCount — edges whose target lives in another scope, parked instead of dropped (#1135) — and unresolved lists the parked edges touching one entity. search accepts the shared search DSL: free text plus kind:/path:/language:/generated: filters (an unknown key refuses, never silently becomes text); generated/vendored matches are damped below non-generated ones and the parsed filters are echoed in `filters`. The scope is derived by the importer's own identity function (codegraph-<repo>-<sha>), so a pin can only ever reach ITS revision's graph. Refusals: no store root (co-located access only), unpinned query, RIG_EXPECTED_SHA mismatch, unknown revision (lists the ingested ones)",
+				"SHA-pinned code-graph query over the Knowledge Store (the re-platformed rig surface): overview | entity | search | routes | deps | callers | callees | impact | path | implementations | unresolved | context (the bounded neighbourhood dossier — prefer the dedicated graph_context tool for context reads) | dead-code (entities with zero incoming relations, entry kinds route/test/file/module excluded unless kinds names them; rows carry reason=no-incoming-relations) | cycles (strongly connected components over the import/dependency relation family — derived from the snapshot's actual census when kinds is absent; each cycle lists its entities sorted by id) | affected (reverse reachability from changed files: files required, depth 1..5 default 1, testsOnly narrows to test entities via kind test or the *_test.* / test/ path fallback; seeds carry hops 0, reached entities hops 1..depth, edges are the BFS discovery edges). search accepts the shared search DSL: free text plus kind:/path:/language:/generated: filters (an unknown key refuses, never silently becomes text); generated/vendored matches are damped below non-generated ones and the parsed filters are echoed in `filters`. callers/callees are direct kind-filterable edges; impact is the reverse BFS (depth 1..5, default 2, returns affected entities with hops + discovery edges); path is the shortest directed route (needs to); implementations resolves implements/extends/overrides neighbours (empty + note when the snapshot has none). Edges carry their attributes (matched-route confidence/method/route, wire extras like target_origin, snapshot_id, target name); overview reports pendingRelationCount — edges whose target lives in another scope, parked instead of dropped (#1135) — and unresolved lists the parked edges touching one entity. The scope is derived by the importer's own identity function (codegraph-<repo>-<sha>), so a pin can only ever reach ITS revision's graph. Refusals: no store root (co-located access only), unpinned query, RIG_EXPECTED_SHA mismatch, unknown revision (lists the ingested ones)",
 				func(ctx context.Context, req *mcp.CallToolRequest, in graphQueryIn) (*ops.GraphQueryResult, error) {
 					return core.GraphQuery(ctx, ops.GraphQueryInput{
-						Repo:    in.Repo,
-						SHA:     in.SHA,
-						Op:      in.Op,
-						Target:  in.Target,
-						Limit:   in.Limit,
-						Reverse: in.Reverse,
-						Depth:   in.Depth,
-						To:      in.To,
-						Kinds:   in.Kinds,
-						Budget:  in.Budget,
+						Repo:      in.Repo,
+						SHA:       in.SHA,
+						Op:        in.Op,
+						Target:    in.Target,
+						Limit:     in.Limit,
+						Reverse:   in.Reverse,
+						Depth:     in.Depth,
+						To:        in.To,
+						Kinds:     in.Kinds,
+						Budget:    in.Budget,
+						Files:     in.Files,
+						TestsOnly: in.TestsOnly,
 					})
 				})
 		},

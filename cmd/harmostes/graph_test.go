@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Harmostes/harmostes/internal/knowledge/codegraph"
 	"github.com/Harmostes/harmostes/internal/knowledge/model"
@@ -328,5 +329,187 @@ func TestGraphContextCLIAndMCP(t *testing.T) {
 	}
 	if res.Context == nil || res.Context.Budget != 20000 {
 		t.Fatalf("graph_query context budget did not reach the op: %+v", res.Context)
+	}
+}
+
+// cyclicCLIScope writes a tiny scope carrying one imports cycle so the
+// analytics ops (and --fail) can be driven from the CLI.
+func cyclicCLIScope(t *testing.T, repo string) string {
+	t.Helper()
+	dir := t.TempDir()
+	prov := model.Provenance{
+		Attempt: "att-fixture", Node: "snapshot", InputSHA: "fixture",
+		At: time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC),
+	}
+	st, err := store.Open(context.Background(), dir, codegraph.ScopeFor(repo, "abc1234def0"))
+	if err != nil {
+		t.Fatalf("open scope: %v", err)
+	}
+	for _, id := range []string{"cyc-a", "cyc-b"} {
+		if err := st.UpsertEntity(context.Background(), model.EntityWrite{
+			ID: id, Kind: "module", Name: id,
+			Attributes: map[string]string{"ingested_repo": repo, "file": id + ".go"},
+			Provenance: prov,
+		}); err != nil {
+			t.Fatalf("upsert entity %s: %v", id, err)
+		}
+	}
+	for _, r := range []model.RelationWrite{
+		{FromID: "cyc-a", ToID: "cyc-b", Kind: "imports"},
+		{FromID: "cyc-b", ToID: "cyc-a", Kind: "imports"},
+	} {
+		r.Provenance = prov
+		if err := st.UpsertRelation(context.Background(), r); err != nil {
+			t.Fatalf("upsert relation: %v", err)
+		}
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// TestGraphAnalyticsCLIAndMCP: dead-code / cycles / affected and their
+// flags (--files, --tests-only, --fail) reach the ops from the CLI and
+// the MCP schema carries files/testsOnly.
+func TestGraphAnalyticsCLIAndMCP(t *testing.T) {
+	dir := graphCLIFixture(t)
+	factory := func(cfg ops.Config) (*ops.Core, error) {
+		return ops.NewWithClientAndKnowledge(nil, "fleet", nil, cfg.KnowledgeDir), nil
+	}
+	run := func(args ...string) (int, string, string) {
+		var out, errb bytes.Buffer
+		code := run(context.Background(), args, &out, &errb, factory)
+		return code, out.String(), errb.String()
+	}
+
+	// dead-code: the fixture's unreferenced symbol + service.
+	code, stdout, stderr := run("graph", "query", "acme/widget", "abc1234def0", "dead-code",
+		"--knowledge-root", dir, "-o", "json")
+	if code != 0 {
+		t.Fatalf("dead-code: code=%d stderr=%q", code, stderr)
+	}
+	var res ops.GraphQueryResult
+	if err := json.Unmarshal([]byte(stdout), &res); err != nil {
+		t.Fatalf("json: %v (%q)", err, stdout)
+	}
+	gotIDs := map[string]bool{}
+	for _, e := range res.Entities {
+		gotIDs[e.ID] = true
+		if e.Reason != "no-incoming-relations" {
+			t.Fatalf("dead-code entity %s reason=%q", e.ID, e.Reason)
+		}
+	}
+	if !gotIDs["b1e0c0de000000000000000000000001"] || !gotIDs["93a081dc80c2b3cc331d876d1fa3a485"] {
+		t.Fatalf("dead-code ids = %v, want the unreferenced symbol + service", gotIDs)
+	}
+	if gotIDs["2a2a91789efbf3a7e13fc413aa8ba909"] {
+		t.Fatal("dead-code included an unreferenced route (entry kind must be excluded)")
+	}
+
+	// affected --files reaches the op; depth 1 stops at direct peers.
+	code, stdout, stderr = run("graph", "query", "acme/widget", "abc1234def0", "affected",
+		"--files", "server/src/index.js", "--knowledge-root", dir, "-o", "json")
+	if code != 0 {
+		t.Fatalf("affected: code=%d stderr=%q", code, stderr)
+	}
+	res = ops.GraphQueryResult{}
+	if err := json.Unmarshal([]byte(stdout), &res); err != nil {
+		t.Fatalf("json: %v (%q)", err, stdout)
+	}
+	if len(res.Entities) != 3 {
+		t.Fatalf("affected depth 1 entities = %+v, want seed + two direct reverse peers", res.Entities)
+	}
+	// affected without --files refuses.
+	code, _, stderr = run("graph", "query", "acme/widget", "abc1234def0", "affected", "--knowledge-root", dir)
+	if code == 0 || !strings.Contains(stderr, "affected needs files") {
+		t.Fatalf("affected without files: code=%d stderr=%q", code, stderr)
+	}
+	// --tests-only keeps none of these non-test entities (empty, code 0).
+	code, stdout, stderr = run("graph", "query", "acme/widget", "abc1234def0", "affected",
+		"--files", "server/src/index.js", "--tests-only", "--knowledge-root", dir, "-o", "json")
+	if code != 0 {
+		t.Fatalf("affected tests-only: code=%d stderr=%q", code, stderr)
+	}
+	res = ops.GraphQueryResult{}
+	if err := json.Unmarshal([]byte(stdout), &res); err != nil {
+		t.Fatalf("json: %v (%q)", err, stdout)
+	}
+	if len(res.Entities) != 0 {
+		t.Fatalf("affected --tests-only kept %+v, want none (no test entities in this fixture)", res.Entities)
+	}
+
+	// cycles + --fail: exit 1 names the cycles on stderr, output still printed.
+	cycDir := cyclicCLIScope(t, "acme/cyc")
+	code, stdout, stderr = run("graph", "query", "acme/cyc", "abc1234def0", "cycles",
+		"--knowledge-root", cycDir, "--fail")
+	if code != 1 {
+		t.Fatalf("cycles --fail: code=%d, want 1; stderr=%q", code, stderr)
+	}
+	if !strings.Contains(stdout, "cycle:") || !strings.Contains(stderr, "cycles: 1 found") {
+		t.Fatalf("cycles --fail output stdout=%q stderr=%q", stdout, stderr)
+	}
+	code, _, _ = run("graph", "query", "acme/cyc", "abc1234def0", "cycles", "--knowledge-root", cycDir)
+	if code != 0 {
+		t.Fatalf("cycles without --fail: code=%d, want 0", code)
+	}
+
+	// MCP: schema carries files/testsOnly, ops answer through graph_query.
+	core := ops.NewWithClientAndKnowledge(nil, "fleet", nil, dir)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	server := serverFor(core, versionValue)
+	go func() { _ = server.Run(ctx, serverTransport) }()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+	sess, err := client.Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sess.Close() })
+
+	resp, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: "graph_query", Arguments: map[string]any{
+		"repo": "acme/widget", "sha": "abc1234def0", "op": "affected",
+		"files": []string{"server/src/index.js"}, "testsOnly": true,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.IsError {
+		t.Fatalf("graph_query affected errored: %s", firstText(t, resp))
+	}
+	res = ops.GraphQueryResult{}
+	if err := json.Unmarshal([]byte(firstText(t, resp)), &res); err != nil {
+		t.Fatalf("graph_query affected must return JSON: %v (%s)", err, firstText(t, resp))
+	}
+	if len(res.Entities) != 0 {
+		t.Fatalf("affected testsOnly via MCP = %+v, want none", res.Entities)
+	}
+	resp, err = sess.CallTool(ctx, &mcp.CallToolParams{Name: "graph_query", Arguments: map[string]any{
+		"repo": "acme/cyc", "sha": "abc1234def0", "op": "cycles",
+	}})
+	// acme/cyc lives in a different store root here — it must refuse with the
+	// unknown-revision refusal (the schema accepted the op), not fail the transport.
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !resp.IsError {
+		t.Fatalf("cycles for an un-ingested repo should refuse, got %s", firstText(t, resp))
+	}
+	resp, err = sess.CallTool(ctx, &mcp.CallToolParams{Name: "graph_query", Arguments: map[string]any{
+		"repo": "acme/widget", "sha": "abc1234def0", "op": "dead-code",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.IsError {
+		t.Fatalf("graph_query dead-code errored: %s", firstText(t, resp))
+	}
+	res = ops.GraphQueryResult{}
+	if err := json.Unmarshal([]byte(firstText(t, resp)), &res); err != nil {
+		t.Fatalf("graph_query dead-code must return JSON: %v (%s)", err, firstText(t, resp))
+	}
+	if len(res.Entities) != 2 {
+		t.Fatalf("dead-code via MCP = %d entities, want 2", len(res.Entities))
 	}
 }

@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -45,6 +46,9 @@ const (
 	GraphOpImplementations = "implementations" // implements/extends/overrides neighbours
 	GraphOpUnresolved      = "unresolved"      // one entity's PARKED edges (targets outside this scope)
 	GraphOpContext         = "context"         // bounded neighbourhood dossier (subject + grouped neighbours)
+	GraphOpDeadCode        = "dead-code"       // entities with zero incoming relations (entry kinds excluded)
+	GraphOpCycles          = "cycles"          // strongly connected components over the import/dependency kinds
+	GraphOpAffected        = "affected"        // reverse reachability from changed files (which entities a diff touches)
 )
 
 // graphOps is the valid op set (validated exactly once, here).
@@ -55,6 +59,9 @@ var graphOps = map[string]bool{
 	GraphOpPath: true, GraphOpImplementations: true,
 	GraphOpUnresolved: true,
 	GraphOpContext:    true,
+	GraphOpDeadCode:   true,
+	GraphOpCycles:     true,
+	GraphOpAffected:   true,
 }
 
 // graphTargetOps are the ops that address one entity by Target (search
@@ -69,7 +76,7 @@ var graphTargetOps = map[string]bool{
 }
 
 // graphOpList is the registry line in the unknown-op refusal.
-const graphOpList = "overview|entity|search|routes|deps|callers|callees|impact|path|implementations|unresolved|context"
+const graphOpList = "overview|entity|search|routes|deps|callers|callees|impact|path|implementations|unresolved|context|dead-code|cycles|affected"
 
 const (
 	graphDepthDefault = 2 // impact's default BFS depth
@@ -97,6 +104,23 @@ const (
 	graphContextReasonSubject = "subject-exceeds-budget"
 )
 
+// Dead-code entry-point kinds (entity kinds enola emits for roots):
+// these are unreferenced by design and never reported by op=dead-code
+// unless the caller's Kinds filter names them explicitly. Documented
+// and testable — the list is policy, not a query accident.
+var graphDeadCodeEntryKinds = []string{"route", "test", "file", "module"}
+
+// graphCycleKindCandidates is the import/dependency relation family
+// op=cycles walks when the caller gives no Kinds allowlist: the
+// candidates are intersected with the snapshot's ACTUAL relation census
+// (a vocabulary this snapshot does not carry is never assumed).
+var graphCycleKindCandidates = []string{"imports", "import", "depends_on", "depends", "dependency", "dependencies"}
+
+const (
+	graphAffectedDepthDefault = 1
+	graphAffectedDepthMax     = 5
+)
+
 // graphImplementationKinds is the type-relation vocabulary
 // implementations resolves (matched case-insensitively). A snapshot that
 // carries NONE of them gets an honest empty answer with a Note — never a
@@ -114,16 +138,26 @@ type GraphQueryInput struct {
 	Target  string
 	Limit   int
 	Reverse bool
-	// Depth bounds multi-hop traversal (impact only): default 2, 1..5.
+	// Depth bounds multi-hop traversal: impact (default 2, 1..5),
+	// context (default 1, 1..2) and affected (default 1, 1..5).
 	Depth int
 	// To is the destination for path (an entity id or exact name).
 	To string
-	// Kinds is an optional edge-kind allowlist (callers, callees,
-	// impact, path, implementations, context); empty = every kind.
+	// Kinds is an optional allowlist: edge kinds for callers, callees,
+	// impact, path, implementations, context, cycles and affected;
+	// entity kinds for dead-code (replaces the entry-kind exclusion);
+	// empty = every kind / the default policy.
 	Kinds []string
 	// Budget is the context op's character budget for its payload:
 	// default 6000, 500..20000 (refused out of range).
 	Budget int
+	// Files is the changed-path list for op=affected (e.g. from
+	// `git diff --name-only`): the walk seeds at entities whose `file`
+	// is one of these paths.
+	Files []string
+	// TestsOnly narrows op=affected to test entities (kind `test`, or
+	// the path fallback `_test.` / a `test/`/`tests/` component).
+	TestsOnly bool
 }
 
 // GraphQueryResult echoes the identity it served (scope + revision —
@@ -160,8 +194,19 @@ type GraphQueryResult struct {
 	Filters map[string]string `json:"filters,omitempty"`
 	// context: the bounded neighbourhood dossier (op=context).
 	Context *GraphContext `json:"context,omitempty"`
+	// cycles: the strongly connected components op=cycles found (each
+	// carrying its entities sorted by id; components sorted by smallest
+	// entity id, then size).
+	Cycles []GraphCycle `json:"cycles,omitempty"`
 
 	Truncated bool `json:"truncated,omitempty"`
+}
+
+// GraphCycle is one strongly connected component of the relation kinds
+// op=cycles walked: more than one entity, or a single entity with a
+// self-edge.
+type GraphCycle struct {
+	Entities []GraphEntity `json:"entities"`
 }
 
 // GraphContext is the bounded neighbourhood dossier op=context returns.
@@ -214,9 +259,14 @@ type GraphEntity struct {
 	File        string            `json:"file,omitempty"`
 	Line        int               `json:"line,omitempty"`
 	Attributes  map[string]string `json:"attributes,omitempty"`
-	// Hops is the distance from the impact target (set by op=impact only:
-	// 1 = directly affected, 2 = affected through one intermediary).
+	// Hops is the distance from the impact/affected seed (set by
+	// op=impact and op=affected: 1 = directly affected, 2 = affected
+	// through one intermediary; 0 = the seed itself, omitted).
 	Hops int `json:"hops,omitempty"`
+	// Reason carries the op's per-entity qualifier (op=dead-code sets
+	// "no-incoming-relations" — the caller sees why a row is on the
+	// list, not just that it is).
+	Reason string `json:"reason,omitempty"`
 }
 
 // GraphEdge is one edge, rendered with its endpoints' ids (the ids are
@@ -291,6 +341,18 @@ func (c *Core) GraphQuery(ctx context.Context, in GraphQueryInput) (*GraphQueryR
 		}
 		if budget < graphContextBudgetMin || budget > graphContextBudgetMax {
 			return nil, fmt.Errorf("budget must be %d..%d (got %d)", graphContextBudgetMin, graphContextBudgetMax, budget)
+		}
+	}
+	if op == GraphOpAffected {
+		if depth == 0 {
+			depth = graphAffectedDepthDefault
+		}
+		if depth < 1 || depth > graphAffectedDepthMax {
+			return nil, fmt.Errorf("depth must be 1..%d for op %s (got %d)", graphAffectedDepthMax, op, depth)
+		}
+		files := graphFileSet(in.Files)
+		if len(files) == 0 {
+			return nil, errors.New("affected needs files — the changed paths (e.g. git diff --name-only) in the files input; it walks reverse reachability from the entities located in them")
 		}
 	}
 	kinds := graphKindSet(in.Kinds)
@@ -445,6 +507,18 @@ func (c *Core) GraphQuery(ctx context.Context, in GraphQueryInput) (*GraphQueryR
 		}
 	case GraphOpContext:
 		if err := graphQueryContext(ctx, st, out, in.Target, depth, budget, kinds); err != nil {
+			return nil, err
+		}
+	case GraphOpDeadCode:
+		if err := graphQueryDeadCode(ctx, st, out, limit, kinds); err != nil {
+			return nil, err
+		}
+	case GraphOpCycles:
+		if err := graphQueryCycles(ctx, st, out, kinds); err != nil {
+			return nil, err
+		}
+	case GraphOpAffected:
+		if err := graphQueryAffected(ctx, st, out, in.Files, depth, limit, kinds, in.TestsOnly); err != nil {
 			return nil, err
 		}
 	}
@@ -1050,6 +1124,334 @@ func graphContextDropTail(gc *GraphContext) bool {
 // importer stamped on an entity (search damping reuses the semantics).
 func graphEntityGenerated(e GraphEntity) bool {
 	return strings.EqualFold(e.Attributes["generated"], "true")
+}
+
+// graphFileSet normalizes a changed-path list (trimmed, slashes
+// unified, leading ./ stripped) into a lookup set; empty entries drop.
+func graphFileSet(files []string) map[string]bool {
+	set := map[string]bool{}
+	for _, f := range files {
+		f = strings.TrimPrefix(strings.TrimSpace(filepath.ToSlash(f)), "./")
+		if f != "" {
+			set[f] = true
+		}
+	}
+	return set
+}
+
+// graphQueryDeadCode serves op=dead-code: entities that are the target
+// of NO relation, ordered (kind, name, id), each carrying the reason
+// "no-incoming-relations". Entry-point kinds (route, test, file, module)
+// are excluded by default because an unreferenced root is normal; a
+// caller Kinds filter REPLACES that policy (pass kind:module to see
+// unreferenced modules). limit caps rows; truncated marks the cut.
+func graphQueryDeadCode(ctx context.Context, st *store.ScopeStore, out *GraphQueryResult, limit int, kinds map[string]bool) error {
+	all, err := st.EntitiesWithoutIncoming(ctx)
+	if err != nil {
+		return err
+	}
+	rows := make([]GraphEntity, 0, len(all))
+	for _, e := range all {
+		if kinds != nil {
+			if !graphKindAllowed(kinds, e.Kind) {
+				continue
+			}
+		} else if graphEntryKind(e.Kind) {
+			continue
+		}
+		g := graphEntity(e)
+		g.Reason = "no-incoming-relations"
+		rows = append(rows, g)
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		if rows[i].Kind != rows[j].Kind {
+			return rows[i].Kind < rows[j].Kind
+		}
+		if rows[i].Name != rows[j].Name {
+			return rows[i].Name < rows[j].Name
+		}
+		return rows[i].ID < rows[j].ID
+	})
+	if len(rows) > limit {
+		rows = rows[:limit]
+		out.Truncated = true
+	}
+	out.Entities = rows
+	return nil
+}
+
+// graphEntryKind reports whether an entity kind is a dead-code entry
+// point (excluded from op=dead-code unless the caller's Kinds filter
+// asks for it).
+func graphEntryKind(kind string) bool {
+	for _, k := range graphDeadCodeEntryKinds {
+		if strings.EqualFold(k, kind) {
+			return true
+		}
+	}
+	return false
+}
+
+// graphQueryCycles serves op=cycles: strongly connected components over
+// the relation kinds walked. With no caller Kinds allowlist the
+// import/dependency family is derived from the snapshot's ACTUAL
+// relation census (never assumed); a census carrying none of the
+// candidates answers empty with a Note naming the kinds that do exist.
+// A component counts when it holds more than one entity or a self-edge;
+// cycles sort by (smallest entity id, size), entities inside a cycle by
+// id — the same graph always yields the same answer.
+func graphQueryCycles(ctx context.Context, st *store.ScopeStore, out *GraphQueryResult, kinds map[string]bool) error {
+	effective := kinds
+	if effective == nil {
+		counts, err := st.RelationKindCounts(ctx)
+		if err != nil {
+			return err
+		}
+		effective = map[string]bool{}
+		for _, k := range graphCycleKindCandidates {
+			if counts[k] > 0 {
+				effective[strings.ToLower(k)] = true
+			}
+		}
+		if len(effective) == 0 {
+			out.Note = fmt.Sprintf("this snapshot has no import/dependency relations (candidates: %s; relation kinds present: %s) — no cycles to report",
+				strings.Join(graphCycleKindCandidates, "/"), graphKindLabelFromCounts(counts))
+			return nil
+		}
+	}
+	rels, err := st.AllRelations(ctx)
+	if err != nil {
+		return err
+	}
+	adj := map[string][]string{}
+	selfLoop := map[string]bool{}
+	nodes := map[string]bool{}
+	for _, r := range rels {
+		if !graphKindAllowed(effective, r.Kind) {
+			continue
+		}
+		adj[r.FromID] = append(adj[r.FromID], r.ToID)
+		nodes[r.FromID] = true
+		nodes[r.ToID] = true
+		if r.FromID == r.ToID {
+			selfLoop[r.FromID] = true
+		}
+	}
+	for from := range adj {
+		sort.Strings(adj[from])
+	}
+	ids := make([]string, 0, len(nodes))
+	for id := range nodes {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+
+	var comps [][]string
+	for _, comp := range graphSCCs(adj, ids) {
+		if len(comp) > 1 || (len(comp) == 1 && selfLoop[comp[0]]) {
+			sort.Strings(comp)
+			comps = append(comps, comp)
+		}
+	}
+	sort.Slice(comps, func(i, j int) bool {
+		if comps[i][0] != comps[j][0] {
+			return comps[i][0] < comps[j][0]
+		}
+		if len(comps[i]) != len(comps[j]) {
+			return len(comps[i]) < len(comps[j])
+		}
+		for k := range comps[i] {
+			if comps[i][k] != comps[j][k] {
+				return comps[i][k] < comps[j][k]
+			}
+		}
+		return false
+	})
+	out.Cycles = make([]GraphCycle, 0, len(comps))
+	for _, comp := range comps {
+		ents, err := graphEntitiesByID(ctx, st, comp)
+		if err != nil {
+			return err
+		}
+		out.Cycles = append(out.Cycles, GraphCycle{Entities: ents})
+	}
+	return nil
+}
+
+// graphSCCs is Tarjan's strongly connected components over the
+// adjacency map (nodes supplied sorted; adjacency lists pre-sorted) —
+// the partition is unique regardless of traversal order, and callers
+// sort the components' members so the output is deterministic.
+func graphSCCs(adj map[string][]string, nodes []string) [][]string {
+	index := 0
+	indices := map[string]int{}
+	lowlink := map[string]int{}
+	onStack := map[string]bool{}
+	var stack []string
+	var comps [][]string
+	var strongconnect func(v string)
+	strongconnect = func(v string) {
+		indices[v] = index
+		lowlink[v] = index
+		index++
+		stack = append(stack, v)
+		onStack[v] = true
+		for _, w := range adj[v] {
+			if _, ok := indices[w]; !ok {
+				strongconnect(w)
+				if lowlink[w] < lowlink[v] {
+					lowlink[v] = lowlink[w]
+				}
+			} else if onStack[w] && indices[w] < lowlink[v] {
+				lowlink[v] = indices[w]
+			}
+		}
+		if lowlink[v] == indices[v] {
+			var comp []string
+			for {
+				w := stack[len(stack)-1]
+				stack = stack[:len(stack)-1]
+				onStack[w] = false
+				comp = append(comp, w)
+				if w == v {
+					break
+				}
+			}
+			comps = append(comps, comp)
+		}
+	}
+	for _, n := range nodes {
+		if _, ok := indices[n]; !ok {
+			strongconnect(n)
+		}
+	}
+	return comps
+}
+
+// graphQueryAffected serves op=affected: the entities a changed-file
+// set touches. Seeds are entities whose `file` attribute is one of the
+// given paths (Hops 0); the walk expands by REVERSE reachability (who
+// points at what changed) up to depth (default 1, max 5), kinds
+// filterable, capped by limit with truncated. Edges are the BFS
+// discovery edges. TestsOnly narrows the result to test entities
+// (kind `test` when present, else the path fallback `_test.` / a
+// `test|tests` path component). Unknown paths are an empty answer, not
+// an error.
+func graphQueryAffected(ctx context.Context, st *store.ScopeStore, out *GraphQueryResult, files []string, depth, limit int, kinds map[string]bool, testsOnly bool) error {
+	want := graphFileSet(files)
+	withFile, err := st.EntitiesWithAttribute(ctx, "file")
+	if err != nil {
+		return err
+	}
+	var seedIDs []string
+	for _, e := range withFile {
+		if want[strings.TrimPrefix(e.Attributes["file"], "./")] {
+			seedIDs = append(seedIDs, e.ID)
+		}
+	}
+	sort.Strings(seedIDs)
+
+	type node struct {
+		id   string
+		hops int
+	}
+	hops := map[string]int{}
+	ids := make([]string, 0, limit)
+	var queue []node
+	var edges []GraphEdge
+	truncated := false
+	for _, id := range seedIDs {
+		if len(ids) >= limit {
+			truncated = true
+			break
+		}
+		hops[id] = 0
+		ids = append(ids, id)
+		queue = append(queue, node{id: id})
+	}
+	for len(queue) > 0 && !truncated {
+		cur := queue[0]
+		queue = queue[1:]
+		if cur.hops >= depth {
+			continue
+		}
+		rels, err := st.RelationsTo(ctx, cur.id)
+		if err != nil {
+			return err
+		}
+		rels = graphFilterRels(rels, kinds)
+		sort.SliceStable(rels, func(i, j int) bool {
+			if rels[i].FromID != rels[j].FromID {
+				return rels[i].FromID < rels[j].FromID
+			}
+			return rels[i].Kind < rels[j].Kind
+		})
+		for _, r := range rels {
+			if _, seen := hops[r.FromID]; seen {
+				continue
+			}
+			if len(ids) >= limit {
+				truncated = true
+				break
+			}
+			hops[r.FromID] = cur.hops + 1
+			ids = append(ids, r.FromID)
+			edges = append(edges, GraphEdge{From: r.FromID, To: r.ToID, Kind: r.Kind, Attributes: r.Attributes})
+			if cur.hops+1 < depth {
+				queue = append(queue, node{id: r.FromID, hops: cur.hops + 1})
+			}
+		}
+	}
+
+	ents, err := graphEntitiesByID(ctx, st, ids)
+	if err != nil {
+		return err
+	}
+	for i := range ents {
+		ents[i].Hops = hops[ents[i].ID]
+	}
+	if testsOnly {
+		kept := make([]GraphEntity, 0, len(ents))
+		for _, e := range ents {
+			if graphIsTestEntity(e) {
+				kept = append(kept, e)
+			}
+		}
+		ents = kept
+	}
+	sort.SliceStable(ents, func(i, j int) bool {
+		if ents[i].Hops != ents[j].Hops {
+			return ents[i].Hops < ents[j].Hops
+		}
+		return ents[i].ID < ents[j].ID
+	})
+	out.Entities = ents
+	out.Edges = graphSortEdges(edges)
+	out.Truncated = truncated
+	return nil
+}
+
+// graphIsTestEntity classifies a test entity deterministically: the
+// enola census kind `test` when present, falling back to the path shape
+// — the file base name carrying `_test.` or a `test`/`tests` path
+// component.
+func graphIsTestEntity(e GraphEntity) bool {
+	if strings.EqualFold(e.Kind, "test") {
+		return true
+	}
+	file := filepath.ToSlash(e.File)
+	if file == "" {
+		return false
+	}
+	if strings.Contains(path.Base(file), "_test.") {
+		return true
+	}
+	for _, comp := range strings.Split(path.Dir(file), "/") {
+		if strings.EqualFold(comp, "test") || strings.EqualFold(comp, "tests") {
+			return true
+		}
+	}
+	return false
 }
 
 // graphKindLabelFromCounts names the relation kinds a snapshot actually

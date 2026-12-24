@@ -460,6 +460,48 @@ func (s *ScopeStore) Entities(ctx context.Context, limit int) ([]model.Entity, e
 	return out, nil
 }
 
+// AllEntities lists the whole scope's entities, ordered by id — the
+// scope-wide reads (analytics: op=dead-code; lifecycle: op=diff) that
+// need the complete set rather than a page. Not subject to the
+// page-list cap (same class as EntitiesWithAttribute).
+func (s *ScopeStore) AllEntities(ctx context.Context) ([]model.Entity, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, kind, name, description, attributes_json, created_at, updated_at
+		 FROM entities ORDER BY id`)
+	if err != nil {
+		return nil, fmt.Errorf("knowledge/store: all entities: %w", err)
+	}
+	out, err := collectEntities(rows, map[string]bool{})
+	_ = rows.Close()
+	if err != nil {
+		return nil, fmt.Errorf("knowledge/store: all entities: %w", err)
+	}
+	return out, nil
+}
+
+// EntitiesWithoutIncoming lists the entities that are the target of NO
+// relation, ordered by (kind, name, id) — op=dead-code's candidate set.
+// Which kinds are entry points (route/test/file/module) is the ops
+// layer's policy, not the store's; parked edges live in
+// pending_relations (their target is outside the scope, so they never
+// make a local entity "referenced").
+func (s *ScopeStore) EntitiesWithoutIncoming(ctx context.Context) ([]model.Entity, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT e.id, e.kind, e.name, e.description, e.attributes_json, e.created_at, e.updated_at
+		 FROM entities e
+		 WHERE NOT EXISTS (SELECT 1 FROM relations r WHERE r.to_id = e.id)
+		 ORDER BY e.kind, e.name, e.id`)
+	if err != nil {
+		return nil, fmt.Errorf("knowledge/store: entities without incoming relations: %w", err)
+	}
+	out, err := collectEntities(rows, map[string]bool{})
+	_ = rows.Close()
+	if err != nil {
+		return nil, fmt.Errorf("knowledge/store: entities without incoming relations: %w", err)
+	}
+	return out, nil
+}
+
 // UpsertRelation inserts or refreshes a directed edge.
 func (s *ScopeStore) UpsertRelation(ctx context.Context, w model.RelationWrite) error {
 	tx, err := s.beginWrite(ctx, fmt.Sprintf("upsert relation %s->%s %s", w.FromID, w.ToID, w.Kind))
@@ -1484,6 +1526,50 @@ func (s *ScopeStore) RelationsByKind(ctx context.Context, kind string, limit int
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("knowledge/store: relations by kind %s: %w", kind, err)
+	}
+	return out, nil
+}
+
+// AllRelations lists every edge of the scope ordered by (from, to,
+// kind) — the scope-wide reads (analytics: op=cycles; lifecycle:
+// op=diff) that walk the whole edge set rather than one kind's page.
+func (s *ScopeStore) AllRelations(ctx context.Context) ([]model.Relation, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT from_id, to_id, kind, description, attributes_json, provenance_json
+		 FROM relations ORDER BY from_id, to_id, kind`)
+	if err != nil {
+		return nil, fmt.Errorf("knowledge/store: all relations: %w", err)
+	}
+	out, err := scanRelations(rows, "all relations")
+	_ = rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// scanRelations decodes a relations SELECT in the canonical column
+// order (from_id, to_id, kind, description, attributes_json,
+// provenance_json) — one scanner for every relation listing.
+func scanRelations(rows *sql.Rows, op string) ([]model.Relation, error) {
+	var out []model.Relation
+	for rows.Next() {
+		var r model.Relation
+		var attrs, prov string
+		if err := rows.Scan(&r.FromID, &r.ToID, &r.Kind, &r.Description, &attrs, &prov); err != nil {
+			return nil, fmt.Errorf("knowledge/store: %s: %w", op, err)
+		}
+		var err error
+		if r.Attributes, err = unmarshalAttributes(attrs); err != nil {
+			return nil, fmt.Errorf("knowledge/store: %s: %w", op, err)
+		}
+		if err := json.Unmarshal([]byte(prov), &r.Provenance); err != nil {
+			return nil, fmt.Errorf("knowledge/store: %s provenance: %w", op, err)
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("knowledge/store: %s: %w", op, err)
 	}
 	return out, nil
 }
