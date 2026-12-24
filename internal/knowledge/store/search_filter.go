@@ -49,6 +49,13 @@ func ParseSearchQuery(q string) (SearchFilter, error) {
 	var text []string
 	keys := strings.Join(SearchFilterKeys, ", ")
 	for _, tok := range strings.Fields(q) {
+		// A quoted token is literal free text (quotes stripped): it
+		// never parses as a filter key, so quoted terms containing ':'
+		// search literally instead of tripping the unknown-key refusal.
+		if len(tok) >= 2 && tok[0] == '"' && tok[len(tok)-1] == '"' {
+			text = append(text, tok[1:len(tok)-1])
+			continue
+		}
 		key, val, ok := strings.Cut(tok, ":")
 		if !ok {
 			text = append(text, tok)
@@ -58,7 +65,7 @@ func ParseSearchQuery(q string) (SearchFilter, error) {
 		switch lk {
 		case "kind", "path", "language", "generated":
 		default:
-			return SearchFilter{}, fmt.Errorf("unknown search filter %q — supported keys: %s (quote terms containing ':' or drop the colon)", key, keys)
+			return SearchFilter{}, fmt.Errorf("unknown search filter %q — supported keys: %s (quote terms containing ':' as \"...\" or drop the colon)", key, keys)
 		}
 		if val == "" {
 			return SearchFilter{}, fmt.Errorf("search filter %s: needs a value — supported keys: %s", lk, keys)
@@ -70,6 +77,14 @@ func ParseSearchQuery(q string) (SearchFilter, error) {
 			}
 			f.Kind = val
 		case "path":
+			// A malformed glob must refuse, never silently match 0
+			// rows: SearchPathMatch discards path.ErrBadPattern, so the
+			// parser validates the pattern once, up front.
+			if strings.ContainsAny(val, `*?[`) {
+				if _, err := path.Match(val, ""); err != nil {
+					return SearchFilter{}, fmt.Errorf("search filter path: invalid glob %q: %v", val, err)
+				}
+			}
 			if f.Path != "" && f.Path != val {
 				return SearchFilter{}, fmt.Errorf("conflicting path: filters %q and %q", f.Path, val)
 			}
@@ -174,14 +189,69 @@ func cleanSearchPath(p string) string {
 	return p
 }
 
-// SearchEntities is the unfiltered lexical search (no DSL): FTS5 ranks
-// exact tokens, a LIKE sweep merges in substring/camelCase hits (the
-// rig contract, ADR-0009 as amended — "envelope" must find
-// "NodeResultEnvelope"). Callers that accept user-typed query grammar
+// SearchEntities is the unfiltered lexical search (no DSL) used by
+// exact-name resolution and the pre-DSL callers: FTS5 ranks exact
+// tokens, a LIKE sweep merges in substring/camelCase hits (the rig
+// contract, ADR-0009 as amended — "envelope" must find
+// "NodeResultEnvelope"). It is deliberately UN-DAMPED: a generated
+// entity named exactly like the target must stay reachable for
+// graphResolveEntity (damping is a DSL-result ranking choice, not an
+// exact-lookup filter). Callers that accept user-typed query grammar
 // (the graph search op, the UI search box) parse it with
 // ParseSearchQuery and call SearchEntitiesFiltered.
 func (s *ScopeStore) SearchEntities(ctx context.Context, query string, limit int) ([]model.Entity, error) {
-	return s.SearchEntitiesFiltered(ctx, SearchFilter{Text: query}, limit)
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	seen := map[string]bool{}
+	var out []model.Entity
+
+	if matchable(query) {
+		rows, err := s.db.QueryContext(ctx,
+			`SELECT e.id, e.kind, e.name, e.description, e.attributes_json, e.created_at, e.updated_at
+			 FROM entities e JOIN entities_fts f ON f.entity_id = e.id
+			 WHERE entities_fts MATCH ? ORDER BY rank LIMIT ?`, query, limit)
+		if err != nil {
+			return nil, fmt.Errorf("knowledge/store: search entities: %w", err)
+		}
+		got, err := collectEntities(rows, seen)
+		_ = rows.Close()
+		if err != nil {
+			return nil, fmt.Errorf("knowledge/store: search entities: %w", err)
+		}
+		out = append(out, got...)
+	}
+	// The LIKE sweep: every token as a substring, case-insensitive.
+	// LIKE has no default escape character — '%' and '_' are wildcards —
+	// so tokens are escaped and ESCAPE '\' declared; otherwise a query
+	// token like "well_known" over-matches ("wellXknown thing").
+	for _, tok := range strings.Fields(query) {
+		pat := "%" + escapeLike(tok) + "%"
+		rows, err := s.db.QueryContext(ctx,
+			`SELECT id, kind, name, description, attributes_json, created_at, updated_at
+			 FROM entities WHERE name LIKE ? ESCAPE '\' OR description LIKE ? ESCAPE '\' ORDER BY name LIMIT ?`,
+			pat, pat, limit)
+		if err != nil {
+			return nil, fmt.Errorf("knowledge/store: search entities (sweep): %w", err)
+		}
+		got, err := collectEntities(rows, seen)
+		_ = rows.Close()
+		if err != nil {
+			return nil, fmt.Errorf("knowledge/store: search entities (sweep): %w", err)
+		}
+		out = append(out, got...)
+		if len(out) >= limit {
+			break
+		}
+	}
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
 }
 
 // SearchEntitiesFiltered is the lexical search behind the shared DSL.

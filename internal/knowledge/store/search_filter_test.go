@@ -6,6 +6,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -50,9 +51,22 @@ func TestParseSearchQuery(t *testing.T) {
 		{"language:go language:python", "conflicting language"},
 		{"generated:true generated:false", "conflicting generated"},
 		{"orders knd:route", "supported keys: kind, path, language, generated"},
+		{"path:[", "invalid glob"},
+		{"path:server/[", "invalid glob"},
 	} {
 		if _, err := ParseSearchQuery(tc.q); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("ParseSearchQuery(%q): want refusal containing %q, got %v", tc.q, tc.want, err)
+		}
+	}
+	// Quoted tokens are literal text: quotes stripped, never a filter key.
+	for _, tc := range []struct{ q, want string }{
+		{`"orders"`, "orders"},
+		{`"http://x"`, "http://x"},
+		{`kind:symbol "orders"`, "orders"},
+	} {
+		f, err := ParseSearchQuery(tc.q)
+		if err != nil || f.Text != tc.want {
+			t.Errorf("ParseSearchQuery(%q) = %+v err=%v, want Text %q", tc.q, f, err, tc.want)
 		}
 	}
 	// Applied() with no filters is nil (not an empty map).
@@ -249,9 +263,55 @@ func TestSearchEntitiesFilteredFilters(t *testing.T) {
 	if rows, err := s.SearchEntitiesFiltered(ctx, SearchFilter{}, 20); err != nil || len(rows) != 0 {
 		t.Fatalf("empty filter = %v err=%v, want empty", rows, err)
 	}
+	// Quoted literal terms search the same rows as unquoted terms.
+	if ids := searchIDs(t, s, `"orders"`, 20); len(ids) != 7 {
+		t.Fatalf(`quoted "orders" = %v, want all seven orders rows`, ids)
+	}
 	// SearchEntities stays the raw-text entry point (no DSL parsing).
 	rows, err := s.SearchEntities(ctx, "orders", 20)
 	if err != nil || len(rows) < 6 {
 		t.Fatalf("SearchEntities(orders) = %d rows err=%v", len(rows), err)
+	}
+}
+
+// TestSearchEntitiesUndampedExactName pins the exact-name lookup path:
+// graphResolveEntity searches via SearchEntities and picks the first
+// Name==target row, so generated entities must not be damped out of
+// that small result window.
+func TestSearchEntitiesUndampedExactName(t *testing.T) {
+	s := openTestScope(t)
+	ctx := context.Background()
+	upsert := func(id, name string, gen bool) {
+		t.Helper()
+		attrs := map[string]string{"file": "internal/pb/envelope.pb.go"}
+		if gen {
+			attrs["generated"] = "true"
+		}
+		if err := s.UpsertEntity(ctx, model.EntityWrite{
+			ID: id, Kind: "symbol", Name: name, Attributes: attrs, Provenance: testProv,
+		}); err != nil {
+			t.Fatalf("upsert %s: %v", id, err)
+		}
+	}
+	upsert("gen-envelope", "NodeResultEnvelope", true)
+	for i := 0; i < 12; i++ {
+		upsert(fmt.Sprintf("non-gen-%02d", i), fmt.Sprintf("NodeResultEnvelope%02d", i), false)
+	}
+	rows, err := s.SearchEntities(ctx, "NodeResultEnvelope", 10)
+	if err != nil {
+		t.Fatalf("SearchEntities: %v", err)
+	}
+	found := false
+	for _, r := range rows {
+		if r.ID == "gen-envelope" && r.Name == "NodeResultEnvelope" {
+			found = true
+		}
+	}
+	if !found {
+		ids := make([]string, 0, len(rows))
+		for _, r := range rows {
+			ids = append(ids, r.ID)
+		}
+		t.Fatalf("generated exact-name entity truncated out of SearchEntities(10): got %v", ids)
 	}
 }
