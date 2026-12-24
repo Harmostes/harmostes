@@ -231,6 +231,9 @@ func verbGraphQuery(ctx context.Context, core *ops.Core, g globals, positional [
 		Target:  g.graphTarget,
 		Limit:   g.graphLimit,
 		Reverse: g.graphReverse,
+		Depth:   g.graphDepth,
+		To:      g.graphTo,
+		Kinds:   splitCSV(g.graphKinds),
 	}
 	if len(positional) > 0 {
 		in.Repo = positional[0]
@@ -296,12 +299,30 @@ func printGraphQueryTable(stdout io.Writer, r *ops.GraphQueryResult) {
 			sayf(stdout, "  %s", e.Description)
 		}
 	}
+	for _, st := range r.Steps {
+		sayf(stdout, "  %s --%s--> %s", shortID(st.From), st.Kind, shortID(st.To))
+	}
 	for _, ed := range r.Edges {
 		sayf(stdout, "  %s --%s--> %s", shortID(ed.From), ed.Kind, shortID(ed.To))
+	}
+	if r.Note != "" {
+		sayf(stdout, "note: %s", r.Note)
 	}
 	if r.Truncated {
 		sayf(stdout, "… output capped (raise --limit, max 200)")
 	}
+}
+
+// splitCSV splits a comma-separated flag value, dropping empties (an
+// unset flag is the empty list, not [""]).
+func splitCSV(s string) []string {
+	var out []string
+	for _, part := range strings.Split(s, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
 }
 
 // shortID renders a content-hash id for humans: head + enough tail to
