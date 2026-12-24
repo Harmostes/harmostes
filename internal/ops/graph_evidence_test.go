@@ -7,6 +7,7 @@ package ops
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"testing"
 	"time"
@@ -130,4 +131,113 @@ func TestGraphQueryUnresolved(t *testing.T) {
 	// Unknown target uses the shared resolution refusal.
 	_, err = core.GraphQuery(ctx, GraphQueryInput{Repo: repo, SHA: sha, Op: GraphOpUnresolved, Target: "no-such-thing"})
 	wantErr(t, nil, err, "op=search finds ids")
+}
+
+// TestGraphQueryUnresolvedResolvesNeighbourEntities exercises the
+// transient state where both endpoints exist in the scope but the edge
+// is still parked (PromotePendingRelations has not run): the unresolved
+// op must resolve the peer entity in BOTH directions.
+func TestGraphQueryUnresolvedResolvesNeighbourEntities(t *testing.T) {
+	const (
+		repo = "acme/pending-neighbours"
+		sha  = "abc1234def1"
+		aID  = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		bID  = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	)
+	dir := t.TempDir()
+	ctx := context.Background()
+	st, err := store.Open(ctx, dir, codegraph.ScopeFor(repo, sha))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prov := model.Provenance{Attempt: "att-neighbour", Node: "snapshot", InputSHA: "facts", At: time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)}
+	for id, name := range map[string]string{aID: "alpha", bID: "beta"} {
+		if err := st.UpsertEntity(ctx, model.EntityWrite{
+			ID: id, Kind: "symbol", Name: name,
+			Attributes: map[string]string{"ingested_repo": repo, "file": "src/" + name + ".go"},
+			Provenance: prov,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.AddPendingRelations(ctx, []model.RelationWrite{{
+		FromID: aID, ToID: bID, Kind: "calls",
+		Attributes: map[string]string{"confidence": "high"},
+		Provenance: prov,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	core := NewWithClientAndKnowledge(nil, "test", nil, dir)
+
+	check := func(target, wantPeer string) {
+		t.Helper()
+		res, err := core.GraphQuery(ctx, GraphQueryInput{Repo: repo, SHA: sha, Op: GraphOpUnresolved, Target: target})
+		if err != nil {
+			t.Fatalf("unresolved %s: %v", target, err)
+		}
+		if len(res.Edges) != 1 {
+			t.Fatalf("unresolved %s edges = %+v, want the parked edge", target, res.Edges)
+		}
+		if len(res.Entities) != 1 || res.Entities[0].ID != wantPeer {
+			t.Fatalf("unresolved %s neighbour entities = %+v, want [%s]", target, res.Entities, wantPeer)
+		}
+	}
+	check(aID, bID) // parked FROM the target → resolves the TO endpoint
+	check(bID, aID) // target is the parked TO endpoint → resolves the FROM endpoint
+}
+
+// TestGraphQueryOverviewToleratesV1ScopeFile pins the pre-#1135 read
+// path: OpenReadOnly never migrates a v1 scope file, so overview (and
+// the UI census that shares PendingRelationCount) must report zero
+// parked edges instead of failing on the missing table.
+func TestGraphQueryOverviewToleratesV1ScopeFile(t *testing.T) {
+	const (
+		repo = "acme/v1scope"
+		sha  = "abc1234def2"
+	)
+	dir := t.TempDir()
+	ctx := context.Background()
+	scope := codegraph.ScopeFor(repo, sha)
+	st, err := store.Open(ctx, dir, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prov := model.Provenance{Attempt: "att-v1", Node: "snapshot", InputSHA: "facts", At: time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)}
+	if err := st.UpsertEntity(ctx, model.EntityWrite{
+		ID: "v1-entity", Kind: "symbol", Name: "oldThing",
+		Attributes: map[string]string{"ingested_repo": repo, "file": "src/old.go"},
+		Provenance: prov,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", "file:"+dir+"/"+scope+".db")
+	if err != nil {
+		t.Fatalf("open raw sqlite: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `DROP TABLE pending_relations`); err != nil {
+		t.Fatalf("drop pending_relations: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `PRAGMA user_version = 1`); err != nil {
+		t.Fatalf("mark v1: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	core := NewWithClientAndKnowledge(nil, "test", nil, dir)
+	res, err := core.GraphQuery(ctx, GraphQueryInput{Repo: repo, SHA: sha, Op: GraphOpOverview})
+	if err != nil {
+		t.Fatalf("overview over v1 scope: %v", err)
+	}
+	if res.PendingRelationCount != 0 {
+		t.Fatalf("v1 scope pendingRelationCount = %d, want 0", res.PendingRelationCount)
+	}
+	if res.KindCounts["symbol"] != 1 {
+		t.Fatalf("v1 scope kind counts = %v, want symbol=1", res.KindCounts)
+	}
 }

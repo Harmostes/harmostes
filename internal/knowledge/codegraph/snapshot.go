@@ -74,18 +74,27 @@ func (r *Relation) UnmarshalJSON(b []byte) error {
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return err
 	}
-	if v, ok := raw["kind"].(string); ok {
-		r.Kind = v
+	// Documented fields are strict: a present-but-wrong-typed value is
+	// a malformed edge, never a silently empty string that later looks
+	// like the old-wire-format gap (the loader refuses malformed input).
+	for key, dst := range map[string]*string{"kind": &r.Kind, "target": &r.Target, "target_id": &r.TargetID} {
+		v, ok := raw[key]
+		if !ok {
+			continue
+		}
+		if v == nil {
+			// Keep the wire contract's prior tolerance of an explicit
+			// null (plain encoding/json left the string zero).
+			delete(raw, key)
+			continue
+		}
+		sv, ok := v.(string)
+		if !ok {
+			return fmt.Errorf("codegraph: relation field %q: want string, got %T", key, v)
+		}
+		*dst = sv
+		delete(raw, key)
 	}
-	if v, ok := raw["target"].(string); ok {
-		r.Target = v
-	}
-	if v, ok := raw["target_id"].(string); ok {
-		r.TargetID = v
-	}
-	delete(raw, "kind")
-	delete(raw, "target")
-	delete(raw, "target_id")
 	if len(raw) > 0 {
 		r.Props = raw
 	}

@@ -902,33 +902,6 @@ func graphEdges(rels []model.Relation) []GraphEdge {
 	return out
 }
 
-// graphEntitiesByID resolves edge endpoints into rows for an answer:
-// sorted by id, deduplicated, missing endpoints skipped (a pending edge's
-// target is outside the scope by definition; the store's FK makes any
-// other miss unreachable, and tolerating it beats failing a whole answer
-// over one dangling id).
-func graphEntitiesByID(ctx context.Context, st *store.ScopeStore, ids []string) ([]GraphEntity, error) {
-	sorted := append([]string(nil), ids...)
-	sort.Strings(sorted)
-	out := make([]GraphEntity, 0, len(sorted))
-	var prev string
-	for _, id := range sorted {
-		if id == "" || id == prev {
-			continue
-		}
-		prev = id
-		e, err := st.Entity(ctx, id)
-		if err != nil {
-			if errors.Is(err, store.ErrNotFound) {
-				continue
-			}
-			return nil, err
-		}
-		out = append(out, graphEntity(e))
-	}
-	return out, nil
-}
-
 // atoiSafe parses a non-negative integer attribute; garbage is absence
 // (the importer flattens whatever enola emitted — line is best-effort).
 func atoiSafe(s string) (int, bool) {

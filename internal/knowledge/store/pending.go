@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/Harmostes/harmostes/internal/knowledge/model"
 )
@@ -129,12 +130,23 @@ func (s *ScopeStore) PromotePendingRelations(ctx context.Context) (int, error) {
 	return len(todo), nil
 }
 
+// isNoPendingTable reports whether err is SQLite's "table absent" error
+// for pending_relations: v1 scope files predate the table and
+// OpenReadOnly never migrates them, so the read surface treats the
+// missing table as zero parked edges instead of failing every read.
+func isNoPendingTable(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "no such table: pending_relations")
+}
+
 // PendingRelations returns every parked edge, ordered deterministically.
 func (s *ScopeStore) PendingRelations(ctx context.Context) ([]model.Relation, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT from_id, to_id, kind, attributes_json, provenance_json
 		 FROM pending_relations ORDER BY from_id, to_id, kind`)
 	if err != nil {
+		if isNoPendingTable(err) {
+			return nil, nil
+		}
 		return nil, fmt.Errorf("knowledge/store: pending relations: %w", err)
 	}
 	return scanPendingRelations(rows)
@@ -149,6 +161,9 @@ func (s *ScopeStore) PendingRelationsFor(ctx context.Context, entityID string) (
 		 FROM pending_relations WHERE from_id = ? OR to_id = ?
 		 ORDER BY kind, from_id, to_id`, entityID, entityID)
 	if err != nil {
+		if isNoPendingTable(err) {
+			return nil, nil
+		}
 		return nil, fmt.Errorf("knowledge/store: pending relations for %s: %w", entityID, err)
 	}
 	return scanPendingRelations(rows)
@@ -159,6 +174,9 @@ func (s *ScopeStore) PendingRelationsFor(ctx context.Context, entityID string) (
 func (s *ScopeStore) PendingRelationCount(ctx context.Context) (int, error) {
 	var n int
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM pending_relations`).Scan(&n); err != nil {
+		if isNoPendingTable(err) {
+			return 0, nil
+		}
 		return 0, fmt.Errorf("knowledge/store: pending relation count: %w", err)
 	}
 	return n, nil

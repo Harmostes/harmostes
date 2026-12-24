@@ -69,6 +69,9 @@ func TestPendingRelationsParkAndPromote(t *testing.T) {
 	if rels[0].ToID != "peer-b" || rels[0].Kind != "matched-route" || rels[0].Attributes["confidence"] != "high" {
 		t.Fatalf("promoted relation = %+v, want the parked edge verbatim", rels[0])
 	}
+	if rels[0].Provenance != testProv {
+		t.Fatalf("promoted provenance = %+v, want the parked provenance %+v (evidence-chain invariant)", rels[0].Provenance, testProv)
+	}
 	if n, err := s.PendingRelationCount(ctx); err != nil || n != 0 {
 		t.Fatalf("pending after promotion = %d err=%v, want 0", n, err)
 	}
@@ -112,5 +115,43 @@ func TestPendingRelationsRequireProvenance(t *testing.T) {
 	}
 	if err := s.AddPendingRelations(ctx, []model.RelationWrite{{FromID: "", ToID: "b", Kind: "calls", Provenance: testProv}}); err == nil {
 		t.Fatal("parking without fromID must refuse")
+	}
+}
+
+// TestReadSurfaceToleratesV1ScopeFile pins the pre-#1135 shape: a v1
+// scope file has no pending_relations table and OpenReadOnly never
+// migrates it. Every pending read must answer zero/empty, not fail.
+func TestReadSurfaceToleratesV1ScopeFile(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+	const scope = "codegraph-acme-v1-abc1234def0"
+	w, err := Open(ctx, dir, scope)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	mustUpsertEntity(t, w, "v1-entity", "symbol", "oldThing", "", testProv)
+	if _, err := w.db.ExecContext(ctx, `DROP TABLE pending_relations`); err != nil {
+		t.Fatalf("drop pending_relations: %v", err)
+	}
+	if _, err := w.db.ExecContext(ctx, `PRAGMA user_version = 1`); err != nil {
+		t.Fatalf("mark v1: %v", err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatalf("close writer: %v", err)
+	}
+
+	ro, err := OpenReadOnly(ctx, dir, scope)
+	if err != nil {
+		t.Fatalf("OpenReadOnly v1 scope: %v", err)
+	}
+	defer func() { _ = ro.Close() }()
+	if n, err := ro.PendingRelationCount(ctx); err != nil || n != 0 {
+		t.Fatalf("v1 pending count = %d err=%v, want 0, nil", n, err)
+	}
+	if rows, err := ro.PendingRelations(ctx); err != nil || len(rows) != 0 {
+		t.Fatalf("v1 pending relations = %v err=%v, want empty, nil", rows, err)
+	}
+	if rows, err := ro.PendingRelationsFor(ctx, "v1-entity"); err != nil || len(rows) != 0 {
+		t.Fatalf("v1 pending relations for = %v err=%v, want empty, nil", rows, err)
 	}
 }
