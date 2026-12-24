@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.34](https://github.com/Harmostes/harmostes/compare/v1.12.33...v1.12.34) (2026-12-24)
+
+
+### Features
+
+* **codegraph:** expose edge evidence + park unresolved edges instead of dropping ([#1146](https://github.com/Harmostes/harmostes/issues/1146)) ([0afda3d](https://github.com/Harmostes/harmostes/commit/0afda3da3aa97b2d6558db4fecf6b85a81dc8495))
+
 ## [1.12.33](https://github.com/Harmostes/harmostes/compare/v1.12.32...v1.12.33) (2026-12-24)
 
 
