@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.12.39](https://github.com/Harmostes/harmostes/compare/v1.12.38...v1.12.39) (2026-12-24)
+
+
+### Features
+
+* **codegraph:** codegraph-validate gate node — cycles over the imported scope, RED findings, no evidence refs ([#1134](https://github.com/Harmostes/harmostes/issues/1134) follow-up) ([#1154](https://github.com/Harmostes/harmostes/issues/1154)) ([a2e9e6b](https://github.com/Harmostes/harmostes/commit/a2e9e6bcf421661870594be64191ff35cb492bc3))
+* **codegraph:** graph_status, actionable refusals, MCP Instructions ([#1139](https://github.com/Harmostes/harmostes/issues/1139)) ([#1152](https://github.com/Harmostes/harmostes/issues/1152)) ([ab03ebf](https://github.com/Harmostes/harmostes/commit/ab03ebf8c6801ca86570aedf2d989213f23b56f6))
+* **ui:** code-graph path view + staleness chip ([#1138](https://github.com/Harmostes/harmostes/issues/1138)) ([#1153](https://github.com/Harmostes/harmostes/issues/1153)) ([06666ca](https://github.com/Harmostes/harmostes/commit/06666cad4aa40c9385adb3cdcab3ea1d56b87f9a))
+
 ## [1.12.38](https://github.com/Harmostes/harmostes/compare/v1.12.37...v1.12.38) (2026-12-24)
 
 
