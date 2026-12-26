@@ -7,6 +7,7 @@ package store
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/Harmostes/harmostes/internal/knowledge/model"
 )
@@ -78,6 +79,78 @@ func TestPendingRelationsParkAndPromote(t *testing.T) {
 	// Promotion does not log twice / is a no-op on the second call.
 	if n, err := s.PromotePendingRelations(ctx); err != nil || n != 0 {
 		t.Fatalf("second promote = %d err=%v, want 0", n, err)
+	}
+}
+
+// #1156 (review carry): PromotePendingRelations must select the candidate
+// edges INSIDE its BEGIN IMMEDIATE write transaction. A read-outside-tx
+// select can see endpoints that a concurrent writer deletes before the
+// promotion transaction starts — the stale todo then inserts a relation
+// whose target is gone (FK failure). With the select inside the tx, the
+// promotion either sees the current snapshot or waits for the writer.
+func TestPromotePendingRelationsSelectionInsideWriteTx(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+	s0, err := Open(ctx, dir, "wiki-harmostes")
+	if err != nil {
+		t.Fatalf("open s0: %v", err)
+	}
+	defer func() { _ = s0.Close() }()
+	s1, err := Open(ctx, dir, "wiki-harmostes")
+	if err != nil {
+		t.Fatalf("open s1: %v", err)
+	}
+	defer func() { _ = s1.Close() }()
+	mustUpsertEntity(t, s0, "local-a", "symbol", "localA", "", testProv)
+	mustUpsertEntity(t, s0, "peer-b", "route", "/api/orders", "", testProv)
+	if err := s0.AddPendingRelations(ctx, []model.RelationWrite{{
+		FromID: "local-a", ToID: "peer-b", Kind: "matched-route", Provenance: testProv,
+	}}); err != nil {
+		t.Fatalf("park: %v", err)
+	}
+
+	// Hold an uncommitted delete of the target (and its parked row) on s0.
+	// A promoter selecting outside its tx reads the pre-delete snapshot, then
+	// waits for s0's lock and applies a stale todo after the commit.
+	tx, err := s0.beginWrite(ctx, "erase target")
+	if err != nil {
+		t.Fatalf("begin erase tx: %v", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM pending_relations WHERE from_id = 'local-a' AND to_id = 'peer-b'`); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("erase parked row: %v", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM entities WHERE id = 'peer-b'`); err != nil {
+		_ = tx.Rollback()
+		t.Fatalf("erase target entity: %v", err)
+	}
+
+	type result struct {
+		n   int
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		n, err := s1.PromotePendingRelations(ctx)
+		done <- result{n, err}
+	}()
+	time.Sleep(300 * time.Millisecond) // let the promoter reach the write lock
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit erase tx: %v", err)
+	}
+	select {
+	case res := <-done:
+		if res.err != nil {
+			t.Fatalf("promotion raced the target deletion: %v", res.err)
+		}
+		if res.n != 0 {
+			t.Fatalf("promoted = %d after concurrent target deletion, want 0", res.n)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("promotion did not finish after the erase transaction committed")
+	}
+	if rels, err := s1.RelationsFrom(ctx, "local-a"); err != nil || len(rels) != 0 {
+		t.Fatalf("relations from local-a = %v err=%v, want none", rels, err)
 	}
 }
 

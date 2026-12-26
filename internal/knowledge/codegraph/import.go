@@ -70,7 +70,11 @@ type Stats struct {
 	// import number.
 	SkippedOutOfSnapshot int
 	// Promoted counts parked edges that became real relations during this
-	// import (their target arrived with it).
+	// import (their target arrived with it). Always 0 for the current
+	// per-SHA codegraph scope — a re-import is the same snapshot, so its
+	// present set is identical (#1156); the forward seam fires only once a
+	// writer lands a second snapshot into one scope. Do not read 0 as
+	// "nothing was promotable".
 	Promoted    int
 	ParseErrors int
 }
