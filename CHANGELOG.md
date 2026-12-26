@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.41](https://github.com/Harmostes/harmostes/compare/v1.12.40...v1.12.41) (2026-12-26)
+
+
+### Bug Fixes
+
+* **codegraph:** branch-scoped push arming + concurrent store open/migration ([#1129](https://github.com/Harmostes/harmostes/issues/1129)) ([#1168](https://github.com/Harmostes/harmostes/issues/1168)) ([5c06cc9](https://github.com/Harmostes/harmostes/commit/5c06cc9edff40c18514f68b2ea175adbb2cfc6bd))
+
 ## [1.12.40](https://github.com/Harmostes/harmostes/compare/v1.12.39...v1.12.40) (2026-12-26)
 
 
