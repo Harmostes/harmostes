@@ -88,20 +88,25 @@ def sanitize(name: str) -> str:
 # AT the declaration, and the failure cascades: every declaration after it is
 # lost, so one keyword ident surfaces as a storm of
 # "Could not resolve reference to Referenceable named …" errors.
-# Measured against `likec4 --version` == 1.59.3 by probing
-# `<word> = component '<word>.x'` inside a model block — rejected as idents:
-#   link, shape, view, title, specification, description, self, from, kind,
-#   style, border, opacity, color, icon, extends
-# The rest of this set is defensive: renaming an identifier that turns out
-# not to be reserved costs nothing, missing one costs a red arch gate.
+# Measured against `likec4 --version` == 1.59.2 (`likec4 validate --no-layout`)
+# by probing `<word> = container '<word>'` inside a model block — rejected as
+# element identifiers (parse error or semantic "Reserved word"):
+#   and, border, color, description, dynamic, exclude, extend, extends, false,
+#   from, global, head, icon, icons, import, include, is, it, kind, likec4lib,
+#   line, link, metadata, multiple, not, notation, notes, of, opacity, or,
+#   padding, predicate, rank, rgb, rgba, self, shape, size, specification,
+#   style, summary, super, tag, tail, technology, this, title, true, variant,
+#   view, views, where, with
+# The guard is necessarily a snapshot of the grammar: keep this list measured,
+# not guessed — an unguarded keyword costs a red arch gate.
 C4_RESERVED = frozenset({
-    # measured rejected
-    "link", "shape", "view", "title", "specification", "description", "self",
-    "from", "kind", "style", "border", "opacity", "color", "icon", "extends",
-    # defensive
-    "node", "group", "graph", "model", "element", "type", "imports", "contained",
-    "root", "implicit", "children", "siblings", "neighbors", "direction",
-    "to", "source", "target", "ref", "alias", "implements", "label", "docs",
+    "and", "border", "color", "description", "dynamic", "exclude", "extend",
+    "extends", "false", "from", "global", "head", "icon", "icons", "import",
+    "include", "is", "it", "kind", "likec4lib", "line", "link", "metadata",
+    "multiple", "not", "notation", "notes", "of", "opacity", "or", "padding",
+    "predicate", "rank", "rgb", "rgba", "self", "shape", "size",
+    "specification", "style", "summary", "super", "tag", "tail", "technology",
+    "this", "title", "true", "variant", "view", "views", "where", "with",
 })
 
 
@@ -358,7 +363,7 @@ def generate_c4(rig: dict, source_dir: Path | None,
     # what the instance's `trailing-whitespace` hook then rewrites on a
     # human commit, so the arch workflow's bytes and a reviewer's bytes
     # differ for the same rig.db. C4 has no trailing-space semantics.
-    text = "\n".join(line.rstrip() for line in "\n".join(lines).splitlines())
+    text = "\n".join(line.rstrip() for line in "\n".join(lines).split("\n"))
     # Exactly one trailing newline: instances run an `end-of-file-fixer`
     # pre-commit hook, so an artifact without one is rewritten on the first
     # human commit — the same generator-vs-hook divergence as the padding.
@@ -428,7 +433,7 @@ def main() -> None:
         Path(args.output).write_text(c4_text)
         print(f"[rig-to-c4] wrote {args.output} ({len(c4_text)} bytes)", file=sys.stderr)
     else:
-        print(c4_text)
+        sys.stdout.write(c4_text)
 
 
 if __name__ == "__main__":
