@@ -240,12 +240,21 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, req *http.Request, workflowNa
 		branch = strings.TrimPrefix(pushEvent.Ref, "refs/tags/")
 	}
 
-	// Validate branch matches workflow spec
-	if wf.Spec.Source.Branch != "" && branch != wf.Spec.Source.Branch {
+	// Validate branch matches the workflow's watched branch. Source.Branch is
+	// the explicit field; thin graph instances (code-graph) leave it empty and
+	// declare the watched branch in spec.config.branch (WorkflowConfigBranch,
+	// the same config seam as the watched repo below). Without this fallback
+	// the check was skipped and a push to any feature branch armed an import
+	// of the base branch's tip (#1129).
+	watchedBranch := wf.Spec.Source.Branch
+	if watchedBranch == "" {
+		watchedBranch = v1alpha1.WorkflowConfigBranch(&wf)
+	}
+	if watchedBranch != "" && branch != watchedBranch {
 		h.log.Info("push event branch does not match workflow spec",
-			"push-branch", branch, "workflow-branch", wf.Spec.Source.Branch)
+			"push-branch", branch, "workflow-branch", watchedBranch)
 		w.WriteHeader(http.StatusAccepted) // Accept but don't trigger
-		_, _ = fmt.Fprintf(w, "branch %s does not match workflow spec (wants %s)\n", branch, wf.Spec.Source.Branch)
+		_, _ = fmt.Fprintf(w, "branch %s does not match workflow spec (wants %s)\n", branch, watchedBranch)
 		return
 	}
 
