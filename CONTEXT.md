@@ -255,7 +255,11 @@ The per-SHA structural graph of a repository, produced deterministically by enol
 rendered ones (Architecture.md, model.c4, Mermaid views) are retired —
 architecture renders from the store in the UI; the rig.db CI publishing
 retired in #1108 (`arch.yml` removed) — the store holds the per-SHA graph,
-review-time rig.db emission stays.
+review-time rig.db emission stays. A Code Graph scope is per (repo, SHA)
+(`codegraph-<slug>-<sha12>`) and immutable per revision: no current writer
+lands a second snapshot into one scope, so an edge parked because its target
+is outside the scope stays parked — promotion into a real relation is a
+forward seam, not a live path.
 _Avoid_: LLM-generated call graphs
 
 **Knowledge Scope**:

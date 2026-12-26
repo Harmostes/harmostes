@@ -182,6 +182,11 @@ func (e *CodeGraphExecutor) Execute(ctx context.Context, node v1alpha1.NodeSpec,
 	// pending: parked edges the scope holds after this import (edges whose
 	// target lives in another scope) — distinct from outOfSnapshot, which
 	// is how many THIS snapshot parked.
+	// promoted: parked edges this import landed as real relations. Current
+	// codegraph scopes are per-SHA/immutable (a re-import is the same
+	// snapshot → same present set), so it is 0 in production today; the
+	// output stays for writers that land a second snapshot into one scope
+	// (#1156). promoted=0 is not evidence that nothing was promotable.
 	pendingTotal, perr := st.PendingRelationCount(ctx)
 	if perr != nil {
 		err := fmt.Errorf("codegraph: pending relation count: %w", perr)

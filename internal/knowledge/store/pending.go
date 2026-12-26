@@ -7,7 +7,9 @@ package store
 // into a repo this scope does not index). When a later import lands the
 // target, PromotePendingRelations turns the parked row into a real
 // relation; the `unresolved` read surface reports what remains (edges
-// pointing at entities other scopes own).
+// pointing at entities other scopes own). Reachability (#1156): current
+// codegraph scopes are per (repo, SHA), so no second snapshot lands in one
+// scope today — parked rows stay unresolved until a writer does.
 
 import (
 	"context"
@@ -63,10 +65,26 @@ func (s *ScopeStore) AddPendingRelations(ctx context.Context, rels []model.Relat
 }
 
 // PromotePendingRelations turns parked edges into real relations once
-// BOTH endpoints exist in this scope (the target arrived in a later
-// import), removing the parked row. Returns how many were promoted.
+// BOTH endpoints exist in this scope (a writer landed the target into the
+// same scope), removing the parked row. Returns how many were promoted.
+//
+// Reachability note (#1156): the codegraph node writes one immutable scope
+// per (repo, SHA), so its re-import carries the same present-entity set and
+// can never promote a parked edge — production promotions stay 0 until a
+// writer lands a second snapshot into one scope (the forward seam this
+// function implements). Callers must not read 0 as "nothing was promotable".
+//
+// The SELECT runs INSIDE the BEGIN IMMEDIATE write transaction: a target
+// deleted between a read-outside-tx and the insert would make the promotion
+// fail on the relations FK (or resurrect a stale edge). One transaction, one
+// snapshot: the endpoints checked are exactly the ones the inserts see.
 func (s *ScopeStore) PromotePendingRelations(ctx context.Context) (int, error) {
-	rows, err := s.db.QueryContext(ctx,
+	tx, err := s.beginWrite(ctx, "promote pending relations")
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, err := tx.QueryContext(ctx,
 		`SELECT p.from_id, p.to_id, p.kind, p.attributes_json, p.provenance_json
 		 FROM pending_relations p
 		 JOIN entities ef ON ef.id = p.from_id
@@ -96,12 +114,6 @@ func (s *ScopeStore) PromotePendingRelations(ctx context.Context) (int, error) {
 	if len(todo) == 0 {
 		return 0, nil
 	}
-
-	tx, err := s.beginWrite(ctx, fmt.Sprintf("promote %d pending relations", len(todo)))
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = tx.Rollback() }()
 	for _, p := range todo {
 		var prov model.Provenance
 		if err := json.Unmarshal([]byte(p.prov), &prov); err != nil {
