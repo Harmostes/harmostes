@@ -160,6 +160,146 @@ func TestBuildJobRunUIDArmsSeparation(t *testing.T) {
 	}
 }
 
+// #1147: the repo-scoped sol-pi attachment is a persistent leaf the uid-10001
+// run writes — the root ownership init must mount that same SubPath leaf and
+// chown it (it was created root-owned before the #707 uid flip, so every run
+// logged "scan INCOMPLETE: /attachments/sol-pi/<workflow>: permission denied").
+// Pins BOTH chowns: the workflow lineage leaf (/sessions) and the repo-scoped
+// sol-pi store leaf, with the init carrying the effective mount path.
+func TestBuildJobRunUIDChownsSolPiAttachmentLeaf(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		mountPath string
+		wantPath  string
+	}{
+		{name: "default mount path", mountPath: "", wantPath: "/attachments/sol-pi"},
+		{name: "custom mount path", mountPath: "/shared/sol-pi", wantPath: "/shared/sol-pi"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := AttemptJobParams{
+				Attempt:      jobTestAttempt(),
+				WorkflowName: "pr-review-rhesadox",
+				Namespace:    "harmostes",
+				TriggerRepo:  "git.rezus.cloud/tibrez/rhesadox",
+				Sessions:     &v1alpha1.SessionsSpec{PVC: "harmostes-worker-sessions"},
+				Attachments: []v1alpha1.SharedAttachment{{
+					Name:      "sol-pi",
+					Scope:     v1alpha1.AttachmentScopeRepository,
+					PVC:       "harmostes-worker-sessions",
+					MountPath: tc.mountPath,
+				}},
+				RunUID:  10001,
+				FSGroup: 10001,
+			}
+			job := BuildJob(p)
+			pod := job.Spec.Template.Spec
+			var init *corev1.Container
+			for i := range pod.InitContainers {
+				if pod.InitContainers[i].Name == "session-ownership" {
+					init = &pod.InitContainers[i]
+				}
+			}
+			if init == nil {
+				t.Fatal("ownership init missing")
+			}
+			initMounts := map[string]corev1.VolumeMount{}
+			for _, m := range init.VolumeMounts {
+				initMounts[m.Name] = m
+			}
+			if m, ok := initMounts["sessions"]; !ok || m.SubPath != "pr-review-rhesadox" || m.MountPath != "/sessions" {
+				t.Fatalf("ownership init must mount the workflow lineage leaf at /sessions: %+v (ok=%v)", m, ok)
+			}
+			wantSub, ok := AttachmentSubPath(v1alpha1.AttachmentScopeRepository, "pr-review-rhesadox", "git.rezus.cloud/tibrez/rhesadox", "")
+			if !ok {
+				t.Fatal("test setup: repository subpath must resolve")
+			}
+			m, ok := initMounts["attach-sol-pi"]
+			if !ok {
+				t.Fatal("ownership init must mount the repo-scoped sol-pi attachment leaf")
+			}
+			if m.SubPath != wantSub {
+				t.Fatalf("ownership init sol-pi SubPath = %q, want leaf %q (never the claim root)", m.SubPath, wantSub)
+			}
+			if m.MountPath != tc.wantPath {
+				t.Fatalf("ownership init sol-pi MountPath = %q, want %q", m.MountPath, tc.wantPath)
+			}
+			env := map[string]string{}
+			for _, e := range init.Env {
+				env[e.Name] = e.Value
+			}
+			if env["HARMOSTES_SOL_PI_STORE"] != tc.wantPath {
+				t.Fatalf("ownership init HARMOSTES_SOL_PI_STORE = %q, want %q", env["HARMOSTES_SOL_PI_STORE"], tc.wantPath)
+			}
+			cmd := strings.Join(init.Command, " ")
+			for _, want := range []string{
+				`chown -R "$uid:$uid" /sessions`,
+				`chown -R "$uid:$uid" "$solpi"`,
+				`solpi="${HARMOSTES_SOL_PI_STORE:-}"`,
+			} {
+				if !strings.Contains(cmd, want) {
+					t.Fatalf("ownership command missing %q, got %q", want, cmd)
+				}
+			}
+		})
+	}
+}
+
+// Negative control for #1147: the sol-pi leaf is migrated ONLY when the
+// repository-scoped attachment is actually mounted. A workflow without it —
+// or with a workflow-scoped / inert declaration — must not get the init mount
+// or the store env (a blind mount/chown would fail the Job or chown the wrong
+// leaf).
+func TestBuildJobRunUIDNoSolPiAttachmentArmsNoInitMount(t *testing.T) {
+	cases := []struct {
+		name string
+		atts []v1alpha1.SharedAttachment
+	}{
+		{name: "no attachments"},
+		{name: "workflow-scoped sol-pi", atts: []v1alpha1.SharedAttachment{{
+			Name: "sol-pi", Scope: v1alpha1.AttachmentScopeWorkflow, PVC: "harmostes-worker-sessions",
+		}}},
+		{name: "repository scope without repo", atts: []v1alpha1.SharedAttachment{{
+			Name: "sol-pi", Scope: v1alpha1.AttachmentScopeRepository, PVC: "harmostes-worker-sessions",
+		}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := AttemptJobParams{
+				Attempt:      jobTestAttempt(),
+				WorkflowName: "pr-review-rhesadox",
+				Namespace:    "harmostes",
+				Sessions:     &v1alpha1.SessionsSpec{PVC: "harmostes-worker-sessions"},
+				Attachments:  tc.atts,
+				RunUID:       10001,
+				FSGroup:      10001,
+			}
+			if tc.name == "workflow-scoped sol-pi" {
+				p.TriggerRepo = "git.rezus.cloud/tibrez/rhesadox"
+			}
+			job := BuildJob(p)
+			var init *corev1.Container
+			for i := range job.Spec.Template.Spec.InitContainers {
+				if job.Spec.Template.Spec.InitContainers[i].Name == "session-ownership" {
+					init = &job.Spec.Template.Spec.InitContainers[i]
+				}
+			}
+			if init == nil {
+				t.Fatal("ownership init missing")
+			}
+			for _, m := range init.VolumeMounts {
+				if m.Name == "attach-sol-pi" {
+					t.Fatalf("ownership init must not mount the sol-pi leaf without a live repository-scoped attachment: %+v", m)
+				}
+			}
+			for _, e := range init.Env {
+				if e.Name == "HARMOSTES_SOL_PI_STORE" {
+					t.Fatalf("ownership init must not arm the sol-pi chown without a live repository-scoped attachment: %+v", e)
+				}
+			}
+		})
+	}
+}
+
 // ptr import sanity: fsGroup nil when zero.
 func TestPodSecurityContextNilWhenZero(t *testing.T) {
 	if sc := podSecurityContext(AttemptJobParams{RunUID: 0}); sc != nil {
