@@ -88,25 +88,15 @@ def sanitize(name: str) -> str:
 # AT the declaration, and the failure cascades: every declaration after it is
 # lost, so one keyword ident surfaces as a storm of
 # "Could not resolve reference to Referenceable named …" errors.
-# Measured against `likec4 --version` == 1.59.2 (`likec4 validate --no-layout`)
-# by probing `<word> = container '<word>'` inside a model block — rejected as
-# element identifiers (parse error or semantic "Reserved word"):
-#   and, border, color, description, dynamic, exclude, extend, extends, false,
-#   from, global, head, icon, icons, import, include, is, it, kind, likec4lib,
-#   line, link, metadata, multiple, not, notation, notes, of, opacity, or,
-#   padding, predicate, rank, rgb, rgba, self, shape, size, specification,
-#   style, summary, super, tag, tail, technology, this, title, true, variant,
-#   view, views, where, with
+# Measured against likec4 1.62.0 (pinned in Dockerfile.worker), using
+# `likec4 validate --no-layout` and probing `<word> = container '<word>'` —
+# rejected as element identifiers (parse error or semantic "Reserved word").
+# Includes camelCase keywords reachable from kebab-case RIG names because
+# sanitize() camelCases after splitting, e.g. auto-layout -> autoLayout.
 # The guard is necessarily a snapshot of the grammar: keep this list measured,
-# not guessed — an unguarded keyword costs a red arch gate.
+# not guessed — update it together with the likec4 pin.
 C4_RESERVED = frozenset({
-    "and", "border", "color", "description", "dynamic", "exclude", "extend",
-    "extends", "false", "from", "global", "head", "icon", "icons", "import",
-    "include", "is", "it", "kind", "likec4lib", "line", "link", "metadata",
-    "multiple", "not", "notation", "notes", "of", "opacity", "or", "padding",
-    "predicate", "rank", "rgb", "rgba", "self", "shape", "size",
-    "specification", "style", "summary", "super", "tag", "tail", "technology",
-    "this", "title", "true", "variant", "view", "views", "where", "with",
+    "and", "autoLayout", "border", "color", "deploymentNode", "description", "descriptionFile", "dynamic", "dynamicPredicateGroup", "exclude", "extend", "extends", "false", "from", "global", "head", "icon", "iconColor", "iconPosition", "iconSize", "icons", "import", "include", "includeAncestors", "instanceOf", "is", "it", "kind", "likec4lib", "line", "link", "metadata", "multiple", "navigateTo", "not", "notation", "notes", "of", "opacity", "or", "order", "padding", "predicate", "predicateGroup", "rank", "rgb", "rgba", "self", "shape", "size", "sizing", "specification", "style", "styleGroup", "summary", "super", "tag", "tail", "technology", "textSize", "this", "title", "true", "variant", "view", "views", "where", "with",
 })
 
 

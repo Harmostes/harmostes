@@ -42,39 +42,26 @@ PADDED_DOC = ("A shape seam:  \n"
 
 
 def rig_dict() -> dict:
+    components = []
+    for word in sorted(MEASURED_RESERVED):
+        # Reconstruct an ordinary source name that sanitize() maps back to
+        # this ident: CamelCase keywords come from kebab-case component names.
+        source_name = re.sub(r"(?<!^)(?=[A-Z])", "-", word).lower()
+        components.append({
+            "id": f"c-{word}",
+            "name": source_name,
+            "type": "executable",
+            "programming_language": "zig",
+            "depends_on_ids": [], "external_packages_ids": [], "evidence_ids": [],
+            "source_files": ["src/shape.zig"] if word == "shape" else [],
+        })
     return {
         "schema_version": "rig-1.0",
         "repository": {"name": "collide", "language": "zig", "build_system": "none"},
-        "components": [
-            {"id": "c-shape", "name": "shape", "type": "package_library",
-             "programming_language": "zig",
-             "depends_on_ids": [], "external_packages_ids": [], "evidence_ids": [],
-             "source_files": ["src/shape.zig"]},
-            {"id": "c-view", "name": "view", "type": "executable",
-             "programming_language": "zig",
-             "depends_on_ids": [], "external_packages_ids": [], "evidence_ids": [],
-             "source_files": []},
-            {"id": "c-summary", "name": "summary", "type": "executable",
-             "programming_language": "zig",
-             "depends_on_ids": [], "external_packages_ids": [], "evidence_ids": [],
-             "source_files": []},
-            {"id": "c-views", "name": "views", "type": "executable",
-             "programming_language": "zig",
-             "depends_on_ids": [], "external_packages_ids": [], "evidence_ids": [],
-             "source_files": []},
-            {"id": "c-metadata", "name": "metadata", "type": "executable",
-             "programming_language": "zig",
-             "depends_on_ids": [], "external_packages_ids": [], "evidence_ids": [],
-             "source_files": []},
-            {"id": "c-technology", "name": "technology", "type": "executable",
-             "programming_language": "zig",
-             "depends_on_ids": [], "external_packages_ids": [], "evidence_ids": [],
-             "source_files": []},
-        ],
+        "components": components,
         "external_packages": [], "entrypoints": [], "evidence": [],
         "test_definitions": [], "runners": [],
     }
-
 
 def generate() -> str:
     return r2c.generate_c4(rig_dict(), None, {"src/shape.zig": (PADDED_DOC, [])})
@@ -84,19 +71,13 @@ def declared_idents(text: str) -> set[str]:
     return {m.group(1) for m in DECL.finditer(text)}
 
 
-# Pinned snapshot of the element identifiers likec4 1.59.2 rejects. The generator
-# test cannot invoke likec4 in every environment, so this list prevents the guard
-# silently shrinking below the measured grammar; re-measure when likec4 moves.
+# Pinned snapshot of the element identifiers likec4 1.62.0 rejects. The
+# generator test cannot invoke likec4 in every environment, so this list
+# prevents the guard silently shrinking below the measured grammar; update it
+# together with the likec4 pin in Dockerfile.worker.
 MEASURED_RESERVED = frozenset({
-    "and", "border", "color", "description", "dynamic", "exclude", "extend",
-    "extends", "false", "from", "global", "head", "icon", "icons", "import",
-    "include", "is", "it", "kind", "likec4lib", "line", "link", "metadata",
-    "multiple", "not", "notation", "notes", "of", "opacity", "or", "padding",
-    "predicate", "rank", "rgb", "rgba", "self", "shape", "size",
-    "specification", "style", "summary", "super", "tag", "tail", "technology",
-    "this", "title", "true", "variant", "view", "views", "where", "with",
+    "and", "autoLayout", "border", "color", "deploymentNode", "description", "descriptionFile", "dynamic", "dynamicPredicateGroup", "exclude", "extend", "extends", "false", "from", "global", "head", "icon", "iconColor", "iconPosition", "iconSize", "icons", "import", "include", "includeAncestors", "instanceOf", "is", "it", "kind", "likec4lib", "line", "link", "metadata", "multiple", "navigateTo", "not", "notation", "notes", "of", "opacity", "or", "order", "padding", "predicate", "predicateGroup", "rank", "rgb", "rgba", "self", "shape", "size", "sizing", "specification", "style", "styleGroup", "summary", "super", "tag", "tail", "technology", "textSize", "this", "title", "true", "variant", "view", "views", "where", "with",
 })
-
 
 def main() -> int:
     failures: list[str] = []
@@ -115,11 +96,11 @@ def main() -> int:
             failures.append(f"unique_ident({word!r}) returned the reserved word {ident!r}")
 
 
-    # 2. Reserved component names generate safe camelCase idents; no bare
-    #    grammar word survives among the declared idents.
+    # 2. Every measured reserved word (including CamelCase keywords reached
+    #    from kebab-case names) generates a safe ident; none survives bare.
     text = generate()
     idents = declared_idents(text)
-    for word in ("shape", "summary", "views", "metadata", "technology"):
+    for word in sorted(MEASURED_RESERVED):
         expected = f"{word}Element"
         if expected not in idents:
             failures.append(f"component {word!r} did not generate {expected!r}; idents={sorted(idents)}")
