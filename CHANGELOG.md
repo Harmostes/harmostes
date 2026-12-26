@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.40](https://github.com/Harmostes/harmostes/compare/v1.12.39...v1.12.40) (2026-12-26)
+
+
+### Bug Fixes
+
+* **k8s:** session-ownership chowns the repo-scoped sol-pi store leaf ([#1147](https://github.com/Harmostes/harmostes/issues/1147)) ([#1166](https://github.com/Harmostes/harmostes/issues/1166)) ([3c0234a](https://github.com/Harmostes/harmostes/commit/3c0234a465ab62cce398fde9ef330fcda0bac4d9))
+
 ## [1.12.39](https://github.com/Harmostes/harmostes/compare/v1.12.38...v1.12.39) (2026-12-24)
 
 
