@@ -311,6 +311,31 @@ func AttachmentSubPath(scope, workflow, repo, attempt string) (string, bool) {
 	}
 }
 
+// attachmentMount is the resolved volume/SubPath/mountPath of a declared
+// shared attachment. ok=false when the attachment is inert (no backend or no
+// scope identity). One resolution for both the run container and the
+// session-ownership init, so the init migrates exactly the leaf the run uses.
+type attachmentMount struct {
+	name      string
+	subPath   string
+	mountPath string
+}
+
+func resolveAttachmentMount(at v1alpha1.SharedAttachment, p AttemptJobParams) (attachmentMount, bool) {
+	if at.PVC == "" || at.Name == "" {
+		return attachmentMount{}, false
+	}
+	sub, ok := AttachmentSubPath(at.Scope, p.WorkflowName, p.TriggerRepo, p.AttemptName)
+	if !ok {
+		return attachmentMount{}, false
+	}
+	mountPath := at.MountPath
+	if mountPath == "" {
+		mountPath = "/attachments/" + at.Name
+	}
+	return attachmentMount{name: "attach-" + at.Name, subPath: sub, mountPath: mountPath}, true
+}
+
 // ReservedAttemptMountPaths lists the mount paths the builder itself
 // places in every attempt Job (/workspace the working dir, /skills,
 // /cache, /sessions). The attachment validator consumes this — one
@@ -349,6 +374,18 @@ if [ -d /sessions ]; then
 else
   migrated=no
 fi
+# Migrate the repository-scoped sol-pi store leaf (#1147): same SubPath
+# contract and same conditional guard as /sessions — workflows without the
+# attachment carry no mount and must not fail the Job. The Job builder mounts
+# the leaf into this init only when the attachment is declared, and passes
+# its effective mount path via HARMOSTES_SOL_PI_STORE so a custom mountPath
+# migrates too.
+solpi="${HARMOSTES_SOL_PI_STORE:-}"
+solpi_migrated=no
+if [ -n "$solpi" ] && [ -d "$solpi" ]; then
+  chown -R "$uid:$uid" "$solpi"
+  solpi_migrated=yes
+fi
 # Seed the run identity: the image bakes git config into root's HOME, so a uid
 # flip without a seeded config authorises no commits. HOME is an emptyDir (per
 # pod) — deliberately NOT on the sessions claim: a fresh .gitconfig inside the
@@ -366,7 +403,7 @@ git config --file "$home/.gitconfig" --add safe.directory '*'
 # every review dispatch dies before turn one. chown -R covers any future seeded
 # entries too; the emptyDir is per-pod so there is nothing to preserve.
 chown -R "$uid:$uid" "$home"
-echo "[session-ownership] uid $uid: lineage migrated=$migrated, home seeded at $home"`
+echo "[session-ownership] uid $uid: lineage migrated=$migrated, sol-pi migrated=$solpi_migrated, home seeded at $home"`
 
 const pluginsMountPrefix = "/plugins"
 
@@ -609,12 +646,31 @@ func BuildJob(p AttemptJobParams) *batchv1.Job {
 	if p.RunUID > 0 {
 		volumes = append(volumes, corev1.Volume{Name: "home", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}})
 		mounts = append(mounts, corev1.VolumeMount{Name: "home", MountPath: "/home"})
-		initMounts := []corev1.VolumeMount{{Name: "home", MountPath: "/home"}}
+		ownershipMounts := []corev1.VolumeMount{{Name: "home", MountPath: "/home"}}
+		ownershipEnv := []corev1.EnvVar{
+			{Name: "HARMOSTES_RUN_UID", Value: strconv.FormatInt(p.RunUID, 10)},
+		}
 		// Only a workflow that owns a persistent lineage tree needs the chown;
 		// the init mounts the workflow LEAF (not the claim root) so it never
 		// migrates another workflow's tree on the shared claim.
 		if p.Sessions != nil && p.Sessions.PVC != "" {
-			initMounts = append(initMounts, corev1.VolumeMount{Name: "sessions", SubPath: p.WorkflowName, MountPath: "/sessions"})
+			ownershipMounts = append(ownershipMounts, corev1.VolumeMount{Name: "sessions", SubPath: p.WorkflowName, MountPath: "/sessions"})
+		}
+		// #1147: the repository-scoped sol-pi store is another persistent leaf
+		// the run writes; mount the same SubPath leaf into the root init so it
+		// can chown a store created by root before the uid flip. Conditional on
+		// the declaration: workflows without the attachment carry no mount.
+		for _, at := range p.Attachments {
+			if at.Name != "sol-pi" || at.Scope != v1alpha1.AttachmentScopeRepository {
+				continue
+			}
+			m, ok := resolveAttachmentMount(at, p)
+			if !ok {
+				continue
+			}
+			ownershipMounts = append(ownershipMounts, corev1.VolumeMount{Name: m.name, SubPath: m.subPath, MountPath: m.mountPath})
+			ownershipEnv = append(ownershipEnv, corev1.EnvVar{Name: "HARMOSTES_SOL_PI_STORE", Value: m.mountPath})
+			break
 		}
 		ownershipInit = &corev1.Container{
 			Name: "session-ownership",
@@ -625,32 +681,22 @@ func BuildJob(p AttemptJobParams) *batchv1.Job {
 				RunAsUser:                ptr.To(int64(0)),
 				AllowPrivilegeEscalation: ptr.To(false),
 			},
-			Image:   p.Image,
-			Command: []string{"sh", "-c", sessionOwnershipCommand},
-			Env: []corev1.EnvVar{
-				{Name: "HARMOSTES_RUN_UID", Value: strconv.FormatInt(p.RunUID, 10)},
-			},
-			VolumeMounts: initMounts,
+			Image:        p.Image,
+			Command:      []string{"sh", "-c", sessionOwnershipCommand},
+			Env:          ownershipEnv,
+			VolumeMounts: ownershipMounts,
 		}
 	}
 	for _, at := range p.Attachments {
-		if at.PVC == "" || at.Name == "" {
-			continue
-		}
-		volName := "attach-" + at.Name
-		sub, ok := AttachmentSubPath(at.Scope, p.WorkflowName, p.TriggerRepo, p.AttemptName)
+		m, ok := resolveAttachmentMount(at, p)
 		if !ok {
-			continue // repository scope without a repo: nothing to share
-		}
-		mountPath := at.MountPath
-		if mountPath == "" {
-			mountPath = "/attachments/" + at.Name
+			continue // no backend or repository scope without a repo: nothing to share
 		}
 		volumes = append(volumes, corev1.Volume{
-			Name:         volName,
+			Name:         m.name,
 			VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: at.PVC}},
 		})
-		mounts = append(mounts, corev1.VolumeMount{Name: volName, SubPath: sub, MountPath: mountPath})
+		mounts = append(mounts, corev1.VolumeMount{Name: m.name, SubPath: m.subPath, MountPath: m.mountPath})
 		// #704: the sol-pi attachment is the REPOSITORY-SHARED STORE for the
 		// extension's runtime data. The attempt's lineage linker
 		// (sessionstore.LinkSharedStore, armed by this env) points the
@@ -666,7 +712,7 @@ func BuildJob(p AttemptJobParams) *batchv1.Job {
 		// the store by declaration, the opposite of the sharing this
 		// feature promises).
 		if at.Name == "sol-pi" && at.Scope == v1alpha1.AttachmentScopeRepository {
-			env = append(env, corev1.EnvVar{Name: "HARMOSTES_SOL_PI_STORE", Value: mountPath})
+			env = append(env, corev1.EnvVar{Name: "HARMOSTES_SOL_PI_STORE", Value: m.mountPath})
 		}
 	}
 	for _, m := range p.ExtraConfigMapMounts {
