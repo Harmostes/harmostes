@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.42](https://github.com/Harmostes/harmostes/compare/v1.12.41...v1.12.42) (2026-12-26)
+
+
+### Bug Fixes
+
+* **store:** select PromotePendingRelations inside the write tx; document promotion reachability ([#1156](https://github.com/Harmostes/harmostes/issues/1156)) ([#1170](https://github.com/Harmostes/harmostes/issues/1170)) ([3cfdd4e](https://github.com/Harmostes/harmostes/commit/3cfdd4ef018e735b5d39c7550b0b11ff40ea0d3d))
+
 ## [1.12.41](https://github.com/Harmostes/harmostes/compare/v1.12.40...v1.12.41) (2026-12-26)
 
 
