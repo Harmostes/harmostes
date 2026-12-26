@@ -115,17 +115,45 @@ func Open(ctx context.Context, dir, scope string) (*ScopeStore, error) {
 	for _, pragma := range []string{
 		"PRAGMA foreign_keys = ON",
 		"PRAGMA busy_timeout = 5000",
-		// DELETE journal, not WAL: WAL needs a shared mmap of the -shm
-		// file, which network filesystems (juicefs) do not provide. The
-		// sealed store has no reader/writer concurrency requirement —
-		// short transactions are the whole story.
-		"PRAGMA journal_mode = DELETE",
-		"PRAGMA synchronous = NORMAL",
 	} {
-		if _, err := db.ExecContext(ctx, pragma); err != nil {
+		if err := retryBusy(ctx, func() error {
+			_, err := db.ExecContext(ctx, pragma)
+			return err
+		}); err != nil {
 			_ = db.Close()
 			return nil, fmt.Errorf("knowledge/store: %s on %s: %w", pragma, path, err)
 		}
+	}
+	// DELETE journal, not WAL: WAL needs a shared mmap of the -shm file,
+	// which network filesystems (juicefs) do not provide. SQLite's default
+	// journal mode IS delete, so a healthy/new scope needs no write-lock
+	// PRAGMA at open — only read the mode and switch it when it actually
+	// differs. Issuing `PRAGMA journal_mode = DELETE` unconditionally was the
+	// same-scope concurrent-import failure (#1129): the second importer's
+	// write-open PRAGMA collided with the first importer's transaction on
+	// JuiceFS and died with SQLITE_BUSY before it could even read.
+	var journal string
+	if err := retryBusy(ctx, func() error {
+		return db.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&journal)
+	}); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("knowledge/store: PRAGMA journal_mode on %s: %w", path, err)
+	}
+	if !strings.EqualFold(journal, "delete") {
+		if err := retryBusy(ctx, func() error {
+			_, err := db.ExecContext(ctx, "PRAGMA journal_mode = DELETE")
+			return err
+		}); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("knowledge/store: PRAGMA journal_mode = DELETE on %s: %w", path, err)
+		}
+	}
+	if err := retryBusy(ctx, func() error {
+		_, err := db.ExecContext(ctx, "PRAGMA synchronous = NORMAL")
+		return err
+	}); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("knowledge/store: PRAGMA synchronous = NORMAL on %s: %w", path, err)
 	}
 	s := &ScopeStore{db: db, now: time.Now, path: path}
 	if err := s.migrate(ctx); err != nil {
@@ -199,6 +227,35 @@ func Scopes(ctx context.Context, dir string) ([]string, error) {
 // the operation honestly beats holding the node forever.
 const busyRetries = 3
 
+// retryBusy runs fn up to busyRetries times while it fails with SQLite's
+// lock-contention condition, with small linear backoff honoring ctx
+// cancellation. It covers open-time PRAGMAs (journal mode switch when one is
+// actually needed, synchronous, schema migration reads) with the same bounded
+// wait beginWrite applies to transactions: busy_timeout waits inside SQLite,
+// this retry extends the window across a transient concurrent-open lock on
+// the network filesystem (#1129). Non-busy errors return immediately.
+func retryBusy(ctx context.Context, fn func() error) error {
+	var lastErr error
+	for attempt := 0; attempt < busyRetries; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(time.Duration(attempt) * 250 * time.Millisecond):
+			}
+		}
+		err := fn()
+		if err == nil {
+			return nil
+		}
+		if !isBusy(err) {
+			return err
+		}
+		lastErr = err
+	}
+	return lastErr
+}
+
 // beginWrite begins a write transaction — every transaction in this
 // file that mutates is one — retrying up to busyRetries times on
 // SQLite's lock-contention error (SQLITE_BUSY) with small linear
@@ -245,33 +302,55 @@ func isBusy(err error) bool {
 }
 
 // migrate brings the file's schema to the newest version, applying each
-// missing version's statements in one transaction.
+// missing version's statements in one transaction. The version is re-read
+// INSIDE the write transaction: two importers opening a brand-new scope
+// concurrently both observe version 0 before either migrates, and without the
+// re-read the loser replays CREATE TABLE after the winner committed and dies
+// "table entities already exists" (#1129).
 func (s *ScopeStore) migrate(ctx context.Context) error {
 	var version int
-	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+	if err := retryBusy(ctx, func() error {
+		return s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version)
+	}); err != nil {
 		return fmt.Errorf("knowledge/store: read user_version: %w", err)
 	}
-	for v := version; v < len(migrations); v++ {
-		op := fmt.Sprintf("migration %d", v+1)
+	for version < len(migrations) {
+		op := fmt.Sprintf("migration %d", version+1)
 		tx, err := s.beginWrite(ctx, op)
 		if err != nil {
 			return err
 		}
-		for _, stmt := range migrations[v] {
+		var locked int
+		if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&locked); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("knowledge/store: read user_version under the write lock: %w", err)
+		}
+		if locked != version {
+			_ = tx.Rollback()
+			if locked < version {
+				// A committed version cannot go backwards; fail loudly
+				// rather than loop forever on a corrupt/foreign file.
+				return fmt.Errorf("knowledge/store: user_version moved backwards (%d -> %d)", version, locked)
+			}
+			version = locked
+			continue
+		}
+		for _, stmt := range migrations[version] {
 			if _, err := tx.ExecContext(ctx, stmt); err != nil {
 				_ = tx.Rollback()
-				return fmt.Errorf("knowledge/store: migration %d: %w", v+1, err)
+				return fmt.Errorf("knowledge/store: migration %d: %w", version+1, err)
 			}
 		}
 		// PRAGMA stands outside parameter binding; the value is a
 		// compile-time constant, never user input.
-		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", v+1)); err != nil {
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", version+1)); err != nil {
 			_ = tx.Rollback()
-			return fmt.Errorf("knowledge/store: migration %d: %w", v+1, err)
+			return fmt.Errorf("knowledge/store: migration %d: %w", version+1, err)
 		}
 		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("knowledge/store: migration %d: %w", v+1, err)
+			return fmt.Errorf("knowledge/store: migration %d: %w", version+1, err)
 		}
+		version++
 	}
 	return nil
 }

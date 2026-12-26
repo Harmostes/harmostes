@@ -1,6 +1,9 @@
 package v1alpha1
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // The scope-config seam. Thin instances (ADR-0011) carry their per-instance
 // scope as raw JSON in spec.config — repos for the review class, a fork-
@@ -45,6 +48,25 @@ func WorkflowConfigFork(wf *Workflow) string {
 		return ""
 	}
 	return cfg.Fork
+}
+
+// WorkflowConfigBranch returns the branch the instance's scope config names
+// (spec.config.branch) — the config-declared analogue of spec.source.branch
+// for push-armed graph templates (code-graph): the UI-created instance leaves
+// source.branch empty and carries the watched branch in config, so without
+// this read the webhook branch check was skipped and every branch push armed
+// an import of the main SHA (#1129). Empty or malformed config → "".
+func WorkflowConfigBranch(wf *Workflow) string {
+	if wf == nil || len(wf.Spec.Config) == 0 {
+		return ""
+	}
+	var cfg struct {
+		Branch string `json:"branch"`
+	}
+	if err := json.Unmarshal(wf.Spec.Config, &cfg); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(cfg.Branch)
 }
 
 // WorkflowConfigRepo returns the watched repo the instance's scope config

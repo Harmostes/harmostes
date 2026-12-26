@@ -706,6 +706,98 @@ func TestServeHTTP_PushRepoUnidentifiableFailsClosed(t *testing.T) {
 	}
 }
 
+// TestServeHTTP_ConfigBranchMismatchReturns202: a thin graph instance
+// (code-graph) has source.branch empty and carries the watched branch in
+// spec.config.branch. A push to a feature branch must be acknowledged but
+// must NOT arm the main import (#1129); the main push still triggers.
+func TestServeHTTP_ConfigBranchMismatchReturns202(t *testing.T) {
+	wf := &v1alpha1.Workflow{
+		ObjectMeta: metav1.ObjectMeta{Name: "code-graph-harmostes", Namespace: "harmostes"},
+		Spec: v1alpha1.WorkflowSpec{
+			Config: json.RawMessage(`{"repo":"Harmostes/harmostes","branch":"main"}`),
+		},
+	}
+	h := newTestHandler(wf)
+	feature := []byte(`{"ref":"refs/heads/feat/some-branch","after":"` + validSHA + `","repository":{"full_name":"Harmostes/harmostes"}}`)
+	req := httptest.NewRequest(http.MethodPost, "/webhook/code-graph-harmostes?namespace=harmostes", bytes.NewReader(feature))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req, "code-graph-harmostes")
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("feature-branch push = accepted-but-not-triggered (202), got %d: %s", rec.Code, rec.Body.String())
+	}
+	var got v1alpha1.Workflow
+	if err := h.Get(context.Background(), types.NamespacedName{Name: "code-graph-harmostes", Namespace: "harmostes"}, &got); err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.Annotations[TriggerRevisionAnnotation] != "" {
+		t.Fatalf("feature-branch push must not annotate, got revision %q", got.Annotations[TriggerRevisionAnnotation])
+	}
+	mainBody := []byte(`{"ref":"refs/heads/main","after":"` + validSHA + `","repository":{"full_name":"Harmostes/harmostes"}}`)
+	req = httptest.NewRequest(http.MethodPost, "/webhook/code-graph-harmostes?namespace=harmostes", bytes.NewReader(mainBody))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req, "code-graph-harmostes")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("watched-branch push must trigger (200), got %d: %s", rec.Code, rec.Body.String())
+	}
+	if err := h.Get(context.Background(), types.NamespacedName{Name: "code-graph-harmostes", Namespace: "harmostes"}, &got); err != nil {
+		t.Fatalf("get after main push: %v", err)
+	}
+	if got.Annotations[TriggerRevisionAnnotation] != validSHA {
+		t.Fatalf("expected trigger annotation %q, got %q", validSHA, got.Annotations[TriggerRevisionAnnotation])
+	}
+}
+
+// TestServeHTTP_SourceBranchWinsOverConfigBranch: the explicit spec.source.branch
+// keeps precedence over the config fallback (fork-maintenance instances set it).
+func TestServeHTTP_SourceBranchWinsOverConfigBranch(t *testing.T) {
+	wf := &v1alpha1.Workflow{
+		ObjectMeta: metav1.ObjectMeta{Name: "w-source-branch", Namespace: "harmostes"},
+		Spec: v1alpha1.WorkflowSpec{
+			Config: json.RawMessage(`{"branch":"main"}`),
+			Source: v1alpha1.SourceSpec{Branch: "release"},
+		},
+	}
+	h := newTestHandler(wf)
+	mainPush := []byte(`{"ref":"refs/heads/main","after":"` + validSHA + `","repository":{}}`)
+	req := httptest.NewRequest(http.MethodPost, "/webhook/w-source-branch?namespace=harmostes", bytes.NewReader(mainPush))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req, "w-source-branch")
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("main push against source.branch=release must be 202, got %d", rec.Code)
+	}
+	releasePush := []byte(`{"ref":"refs/heads/release","after":"` + validSHA + `","repository":{}}`)
+	req = httptest.NewRequest(http.MethodPost, "/webhook/w-source-branch?namespace=harmostes", bytes.NewReader(releasePush))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req, "w-source-branch")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("release push against source.branch=release must trigger, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestWorkflowConfigBranch: the config-declared watched branch (empty/malformed
+// config → "", absent branch key → "").
+func TestWorkflowConfigBranch(t *testing.T) {
+	cases := []struct {
+		name string
+		wf   *v1alpha1.Workflow
+		want string
+	}{
+		{"present", &v1alpha1.Workflow{Spec: v1alpha1.WorkflowSpec{Config: json.RawMessage(`{"repo":"Harmostes/harmostes","branch":"main"}`)}}, "main"},
+		{"trimmed", &v1alpha1.Workflow{Spec: v1alpha1.WorkflowSpec{Config: json.RawMessage(`{"branch":" release "}`)}}, "release"},
+		{"repo only", &v1alpha1.Workflow{Spec: v1alpha1.WorkflowSpec{Config: json.RawMessage(`{"repo":"Harmostes/harmostes"}`)}}, ""},
+		{"malformed", &v1alpha1.Workflow{Spec: v1alpha1.WorkflowSpec{Config: json.RawMessage(`{`)}}, ""},
+		{"empty config", &v1alpha1.Workflow{}, ""},
+		{"nil", nil, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := v1alpha1.WorkflowConfigBranch(tc.wf); got != tc.want {
+				t.Fatalf("WorkflowConfigBranch = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestWorkflowConfigRepo: the config-declared watched repo (empty/malformed
 // config → "" = unscoped, the pre-KS-6 behavior).
 func TestWorkflowConfigRepo(t *testing.T) {

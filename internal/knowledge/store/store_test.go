@@ -144,6 +144,71 @@ func TestConcurrentWritersOnOneScopeSerialize(t *testing.T) {
 	}
 }
 
+// #1129: two importers opening a brand-new scope concurrently both see
+// user_version 0 before either migrates. The migration must re-read the
+// version under the write lock so the loser stands down instead of replaying
+// CREATE TABLE and failing "table entities already exists".
+func TestConcurrentFirstOpenMigratesOnce(t *testing.T) {
+	ctx := context.Background()
+	for iter := 0; iter < 10; iter++ {
+		dir := t.TempDir()
+		const n = 8
+		start := make(chan struct{})
+		errs := make(chan error, n)
+		for i := 0; i < n; i++ {
+			go func() {
+				<-start
+				s, err := Open(ctx, dir, "wiki-harmostes")
+				if err == nil {
+					_ = s.Close()
+				}
+				errs <- err
+			}()
+		}
+		close(start)
+		for i := 0; i < n; i++ {
+			if err := <-errs; err != nil {
+				t.Fatalf("iter %d: concurrent first Open failed: %v", iter, err)
+			}
+		}
+	}
+}
+
+// #1129: open-time PRAGMAs retry SQLITE_BUSY with the bounded backoff, and
+// non-busy errors return immediately (no wasted retries).
+func TestRetryBusy(t *testing.T) {
+	ctx := context.Background()
+	busy := errors.New("The database file is locked (SQLITE_BUSY)")
+	calls := 0
+	if err := retryBusy(ctx, func() error {
+		calls++
+		if calls < 3 {
+			return busy
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("retryBusy on transient busy: %v", err)
+	}
+	if calls != 3 {
+		t.Fatalf("busy retries = %d, want 3", calls)
+	}
+	calls = 0
+	nonBusy := errors.New("syntax error")
+	if err := retryBusy(ctx, func() error { calls++; return nonBusy }); !errors.Is(err, nonBusy) {
+		t.Fatalf("non-busy error = %v, want passthrough", err)
+	}
+	if calls != 1 {
+		t.Fatalf("non-busy attempts = %d, want 1 (no retry)", calls)
+	}
+	calls = 0
+	if err := retryBusy(ctx, func() error { calls++; return busy }); !isBusy(err) {
+		t.Fatalf("exhausted busy error = %v, want the busy error", err)
+	}
+	if calls != busyRetries {
+		t.Fatalf("exhausted attempts = %d, want %d", calls, busyRetries)
+	}
+}
+
 func TestScopeRoundTrip(t *testing.T) {
 	s := openTestScope(t)
 	ctx := context.Background()
