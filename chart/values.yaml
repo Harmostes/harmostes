@@ -243,8 +243,13 @@ workerPool:
 # (Harmostes/templates, templates/fork-maintenance; the component-localization hard
 # requirement, ADR-0011 amendment 2026-11-03). These values carry only the
 # static ConfigMap NAMES the pool mounts. k8s-config carries no engine code
-# and decides the resolver's model/resources via patches on the repo-delivered
-# Deployment.
+# and may patch the repo-delivered resolver Deployment's resources/other
+# settings — but NOT its model: the resolver's model comes from the
+# chart-projected `harmostes-agent-settings` ConfigMap (worker.agentModel,
+# consumed via envFrom in templates/fork-maintenance/resolver.yaml). A patch
+# must never set HARMOSTES_AGENT_MODEL in the container's `env:` list: a
+# literal env entry wins over envFrom and would silently reintroduce a
+# workflow-specific model pin.
 #
 # CHANGE SEMANTICS (#368-5) — two different rollout trains:
 #   • ENGINE change (anything in the template repo): NOT a chart release —
