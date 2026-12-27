@@ -238,7 +238,7 @@ workerPool:
 # forkMaintenance: the fork-maintenance WORKFLOW (ADR-0011). Its engine and
 # every component — sync scripts, checks, hooks, the conflict-resolution
 # skill, and the fork-conflict-resolver WORKLOAD — live in ITS template repo
-# (harmostes-template-fork-maintenance; the component-localization hard
+# (Harmostes/templates, templates/fork-maintenance; the component-localization hard
 # requirement, ADR-0011 amendment 2026-11-03). These values carry only the
 # static ConfigMap NAMES the pool mounts. k8s-config carries no engine code
 # and decides the resolver's model/resources via patches on the repo-delivered
@@ -265,7 +265,7 @@ workerPool:
 forkMaintenance:
   enabled: false
   # WHO renders the engine payload ConfigMaps (scripts/checks/hooks/defs/
-  # skill): the template repo Harmostes/harmostes-template-fork-maintenance
+  # skill): the template repo Harmostes/templates (templates/fork-maintenance)
   # (code) + the config tier (defs, per-env data) — ALWAYS since phase 4
   # (#792). The chart renders ONLY the consumers (pool mounts +
   # HARMOSTES_EXTRA_CONFIGMAP_MOUNTS + the resolver). The payload key is
@@ -378,7 +378,7 @@ observability:
 # spec. Plugins reference in-image built-ins by bare name — no configMap refs.
 # Change a template here, release the chart, Flux reconciles.
 # workflowTemplates: REMOVED (three-tier phase 4, #792) — every template
-# ships from its own repo (Harmostes/harmostes-template-{fork-maintenance,
+# ships from the monorepo (Harmostes/templates, templates/{fork-maintenance,
 # pr-review,wiki-lint,noop}), wired by the deployment's Kustomizations.
 # The chart renders zero WorkflowTemplates by construction.
 # tasks: REMOVED (three-tier phase 4, #792) — task texts ride their

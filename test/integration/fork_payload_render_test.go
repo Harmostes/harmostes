@@ -2,7 +2,7 @@
 
 // fork payload posture (three-tier 3a #789 → phase 4 #792): WHO renders the
 // fork-maintenance engine ConfigMaps. Since phase 4 the chart NEVER renders
-// them — the template repo (tibrezus/harmostes-template-fork-maintenance:
+// them — the template repo (Harmostes/templates, templates/fork-maintenance:
 // scripts/checks/hooks/skill) and the config tier (defs) are the ONLY
 // writers; the chart renders ONLY the consumers: pool mounts,
 // HARMOSTES_EXTRA_CONFIGMAP_MOUNTS, the resolver mounts. The payload key is
@@ -94,7 +94,7 @@ func TestForkMaintenancePayloadChartRemovedFailsLoud(t *testing.T) {
 	if !strings.Contains(out, "must be 'external' (or empty) — chart payload mode was REMOVED") {
 		t.Fatalf("payload=chart: refusal does not name the removal or the new home; output:\n%s", out)
 	}
-	if !strings.Contains(out, "harmostes-template-fork-maintenance") {
+	if !strings.Contains(out, "Harmostes/templates (templates/fork-maintenance)") {
 		t.Fatalf("payload=chart: refusal does not name the engine's home repo; output:\n%s", out)
 	}
 }

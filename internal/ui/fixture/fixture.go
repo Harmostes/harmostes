@@ -551,7 +551,7 @@ func loadChartTemplate(namespace string) (*v1alpha1.WorkflowTemplate, error) {
 }
 
 // fixturePrReviewTemplate mirrors the template repo's CR shape
-// (tibrezus/harmostes-template-pr-review/template.yaml) structurally: same
+// (Harmostes/templates, templates/pr-review/template.yaml) structurally: same
 // nodes, same task-ConfigMap wiring, same reviewReady contract. The source
 // targets the fixture-convention repo (golden-owner/golden-repo — the
 // propose component tier's fake forge plays it); real deployments carry the

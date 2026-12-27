@@ -851,7 +851,7 @@ spec:
 # ── Fork-maintenance engine consumers (ADR-0011; phase 4: #792) ─────────────
 # The engine PAYLOAD (scripts/checks/hooks/skill = code; defs = per-env data)
 # is delivered by the deployment under the SAME names the mounts consume:
-#   - tibrezus/harmostes-template-fork-maintenance → scripts/checks/hooks/skill
+#   - Harmostes/templates (templates/fork-maintenance) → scripts/checks/hooks/skill
 #   - the config tier (harmostes-config overlays)   → defs
 # The chart renders ONLY the consumers — the worker-pool mounts +
 # HARMOSTES_EXTRA_CONFIGMAP_MOUNTS. (The fork-conflict-resolver is a
