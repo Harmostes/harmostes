@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.44](https://github.com/Harmostes/harmostes/compare/v1.12.43...v1.12.44) (2026-12-27)
+
+
+### Features
+
+* **chart:** export generic agent settings for workflow components ([#1176](https://github.com/Harmostes/harmostes/issues/1176)) ([6ae61b7](https://github.com/Harmostes/harmostes/commit/6ae61b77060c814eba14491caa12290d8356aca5))
+
 ## [1.12.43](https://github.com/Harmostes/harmostes/compare/v1.12.42...v1.12.43) (2026-12-27)
 
 
