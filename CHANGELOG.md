@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.43](https://github.com/Harmostes/harmostes/compare/v1.12.42...v1.12.43) (2026-12-27)
+
+
+### Bug Fixes
+
+* **rig-emit:** no LikeC4 keyword survives as an element ident; model.c4 is hook-stable ([#1102](https://github.com/Harmostes/harmostes/issues/1102)) ([efb80ae](https://github.com/Harmostes/harmostes/commit/efb80ae853767c60c3681a39613ff1a3f6d47b26))
+
 ## [1.12.42](https://github.com/Harmostes/harmostes/compare/v1.12.41...v1.12.42) (2026-12-26)
 
 
