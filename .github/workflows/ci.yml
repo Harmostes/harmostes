@@ -559,7 +559,7 @@ jobs:
               check(cm not in cms, f"{cm} still rendered — the engine payload is repo/config delivered")
 
           # The litellm-provider extension CM is ABSENT here by design: the
-          # resolver component moved to harmostes-template-fork-maintenance
+          # resolver component moved to Harmostes/templates (templates/fork-maintenance)
           # (ADR-0011 amendment 2026-11-03), whose CI carries the
           # incompleteness assertion against its own rendered CM.
           check("litellm-provider-extension" not in cms,
