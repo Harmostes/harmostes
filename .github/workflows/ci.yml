@@ -523,12 +523,11 @@ jobs:
 
       # Declarative-layer render assertions (ADR-0011; r1 review P8 — the
       # default render exercises NONE of the new templates, which is how four
-      # defects survived a green CI). Renders with the fork engine, resolver,
-      # fork defs and credentials ENABLED and asserts the artifacts are whole:
-      # engine scripts non-empty, the litellm extension's relative imports all
-      # resolve to rendered keys (incompleteness class), templates/tasks
-      # present, generic agent settings ConfigMap populated, no producer-less
-      # plugin volume.
+      # defects survived a green CI). Renders with forkMaintenance consumers
+      # and credentials ENABLED and asserts the artifacts are whole: templates/
+      # tasks absent (phase 4), the litellm extension untouched (template-repo
+      # component), generic agent-settings ConfigMap populated, no
+      # producer-less plugin volume.
       - name: helm template (declarative layer assertions)
         run: |
           helm template harmostes chart/ -f chart/ci/golden-values.yaml --set namespace=harmostes \

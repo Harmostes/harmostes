@@ -1,8 +1,10 @@
 # Golden-render fixture (#368-8) — a production-SHAPED but fictional values
 # file that exercises every gated template layer in one render:
 # fork-maintenance consumers (phase 4: the engine itself rides the template
-# repo), the conflict resolver (with its checksum annotations), credentials,
-# and the MR-bridge env. Phase 4 (#792): zero templates, zero task texts.
+# repo), the generic agent-settings ConfigMap (worker.agentModel /
+# litellmFallbacks / litellmPrimaryTimeoutS), credentials, and the MR-bridge
+# env. Phase 4 (#792): zero templates, zero task texts, zero resolver workload
+# (the resolver lives in Harmostes/templates).
 #
 # `make golden-update` renders this into chart/ci/golden/full.yaml; CI diffs
 # a fresh render against the committed golden, so any rendered-output change

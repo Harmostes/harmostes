@@ -275,7 +275,8 @@ forkMaintenance:
   # skill): the template repo Harmostes/templates (templates/fork-maintenance)
   # (code) + the config tier (defs, per-env data) — ALWAYS since phase 4
   # (#792). The chart renders ONLY the consumers (pool mounts +
-  # HARMOSTES_EXTRA_CONFIGMAP_MOUNTS + the resolver). The payload key is
+  # HARMOSTES_EXTRA_CONFIGMAP_MOUNTS + the generic agent-settings ConfigMap;
+  # the resolver workload is template-repo-delivered). The payload key is
   # accepted for transition compatibility: "external" (or empty) passes;
   # anything else fails the render (#504).
   payload: external
