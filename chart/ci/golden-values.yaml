@@ -31,14 +31,11 @@ skills:
 
 # Phase 4 (#792): the engine payload + defs ride the template repo / config
 # tier — the chart renders only consumers. The fixture keeps forkMaintenance
-# enabled to exercise the consumer render (mounts + env + resolver).
+# enabled to exercise the consumer render (mounts + env). The resolver
+# workload lives in the template repo and has NO chart values block: its model
+# comes from the generic harmostes-agent-settings ConfigMap below.
 forkMaintenance:
   enabled: true
-  resolver:
-    enabled: true
-    # Decision field with an obviously-test value — this fixture is the
-    # deployment for the golden render (ADR-0011 Amendment).
-    model: litellm/test/golden-resolver
 
 # Phase 4 (#792): workflowTemplates are repo-delivered — the fixture
 # carries none; the chart renders zero templates by construction.

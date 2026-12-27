@@ -36,9 +36,11 @@ workflow-core unifier (controller, worker pool, UI, generic machinery) —
 never a workflow-specific component. Configurations live in k8s-config as
 patches on the repo-delivered resources. Concretely (ADR-0011, Amendment
 2026-11-03): the fork-conflict-resolver's Deployment/Service/extension CM
-are delivered by `harmostes-template-fork-maintenance`, its model/resources
-are patches in k8s-config, and the chart's renderer + values block are
-deleted. Do not re-add workflow-specific workloads, payload, or decision
+are delivered by `harmostes-template-fork-maintenance`; its **model** comes
+from the chart-projected `harmostes-agent-settings` ConfigMap
+(worker.agentModel, consumed via envFrom — never set via a Deployment env
+patch), its **resources/other settings** are patches in k8s-config, and the
+chart's renderer + values block are deleted. Do not re-add workflow-specific workloads, payload, or decision
 defaults to this chart — the boundary is the localization requirement, not
 a convention. Ownership handover order when MOVING a component: flip the
 chart values off (prune) → deliver from the template repo → patch the

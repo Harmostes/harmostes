@@ -527,12 +527,12 @@ jobs:
       # fork defs and credentials ENABLED and asserts the artifacts are whole:
       # engine scripts non-empty, the litellm extension's relative imports all
       # resolve to rendered keys (incompleteness class), templates/tasks
-      # present, resolver model prefixed, no producer-less plugin volume.
+      # present, generic agent settings ConfigMap populated, no producer-less
+      # plugin volume.
       - name: helm template (declarative layer assertions)
         run: |
           helm template harmostes chart/ -f chart/ci/golden-values.yaml --set namespace=harmostes \
             --set forkMaintenance.enabled=true \
-            --set forkMaintenance.resolver.enabled=true \
             --set credentials[0].name=ci-test \
             --set credentials[0].template.type=Opaque \
             --set credentials[0].data[0].secretKey=k \
