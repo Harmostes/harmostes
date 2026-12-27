@@ -84,14 +84,32 @@ def sanitize(name: str) -> str:
     return ident or "unnamed"
 
 
+# The C4 grammar's own words. Used as an element identifier the parser fails
+# AT the declaration, and the failure cascades: every declaration after it is
+# lost, so one keyword ident surfaces as a storm of
+# "Could not resolve reference to Referenceable named …" errors.
+# Measured against likec4 1.62.0 (pinned in Dockerfile.worker), using
+# `likec4 validate --no-layout` and probing `<word> = container '<word>'` —
+# rejected as element identifiers (parse error or semantic "Reserved word").
+# Includes camelCase keywords reachable from kebab-case RIG names because
+# sanitize() camelCases after splitting, e.g. auto-layout -> autoLayout.
+# The guard is necessarily a snapshot of the grammar: keep this list measured,
+# not guessed — update it together with the likec4 pin.
+C4_RESERVED = frozenset({
+    "and", "autoLayout", "border", "color", "deploymentNode", "description", "descriptionFile", "dynamic", "dynamicPredicateGroup", "exclude", "extend", "extends", "false", "from", "global", "head", "icon", "iconColor", "iconPosition", "iconSize", "icons", "import", "include", "includeAncestors", "instanceOf", "is", "it", "kind", "likec4lib", "line", "link", "metadata", "multiple", "navigateTo", "not", "notation", "notes", "of", "opacity", "or", "order", "padding", "predicate", "predicateGroup", "rank", "rgb", "rgba", "self", "shape", "size", "sizing", "specification", "style", "styleGroup", "summary", "super", "tag", "tail", "technology", "textSize", "this", "title", "true", "variant", "view", "views", "where", "with",
+})
+
+
 def unique_ident(name: str, used: set[str]) -> str:
     """Generate a unique identifier from a name."""
     base = sanitize(name)
     if not base[0].islower() and not base[0] == "_":
         base = base[0].lower() + base[1:]
+    if base in C4_RESERVED:
+        base = f"{base}Element"   # camelCase: identifiers carry no underscores
     ident = base
     n = 2
-    while ident in used:
+    while ident in used or ident in C4_RESERVED:
         ident = f"{base}{n}"
         n += 1
     used.add(ident)
@@ -329,7 +347,17 @@ def generate_c4(rig: dict, source_dir: Path | None,
     lines.append("}")
     lines.append("")
 
-    return "\n".join(lines)
+    # Rstripped per PHYSICAL line. A doc comment is one entry of `lines`
+    # holding embedded newlines, so rstripping the entries leaves trailing
+    # spaces on every interior line of a multi-line description — which is
+    # what the instance's `trailing-whitespace` hook then rewrites on a
+    # human commit, so the arch workflow's bytes and a reviewer's bytes
+    # differ for the same rig.db. C4 has no trailing-space semantics.
+    text = "\n".join(line.rstrip() for line in "\n".join(lines).split("\n"))
+    # Exactly one trailing newline: instances run an `end-of-file-fixer`
+    # pre-commit hook, so an artifact without one is rewritten on the first
+    # human commit — the same generator-vs-hook divergence as the padding.
+    return text.rstrip("\n") + "\n"
 
 
 # ── Entry point ───────────────────────────────────────────────────────
@@ -395,7 +423,7 @@ def main() -> None:
         Path(args.output).write_text(c4_text)
         print(f"[rig-to-c4] wrote {args.output} ({len(c4_text)} bytes)", file=sys.stderr)
     else:
-        print(c4_text)
+        sys.stdout.write(c4_text)
 
 
 if __name__ == "__main__":

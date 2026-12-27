@@ -13,7 +13,7 @@ files:
   rig/extractors/generic.py rig/extractors/go.py rig/extractors/__init__.py
   rig/extractors/npm.py rig/extractors/python.py rig/extractors/zig.py
 # harmostes-owned, NOT vendored: rig-brief.py, rig-to-c4.py, rig-emit.sh,
-# test_validator.py, test_brief.py
+# test_validator.py, test_brief.py, test_rig_to_c4.py
 # Upstream .py files deliberately NOT vendored (the vendor-sync step asserts
 # upstream's .py set minus the vendored set never exceeds this list — an
 # addition upstream is a sync DECISION):

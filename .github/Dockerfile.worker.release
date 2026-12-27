@@ -34,7 +34,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 \
         libpango-1.0-0 libcairo2 libasound2 fonts-liberation \
     && apt-get clean && rm -rf /var/lib/apt/lists/* \
-    && npm install -g markdownlint-cli2 @mermaid-js/mermaid-cli likec4 \
+    && npm install -g markdownlint-cli2 @mermaid-js/mermaid-cli likec4@1.62.0 \
     && npx -y puppeteer browsers install chrome \
     && python3 -m pip install --no-cache-dir --break-system-packages pyyaml mdlint-obsidian
 
