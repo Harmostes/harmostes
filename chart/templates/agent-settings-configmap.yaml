@@ -1,0 +1,28 @@
+# Generic agent settings — the single rendered projection of the fleet's
+# worker.agentModel / litellmFallbacks / litellmPrimaryTimeoutS values.
+#
+# The worker pool consumes these directly as env; template-repo workflow
+# components that run their own pi session (the fork-conflict-resolver) consume
+# this ConfigMap instead of carrying a workflow-specific model pin. Template
+# workloads reference it via envFrom (templates/fork-maintenance/resolver.yaml):
+# one decision value, one rendered source, no drift between the fleet default
+# and the resolver's model. An empty value renders no key; consumers must fail
+# loudly when the generic model is absent.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: harmostes-agent-settings
+  namespace: {{ .Values.namespace }}
+  labels:
+    app.kubernetes.io/name: harmostes
+    app.kubernetes.io/component: agent-settings
+data:
+{{- if .Values.worker.agentModel }}
+  HARMOSTES_AGENT_MODEL: {{ .Values.worker.agentModel | quote }}
+{{- end }}
+{{- if .Values.worker.litellmFallbacks }}
+  LITELLM_FALLBACKS: {{ .Values.worker.litellmFallbacks | quote }}
+{{- end }}
+{{- if .Values.worker.litellmPrimaryTimeoutS }}
+  LITELLM_PRIMARY_TIMEOUT_S: {{ .Values.worker.litellmPrimaryTimeoutS | quote }}
+{{- end }}

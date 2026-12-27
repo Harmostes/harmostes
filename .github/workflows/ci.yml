@@ -523,16 +523,15 @@ jobs:
 
       # Declarative-layer render assertions (ADR-0011; r1 review P8 — the
       # default render exercises NONE of the new templates, which is how four
-      # defects survived a green CI). Renders with the fork engine, resolver,
-      # fork defs and credentials ENABLED and asserts the artifacts are whole:
-      # engine scripts non-empty, the litellm extension's relative imports all
-      # resolve to rendered keys (incompleteness class), templates/tasks
-      # present, resolver model prefixed, no producer-less plugin volume.
+      # defects survived a green CI). Renders with forkMaintenance consumers
+      # and credentials ENABLED and asserts the artifacts are whole: templates/
+      # tasks absent (phase 4), the litellm extension untouched (template-repo
+      # component), generic agent-settings ConfigMap populated, no
+      # producer-less plugin volume.
       - name: helm template (declarative layer assertions)
         run: |
           helm template harmostes chart/ -f chart/ci/golden-values.yaml --set namespace=harmostes \
             --set forkMaintenance.enabled=true \
-            --set forkMaintenance.resolver.enabled=true \
             --set credentials[0].name=ci-test \
             --set credentials[0].template.type=Opaque \
             --set credentials[0].data[0].secretKey=k \
@@ -589,6 +588,16 @@ jobs:
           # exists to kill.
           check(env_vals.get("LITELLM_PRIMARY_TIMEOUT_S") == "77",
                 f"failover deadline must render into the pool env (got {env_vals.get('LITELLM_PRIMARY_TIMEOUT_S')!r})")
+          # Generic agent settings ConfigMap: the template-repo resolver
+          # consumes the same decision values via envFrom; an unrendered key
+          # would silently strip the resolver to a broken fallback model.
+          agent_cm = cms.get("harmostes-agent-settings", {})
+          check(agent_cm.get("HARMOSTES_AGENT_MODEL") == "litellm/test/golden-model",
+                f"generic agent settings CM must carry HARMOSTES_AGENT_MODEL (got {agent_cm!r})")
+          check(agent_cm.get("LITELLM_FALLBACKS") == '{"test/golden-model": ["test/golden-fallback"]}',
+                f"generic agent settings CM must carry LITELLM_FALLBACKS (got {agent_cm.get('LITELLM_FALLBACKS')!r})")
+          check(agent_cm.get("LITELLM_PRIMARY_TIMEOUT_S") == "77",
+                f"generic agent settings CM must carry LITELLM_PRIMARY_TIMEOUT_S (got {agent_cm.get('LITELLM_PRIMARY_TIMEOUT_S')!r})")
           try:
               check(int(env_vals["LITELLM_PRIMARY_TIMEOUT_S"]) < 120,
                     "failover deadline must be < 120s (pi's HTTP wall) — a shift that cannot land inside the wall is the stuck-on-local shape")

@@ -1,8 +1,10 @@
 # Golden-render fixture (#368-8) — a production-SHAPED but fictional values
 # file that exercises every gated template layer in one render:
 # fork-maintenance consumers (phase 4: the engine itself rides the template
-# repo), the conflict resolver (with its checksum annotations), credentials,
-# and the MR-bridge env. Phase 4 (#792): zero templates, zero task texts.
+# repo), the generic agent-settings ConfigMap (worker.agentModel /
+# litellmFallbacks / litellmPrimaryTimeoutS), credentials, and the MR-bridge
+# env. Phase 4 (#792): zero templates, zero task texts, zero resolver workload
+# (the resolver lives in Harmostes/templates).
 #
 # `make golden-update` renders this into chart/ci/golden/full.yaml; CI diffs
 # a fresh render against the committed golden, so any rendered-output change
@@ -31,14 +33,11 @@ skills:
 
 # Phase 4 (#792): the engine payload + defs ride the template repo / config
 # tier — the chart renders only consumers. The fixture keeps forkMaintenance
-# enabled to exercise the consumer render (mounts + env + resolver).
+# enabled to exercise the consumer render (mounts + env). The resolver
+# workload lives in the template repo and has NO chart values block: its model
+# comes from the generic harmostes-agent-settings ConfigMap below.
 forkMaintenance:
   enabled: true
-  resolver:
-    enabled: true
-    # Decision field with an obviously-test value — this fixture is the
-    # deployment for the golden render (ADR-0011 Amendment).
-    model: litellm/test/golden-resolver
 
 # Phase 4 (#792): workflowTemplates are repo-delivered — the fixture
 # carries none; the chart renders zero templates by construction.
@@ -83,6 +82,10 @@ worker:
   # the deployment decides the real cap).
   job:
     agentSessionCap: "2"
+  # Generic agent settings (the harmostes-agent-settings ConfigMap shape pin):
+  # obviously-test values; the deployment decides the real model/chain.
+  agentModel: "litellm/test/golden-model"
+  litellmFallbacks: '{"test/golden-model": ["test/golden-fallback"]}'
   # Failover deadline (owner directive 2026-11-14, reactiveness): rendered
   # as LITELLM_PRIMARY_TIMEOUT_S — the proxy-side shift bound the
   # litellm-provider attaches to chained models (timeout + num_retries 0).
