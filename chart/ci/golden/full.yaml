@@ -40,6 +40,31 @@ metadata:
     app.kubernetes.io/component: ui
 
 ---
+# Source: harmostes/templates/agent-settings-configmap.yaml
+# Generic agent settings — the single rendered projection of the fleet's
+# worker.agentModel / litellmFallbacks / litellmPrimaryTimeoutS values.
+#
+# The worker pool consumes these directly as env; template-repo workflow
+# components that run their own pi session (the fork-conflict-resolver) consume
+# this ConfigMap instead of carrying a workflow-specific model pin. Template
+# workloads reference it via envFrom (templates/fork-maintenance/resolver.yaml):
+# one decision value, one rendered source, no drift between the fleet default
+# and the resolver's model. An empty value renders no key; consumers must fail
+# loudly when the generic model is absent.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: harmostes-agent-settings
+  namespace: harmostes-ci
+  labels:
+    app.kubernetes.io/name: harmostes
+    app.kubernetes.io/component: agent-settings
+data:
+  HARMOSTES_AGENT_MODEL: "litellm/test/golden-model"
+  LITELLM_FALLBACKS: "{\"test/golden-model\": [\"test/golden-fallback\"]}"
+  LITELLM_PRIMARY_TIMEOUT_S: "77"
+
+---
 # Source: harmostes/templates/ui-platforms-configmap.yaml
 apiVersion: v1
 kind: ConfigMap
@@ -646,6 +671,15 @@ spec:
             # Empty renders no env = no bound (the inert default).
             - name: HARMOSTES_AGENT_SESSION_CAP
               value: "2"
+            # The generic agent model (owner directive 2026-10-25): one
+            # knob for every workflow; per-workflow spec.model overrides.
+            - name: HARMOSTES_AGENT_MODEL
+              value: "litellm/test/golden-model"
+            # The litellm-provider chain override (JSON) — the ops surface
+            # for fallback flips without a release; replaces the baked
+            # table wholesale.
+            - name: LITELLM_FALLBACKS
+              value: "{\"test/golden-model\": [\"test/golden-fallback\"]}"
             # The litellm-provider failover deadline (seconds) — the
             # reactiveness lever (owner directive 2026-11-14): chained
             # models carry `timeout` + `num_retries: 0`, so a busy/silent
