@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.46](https://github.com/Harmostes/harmostes/compare/v1.12.45...v1.12.46) (2026-12-29)
+
+
+### Features
+
+* **agent:** retire the standalone harmostes.py primitive ([#1020](https://github.com/Harmostes/harmostes/issues/1020)) ([#1183](https://github.com/Harmostes/harmostes/issues/1183)) ([1b7129c](https://github.com/Harmostes/harmostes/commit/1b7129c051974c93af9bc5738daf75424bbbbbae))
+
 ## [1.12.45](https://github.com/Harmostes/harmostes/compare/v1.12.44...v1.12.45) (2026-12-27)
 
 
