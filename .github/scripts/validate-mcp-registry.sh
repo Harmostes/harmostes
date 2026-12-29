@@ -17,10 +17,15 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 asset="mcp-publisher_linux_amd64.tar.gz"
-curl -sSL -o "$TMP/$asset" \
-  "https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}/${asset}"
-got="$(sha256sum "$TMP/$asset" | cut -d' ' -f1)"
-[ "$got" = "$MCP_PUBLISHER_SHA256" ] || { echo "::error::mcp-publisher sha256 mismatch (got $got)" >&2; exit 1; }
+url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}/${asset}"
+got=""
+for attempt in 1 2 3; do
+  curl -sSL --retry 5 --retry-delay 5 --retry-all-errors -o "$TMP/$asset" "$url"
+  got="$(sha256sum "$TMP/$asset" | cut -d' ' -f1)"
+  [ "$got" = "$MCP_PUBLISHER_SHA256" ] && break
+  [ "$attempt" = 3 ] || { echo "::warning::mcp-publisher sha256 mismatch on attempt $attempt (got $got) — re-downloading" >&2; sleep 5; }
+done
+[ "$got" = "$MCP_PUBLISHER_SHA256" ] || { echo "::error::mcp-publisher sha256 mismatch after 3 attempts (got $got; if upstream rotated the asset, bump MCP_PUBLISHER_SHA256 deliberately)" >&2; exit 1; }
 tar xzf "$TMP/$asset" -C "$TMP"
 MP="$TMP/mcp-publisher"; chmod +x "$MP"
 
