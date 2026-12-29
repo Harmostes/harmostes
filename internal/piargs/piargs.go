@@ -18,11 +18,15 @@ import (
 
 //go:generate go run ./gen
 
-// RenderExtensions renders the extension single-source into its two consumed
-// forms (#339): the JSON artifact (extensions.json) and the generated block
-// for harmostes.py — same bytes the generator writes, so go test IS the drift
-// check (regenerate, compare, red on any drift; no CI surgery, no scrape).
-func RenderExtensions() (jsonArtifact []byte, pyBlock []byte, err error) {
+// RenderExtensions renders the extension single-source into its consumed
+// form (#339): the checked-in JSON artifact (extensions.json). Tests and
+// drift checks compare the committed bytes against this render — go test IS
+// the drift check (regenerate, compare, red on any drift). The second
+// consumer this once served — the generated EXTENSIONS_MANIFEST block
+// spliced into the standalone harmostes.py primitive — is gone (#1020:
+// the primitive retired; cmd/harmostes-agent is the only task→gate→feedback
+// entry point).
+func RenderExtensions() (jsonArtifact []byte, err error) {
 	type manifest struct {
 		Extensions []string          `json:"extensions"`
 		Tools      map[string]string `json:"tools"`
@@ -30,22 +34,13 @@ func RenderExtensions() (jsonArtifact []byte, pyBlock []byte, err error) {
 	m := manifest{Extensions: slices.Clone(Extensions), Tools: extensionTools}
 	jsonArtifact, err = json.MarshalIndent(m, "", "  ")
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	jsonArtifact = append(jsonArtifact, '\n')
-	// The py form is the block BETWEEN the generated-extension markers in
-	// harmostes.py — which sit inside main(), so every line carries the
-	// four-space statement indent. The markers' own indent comes from the
-	// surrounding file; this function owns everything between them.
-	py, err := json.MarshalIndent(m, "", "    ")
-	if err != nil {
-		return nil, nil, err
-	}
-	pyBlock = []byte("    EXTENSIONS_MANIFEST = " + strings.ReplaceAll(string(py), "\n", "\n    ") + "\n    ")
-	return jsonArtifact, pyBlock, nil
+	return jsonArtifact, nil
 }
 
-// harmostes.py (the standalone primitive's pi invocation). The
+// both worker Dockerfiles' COPY block. The
 // TestExtensionsSingleSource test fails any drift between them — an
 // extension named here but missing from an image takes down every agent
 // that loads it, and one missing from PiArgs is silently unavailable
@@ -60,8 +55,7 @@ func RenderExtensions() (jsonArtifact []byte, pyBlock []byte, err error) {
 // and the fleet runs exactly as if nothing was added. Mode (3) is
 // covered by the shipped config file (extensions/sol-pi/sol-pi.json,
 // schema-checked at image build) + the "pi extensions:" startup log line
-// (LoadedExtensions, mirrored in harmostes.py) making the resolved set
-// visible per run.
+// (LoadedExtensions) making the resolved set visible per run.
 //
 // Provenance: litellm-provider, rig-query, and turn-budget are IN-TREE
 // (extensions/<name>, COPY'd); sol-pi is a VENDORED third-party checkout
@@ -79,8 +73,8 @@ var Extensions = []string{
 
 // LoadedExtensions reports the extensions that exist on THIS image — the
 // same stat pre-flight buildPiArgs applies before emitting -e. ALL THREE
-// agent entry points log it at startup (worker pipeline, standalone
-// agent primitive, harmostes.py): per-run evidence of which extension
+// agent entry points log it at startup (worker pipeline, the standalone
+// harmostes-agent primitive): per-run evidence of which extension
 // set — and therefore which tool pipeline, e.g. sol-pi's wrapped
 // edit/write/bash — was actually in effect (#425 r1; r3 pillar 8). An
 // EMPTY result is the degrade signal: callers log it as a warning, not
