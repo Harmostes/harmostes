@@ -145,9 +145,10 @@ func scopeConfigJSON(r *http.Request, tmpl *v1alpha1.WorkflowTemplate) ([]byte, 
 
 // handleWorkflowCreate handles POST /workflows — instance creation under
 // ADR-0012 §5: a thin template instance (name + templateRef + schedule + the
-// template's declared scope params). Templates themselves are chart values
-// (ADR-0011) and are never mutated in-cluster; template changes compose MRs
-// against their git source.
+// template's declared scope params). Repo-delivered templates are never
+// mutated in-cluster (refused loudly, ADR-0012 2026-12-16); their shape
+// changes compose MRs against the git source. Cluster-native templates are
+// the UI's authoring surface (Save = CR write).
 //
 // #1087 (canvas throwaway-CR test loop) extends the SAME form post with an
 // optional specShape field: the editor's local template-shaped document
