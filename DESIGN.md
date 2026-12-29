@@ -69,8 +69,9 @@ unbundled `static/js/code-island-glue.js`.
 
 Island visual rules: colors come exclusively from `tokens.css`, read live
 via computed styles (the theme toggle re-maps without reload — no color
-literals in the island); monospace per the identifier rule; no minimap. The
-document renders **read-only** first (editing lands with #418's MR-bridge);
+literals in the island); monospace per the identifier rule; no minimap. Editing
+is live (ADR-0012 2026-12-16: cluster-native Save = CR write; repo-delivered
+renders read-only with the MR-bridge propose as the escape hatch);
 validation markers and schema completion come from `/api/schema`, never a
 hand-written schema.
 

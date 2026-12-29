@@ -10,7 +10,7 @@ Platform operators and engineers who manage automation workflows harmostes runs 
 
 ## Product Purpose
 
-Harmostes UI is the observability surface for the harmostes automation platform. It shows what the system is doing: which Attempts are running, what phase they are in, what the agent said and did, whether the gate passed, and where it broke. Templates are code-first (chart values, ADR-0011); the UI composes thin workflow instances from them (ADR-0012) and never mutates a template — shape changes go through git MRs with Flux as the source of truth. Its core job is visibility: make the opaque (agent sessions, gate evaluations, orchestration history) readable.
+Harmostes UI is the observability surface for the harmostes automation platform. It shows what the system is doing: which Attempts are running, what phase they are in, what the agent said and did, whether the gate passed, and where it broke. Templates come in two provenance classes (ADR-0012, 2026-12-16): **cluster-native** — authored in the UI, Save = CR write, revisioned by the history recorder; **repo-delivered** — code in the repo, Flux-owned; the UI renders it read-only, with the MR-bridge propose as the human escape hatch; **Export** — the promotion of a *saved* cluster-native template into the repository — is the sole UI path into the repo. The UI composes thin workflow instances from templates of either class (ADR-0012). Its core job is visibility: make the opaque (agent sessions, gate evaluations, orchestration history) readable.
 
 ## Brand Personality
 
@@ -39,7 +39,7 @@ Honest: show what happened, not what looks good. Failed runs are red. Broken pip
 
 4. **Read the machine, not the marketing.** Raw output over summaries. Gate stderr over "validation failed." Tool call results over "tool completed." The UI surfaces what the system produced, unedited.
 
-5. **Compose, don't mutate.** The UI creates thin workflow instances — templateRef plus exactly the scope the template declares — and never mutates shapes: templates are chart values (ADR-0011); template changes compose a git MR, and Flux reconciliation stays the source of truth. Every creation is owner-stamped server-side from the session identity: what you create, you see; nothing else.
+5. **Compose, don't mutate what Flux owns.** The UI creates thin workflow instances — templateRef plus exactly the scope the template declares — and never mutates a **repo-delivered** template in-cluster (in-cluster CR edits on Flux-labeled templates are refused loudly, ADR-0012 2026-12-16); shape changes there go through the propose MR bridge (the escape hatch) with Flux reconciliation as the source of truth — Export does not serve this class (it is the cluster-native → repo promotion path). Cluster-native templates are the UI's own authoring surface: Save = CR write, instant, revisioned. Every creation is owner-stamped server-side from the session identity: what you create, you see; nothing else.
 
 ## Accessibility
 

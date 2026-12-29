@@ -53,11 +53,12 @@ const (
 
 	// TemplateRevisionsAnnotation carries a WorkflowTemplate's revision
 	// history as JSON ([]TemplateRevision, ascending, head = the live spec).
-	// The template-history recorder (controller) appends an entry whenever
-	// Flux delivers a spec change (ADR-0012 §5: git is the authoring source;
-	// this annotation is the system's record of what landed — the UI reads
-	// it, and never writes templates). Bounded: the recorder keeps the most
-	// recent MaxTemplateRevisions entries.
+	// The template-history recorder (controller) appends an entry on any
+	// spec change — Flux delivering a merged MR, or a cluster-native save
+	// writing the CR (ADR-0012 §5 and the 2026-12-16 provenance ruling:
+	// git stays the authoring source for repo-delivered templates; the UI
+	// reads this annotation, it never edits it). Bounded: the recorder
+	// keeps the most recent MaxTemplateRevisions entries.
 	TemplateRevisionsAnnotation = "template.harmostes.dev/revisions"
 
 	// TemplatePendingLandingAnnotation stashes a signed push webhook's

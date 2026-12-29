@@ -16,13 +16,16 @@ import (
 	v1alpha1 "github.com/Harmostes/harmostes/api/v1alpha1"
 )
 
-// TemplateHistoryReconciler records what git delivered: whenever a
-// WorkflowTemplate's spec changes (Flux reconciled a merged MR/chart
-// release — ADR-0012 §5), the previous-to-current append lands in the
+// TemplateHistoryReconciler records spec history: whenever a
+// WorkflowTemplate's spec changes — Flux reconciling a merged MR/chart
+// release, or a cluster-native save writing the CR (ADR-0012 §5 and the
+// 2026-12-16 provenance ruling) — the previous-to-current append lands in the
 // TemplateRevisionsAnnotation, feeding the UI's topology diff and version
-// switcher. Git is the authoring source of truth; this annotation is the
-// system's bounded on-cluster record of it — the UI reads history, it
-// never writes templates.
+// switcher. The annotation is the system's bounded on-cluster record of
+// SPEC HISTORY — from Flux-delivered MRs and from cluster-native saves
+// alike (the recorder picks up any spec change). Git stays the authoring
+// source of truth for repo-delivered templates; cluster-native authoring
+// writes templates directly as CRs (#1111).
 //
 // Loop safety: the reconcile writes ONLY the annotation, and the guard
 // compares specs, not generations — an annotation-only update reconciles,

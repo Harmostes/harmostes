@@ -143,9 +143,10 @@ func (s *Server) handleWorkflowTrigger(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleWorkflowDelete removes the instance CR. The object is composition,
-// not state: templates live in chart values / git (ADR-0011), and the runs
-// history lives on Attempts and the timeline store, so deletion is a
-// catalog operation, not a data destroy.
+// not state: templates live in the cluster (cluster-native CRs) or in git
+// (repo-delivered, ADR-0012 provenance classes), and the runs history lives
+// on Attempts and the timeline store, so deletion is a catalog operation,
+// not a data destroy.
 func (s *Server) handleWorkflowDelete(w http.ResponseWriter, r *http.Request) {
 	const action = "delete"
 	wf, ok := s.operableWorkflow(w, r, action)
