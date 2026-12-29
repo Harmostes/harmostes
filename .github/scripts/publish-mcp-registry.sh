@@ -28,11 +28,20 @@ trap 'rm -rf "$TMP"' EXIT
 
 # --- pin + verify the publisher binary --------------------------------------
 asset="mcp-publisher_linux_amd64.tar.gz"
-curl -sSL -o "$TMP/$asset" \
-  "https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}/${asset}"
+url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}/${asset}"
 want="$MCP_PUBLISHER_SHA256"
-got="$(sha256sum "$TMP/$asset" | cut -d' ' -f1)"
-[ "$got" = "$want" ] || { echo "::error::mcp-publisher $MCP_PUBLISHER_VERSION sha256 mismatch (got $got)" >&2; exit 1; }
+# A CDN hiccup can serve a corrupted byte stream that curl still reports as
+# OK — the sha256 gate is the catcher. Re-download on mismatch before
+# failing: a mismatch that survives 3 fresh downloads is a real rotation
+# (deliberate pin bump, reviewed), a transient one must not red the rail.
+got=""
+for attempt in 1 2 3; do
+  curl -sSL --retry 5 --retry-delay 5 --retry-all-errors -o "$TMP/$asset" "$url"
+  got="$(sha256sum "$TMP/$asset" | cut -d' ' -f1)"
+  [ "$got" = "$want" ] && break
+  [ "$attempt" = 3 ] || { echo "::warning::mcp-publisher sha256 mismatch on attempt $attempt (got $got) — re-downloading" >&2; sleep 5; }
+done
+[ "$got" = "$want" ] || { echo "::error::mcp-publisher $MCP_PUBLISHER_VERSION sha256 mismatch after 3 attempts (got $got; if upstream rotated the asset, bump MCP_PUBLISHER_SHA256 deliberately)" >&2; exit 1; }
 tar xzf "$TMP/$asset" -C "$TMP"
 MP="$TMP/mcp-publisher"
 chmod +x "$MP"
