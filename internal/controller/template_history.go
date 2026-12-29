@@ -20,9 +20,11 @@ import (
 // WorkflowTemplate's spec changes (Flux reconciled a merged MR/chart
 // release — ADR-0012 §5), the previous-to-current append lands in the
 // TemplateRevisionsAnnotation, feeding the UI's topology diff and version
-// switcher. Git is the authoring source of truth; this annotation is the
-// system's bounded on-cluster record of it — the UI reads history, it
-// never writes templates.
+// switcher. The annotation is the system's bounded on-cluster record of
+// SPEC HISTORY — from Flux-delivered MRs and from cluster-native saves
+// alike (the recorder picks up any spec change). Git stays the authoring
+// source of truth for repo-delivered templates; cluster-native authoring
+// writes templates directly as CRs (#1111).
 //
 // Loop safety: the reconcile writes ONLY the annotation, and the guard
 // compares specs, not generations — an annotation-only update reconciles,
