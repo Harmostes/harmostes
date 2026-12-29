@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.47](https://github.com/Harmostes/harmostes/compare/v1.12.46...v1.12.47) (2026-12-29)
+
+
+### Bug Fixes
+
+* **skills:** bump pinned skills rev to 76034eac9a854df8433b39a86aaad0f94c8288c8 (values.yaml + .agents gitlink, kept coherent) ([#1181](https://github.com/Harmostes/harmostes/issues/1181)) ([12eb2f3](https://github.com/Harmostes/harmostes/commit/12eb2f3183f37f051466d6f20dbc2c3f98560f95))
+
 ## [1.12.46](https://github.com/Harmostes/harmostes/compare/v1.12.45...v1.12.46) (2026-12-29)
 
 
