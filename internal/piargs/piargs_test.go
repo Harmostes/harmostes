@@ -159,36 +159,25 @@ func TestPiArgsDropsMissingExtension(t *testing.T) {
 	}
 }
 
-// The extension list is load-bearing in FOUR places: PiArgs (-e), both worker
-// Dockerfiles (COPY), and harmostes.py (the standalone primitive). Drift in
-// any of them is fleet-wide — a missing COPY kills every agent at pi startup,
-// a missing -e silently drops the tool (#338 r9). This test pins them all.
+// The extension list is load-bearing in THREE places: PiArgs (-e) and both
+// worker Dockerfiles (COPY). Drift in any of them is fleet-wide — a missing
+// COPY kills every agent at pi startup, a missing -e silently drops the tool
+// (#338 r9). This test pins them all.
 //
-// #339: harmostes.py's manifest is GENERATED (RenderExtensions → the marked
-// block; extensions.json is the checked-in artifact). The drift check is the
-// render itself — regenerate, compare bytes, red on any drift — replacing
-// the old strings.Contains scrapes, which a reordered or reformatted dict
-// literal could satisfy while the semantics drifted.
+// #339: extensions.json is GENERATED (RenderExtensions → the checked-in
+// artifact). The drift check is the render itself — regenerate, compare
+// bytes, red on any drift — replacing the old strings.Contains scrapes,
+// which a reordered or reformatted dict literal could satisfy while the
+// semantics drifted. (The third consumer this once pinned — the generated
+// block in the standalone harmostes.py primitive — is gone, #1020.)
 func TestExtensionsSingleSource(t *testing.T) {
-	// The generated forms must match the committed bytes exactly.
-	jsonArtifact, pyBlock, err := RenderExtensions()
+	// The generated form must match the committed bytes exactly.
+	jsonArtifact, err := RenderExtensions()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := mustRead(t, "extensions.json"); string(got) != string(jsonArtifact) {
 		t.Errorf("extensions.json is stale — run `go generate ./internal/piargs`\nwant:\n%s\ngot:\n%s", jsonArtifact, got)
-	}
-	py := string(mustRead(t, "../../harmostes.py"))
-	const (
-		begin = "# BEGIN GENERATED EXTENSIONS (go generate ./internal/piargs — do not edit)"
-		end   = "# END GENERATED EXTENSIONS"
-	)
-	i, j := strings.Index(py, begin), strings.Index(py, end)
-	if i < 0 || j < 0 {
-		t.Fatalf("harmostes.py: generated-extension markers missing — the primitive's manifest is not generated anymore")
-	}
-	if got := py[i+len(begin)+1 : j]; string(pyBlock) != got {
-		t.Errorf("harmostes.py generated block is stale — run `go generate ./internal/piargs`\nwant:\n%s\ngot:\n%s", pyBlock, got)
 	}
 	// Structural scrapes stay for the Dockerfiles (COPY lines are layout,
 	// not generated): a missing COPY kills every agent at pi startup.
@@ -331,15 +320,6 @@ func TestSolPiProfileSingleSource(t *testing.T) {
 	if got := strings.Count(gate, "sol-pi trust gate arm"); got < 4 {
 		t.Errorf("trust gate arms must wire their failure exits (found %d named failure paths)", got)
 	}
-	// The standalone primitive mirrors --no-approve OUTSIDE the generated
-	// extension markers — TestExtensionsSingleSource cannot see it there
-	// (r7 pillar 9): the invocation-plane control must hold on every entry
-	// point.
-	py := string(mustRead(t, "../../harmostes.py"))
-	if !strings.Contains(py, `"--no-approve",`) {
-		t.Errorf("harmostes.py pi_args must carry --no-approve — the invocation-plane control must hold on every entry point")
-	}
-
 	// Vendored provenance: the checkout records where it came from, so a
 	// bump has a protocol and an audit trail (UPSTREAM.md). The provenance
 	// LINE, not any 40-char hex word anywhere in the file (r3 pillar 9b).
@@ -524,26 +504,6 @@ func TestRigGraphPathSingleSource(t *testing.T) {
 	want := `resolveRigDbCandidates(undefined, ["` + RigGraphPath + `"])`
 	if !strings.Contains(idx, want) {
 		t.Errorf("rig-query index.ts does not probe %s — the extension's container list and the worker pre-flight have drifted apart (want %q in the candidates call)", RigGraphPath, want)
-	}
-}
-
-// TestHarmostesPyHasNoStaleExtensions is the REVERSE containment half
-// (r28 P2 LOW): TestExtensionsSingleSource checks Go ⊆ python; this asserts
-// python ⊆ Go — a stale extra in harmostes.py (extension removed from the
-// image but still mirrored) would otherwise pass every gate while the
-// primitive loads a dead path.
-func TestHarmostesPyHasNoStaleExtensions(t *testing.T) {
-	py := string(mustRead(t, "../../harmostes.py"))
-	allowed := map[string]bool{}
-	for _, ext := range Extensions {
-		allowed[ext] = true
-	}
-	for _, m := range strings.Split(py, "\n") {
-		for _, tok := range strings.Split(m, "\"") {
-			if strings.HasPrefix(tok, "/extensions/") && !allowed[tok] {
-				t.Errorf("harmostes.py references %q which piargs.Extensions does not carry — a stale mirror entry", tok)
-			}
-		}
 	}
 }
 

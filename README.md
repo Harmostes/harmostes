@@ -77,7 +77,6 @@ for the precise terms.
 ## Repository layout
 
 ```
-harmostes.py            # the RPC primitive: task → gate → feedback (proven, standalone)
 CONTEXT.md              # canonical glossary — read first
 api/v1alpha1/           # Workflow + Pipeline CRD Go types
 chart/                  # the Helm chart (controller, worker, ui)
@@ -89,11 +88,12 @@ examples/               # task-template + platform notes (workflow creation live
 
 ## The primitive (standalone)
 
-`harmostes.py` is usable on its own — the task→gate→feedback loop over a
-`pi --mode rpc` subprocess:
+`harmostes-agent` is usable on its own — the task→gate→feedback loop over a
+`pi --mode rpc` subprocess (the same binary the worker image bakes; it
+replaced the standalone `harmostes.py` primitive, #1020):
 
 ```bash
-harmostes task \
+harmostes-agent task \
   --skill /skills/wiki/SKILL.md --model litellm/zai/anthropic/glm-5.3-flash --tools read,bash,edit,grep \
   --workdir /repo --task-file task.txt \
   --gate "bash gate.sh /repo" \
