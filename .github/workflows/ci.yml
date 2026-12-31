@@ -81,7 +81,7 @@ jobs:
       # fails the leg. The action installs the pinned lint version and
       # honors the go.mod toolchain (same as every leg above).
       - name: golangci-lint (zero-baseline)
-        uses: golangci/golangci-lint-action@v8
+        uses: golangci/golangci-lint-action@v10
         with:
           version: v2.13.2
           args: --timeout 5m
