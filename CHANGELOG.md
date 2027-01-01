@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.50](https://github.com/Harmostes/harmostes/compare/v1.12.49...v1.12.50) (2027-01-01)
+
+
+### Features
+
+* **skills:** sync-skills materializes the linked harmostes skill submodule ([#1212](https://github.com/Harmostes/harmostes/issues/1212)) ([d964500](https://github.com/Harmostes/harmostes/commit/d964500d20dcb8f784c9626607c207ad399f034f))
+
 ## [1.12.49](https://github.com/Harmostes/harmostes/compare/v1.12.48...v1.12.49) (2027-01-01)
 
 
