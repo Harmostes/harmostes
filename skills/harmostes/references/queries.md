@@ -88,9 +88,15 @@ PR-scoped pi session lineages: the session store is keyed
 stable `harmostes-<pr>` session id, publish back post-run; resumed runs
 get a delta prompt, and the identical prefix gives provider KV-cache
 hits across review rounds. The worker also persists a per-attempt copy
-in Redis/valkey (`pr-review-rhesadox:<runId>:session` / `:pi-session`,
-hash field `data`, double-JSON-encoded — read with
-`redis-cli --raw HGET <key> data` + two `json.loads`).
+in the Dapr state store (`statestore`, Valkey behind it):
+`<workflow>:<run>:session` holds the harness transcript JSON (the UI's
+session view); `<workflow>:<run>:pi-session` holds only the tiny metadata
+blob (`bytes`, `savedAt`, tool-usage counts — the UI's O(1) fork-button
+probe, written AFTER the payload); and `<workflow>:<run>:pi-session/data`
+holds the redacted pi JSONL as a JSON-quoted string prefixed `gz1:` —
+JSON-decode the string, drop the marker, base64-decode, gunzip. Don't
+decode that by hand: the UI route
+`/runs/<attempt>/runs/<run>/pi-session` already serves the decoded JSONL.
 
 ## Kernel internals — worker/controller logs (kubectl)
 
