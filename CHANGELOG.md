@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.51](https://github.com/Harmostes/harmostes/compare/v1.12.50...v1.12.51) (2027-01-01)
+
+
+### Bug Fixes
+
+* **skills:** bump pinned skills rev to d7d57cd ([#1214](https://github.com/Harmostes/harmostes/issues/1214)) ([3c63096](https://github.com/Harmostes/harmostes/commit/3c6309680b0f858a95acc1d078168e1d5ded9588))
+
 ## [1.12.50](https://github.com/Harmostes/harmostes/compare/v1.12.49...v1.12.50) (2027-01-01)
 
 
