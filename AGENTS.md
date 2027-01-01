@@ -1,7 +1,8 @@
 # AGENTS.md — harmostes kernel
 
 Routing for agents working in this repository. The full operating manual is
-`.agents/skills/harmostes/SKILL.md` (workflow machinery) and the wiki
+`skills/harmostes/SKILL.md` (workflow machinery; the skill's home is this
+repo — tibrezus/agents links it as a git submodule) and the wiki
 (one hop from Home).
 
 ## Configuration is NOT decided here
