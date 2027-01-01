@@ -496,7 +496,7 @@ func TestBuildJobServesFreshSkills(t *testing.T) {
 	guardIdx := strings.Index(cmd, `[ -f /tmp/agents/.gitmodules ]`)
 	grepIdx := strings.Index(cmd, `grep -q 'path = .harmostes' /tmp/agents/.gitmodules`)
 	subIdx := strings.Index(cmd, `git -C /tmp/agents submodule update --init --checkout --depth 1 .harmostes`)
-	if guardIdx < 0 || grepIdx < 0 || subIdx < 0 || !(guardIdx < grepIdx && grepIdx < subIdx) {
+	if guardIdx < 0 || grepIdx < 0 || subIdx < 0 || guardIdx >= grepIdx || grepIdx >= subIdx {
 		t.Fatalf("sync-skills must carry the guarded .harmostes submodule step (guard test, then grep guard, then update) in that order, got %q", cmd)
 	}
 	if !strings.Contains(cmd, `if [ -f /tmp/agents/.gitmodules ] && grep -q 'path = .harmostes' /tmp/agents/.gitmodules; then git -C /tmp/agents submodule update --init --checkout --depth 1 .harmostes; fi`) {
