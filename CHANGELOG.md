@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.49](https://github.com/Harmostes/harmostes/compare/v1.12.48...v1.12.49) (2027-01-01)
+
+
+### Features
+
+* **skills:** the harmostes skill's home is this repo — skills/harmostes/ ([#1194](https://github.com/Harmostes/harmostes/issues/1194)) ([5c8ee45](https://github.com/Harmostes/harmostes/commit/5c8ee45749906f0e4444f17420d67bb65abfa3ce))
+
 ## [1.12.48](https://github.com/Harmostes/harmostes/compare/v1.12.47...v1.12.48) (2026-12-30)
 
 
