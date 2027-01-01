@@ -96,15 +96,55 @@ func SkillsTokenSecret() string {
 // helper through its own shell when the host asks for credentials — the
 // helper string here is fixed path-only data, never the token). `clone -c`
 // writes the helper into the new repo's config, so the pinned-rev fetch
-// inherits it. The helper echoes an empty password if the mount is absent,
-// which GitHub answers with 401 — a loud init failure, not a silent
-// anonymous clone.
+// inherits it — but a `git submodule update` spawns a FRESH `git clone`
+// for the submodule that reads only its own/global config and never
+// invokes the parent's helper (verified git 2.39.5). The token branch
+// therefore passes the SAME `-c credential.helper=...` flag explicitly
+// before the `submodule` subcommand; the anonymous branch carries no
+// flag. The helper echoes an empty password if the mount is absent, which
+// GitHub answers with 401 — a loud init failure, not a silent anonymous
+// clone.
+//
+// Since tibrezus/agents#187 the harmostes skill's canonical home is THIS
+// repo (skills/harmostes/) and the agents repo links it through git: a
+// `.harmostes` gitlink marked `update = none` in .gitmodules (so recursive
+// checkouts of harmostes — which embeds agents as `.agents` — never recurse
+// through it) plus a `skills/harmostes -> ../.harmostes/skills/harmostes`
+// symlink. The sync therefore materializes the submodule after the rev
+// checkout, GUARDED: the guard (`[ -f .gitmodules ] && grep 'path =
+// .harmostes'`) skips pins that predate the flip (no .gitmodules entry —
+// backward compat with the currently-pinned rev), while a pin that DECLARES
+// the submodule and then cannot fetch it fails the init container loudly
+// (no `|| true`) — a half-served /skills must never look green. The
+// submodule update carries `--checkout` because that flag is what overrides
+// the `update = none` config, and `--depth 1` to keep it cheap.
+//
+// The tree copy is plain `cp -r`, NOT `-L`: the agents tree carries
+// dangling `bailian-*` symlinks into a maintainer home dir, and GNU
+// `cp -rL` stat-fails on them and fails the whole sync (`cannot stat ...
+// No such file or directory`). Symlinks are preserved as-is by the copy;
+// the ONLY dereference is the targeted step after it: when
+// `/skills/harmostes` is a symlink, it is replaced with the fetched
+// submodule's real files, so /skills/harmostes lands as real files on the
+// pod. A pin without the link (pre-flip) leaves the tree copy untouched;
+// a pin WITH the link whose submodule was not fetched fails loudly
+// because the source path does not exist.
 func skillsSyncCommand(tokenSecret string) []string {
-	cloneArgs := `--depth 1`
+	// The helper exists in exactly one Go string (byte-identical mirror in
+	// chart/templates/worker-pool.yaml) and rides BOTH git invocations: the
+	// clone and — token branch only, before the subcommand — the submodule
+	// update (see above for why the latter needs it explicitly).
+	credFlag := ""
 	if tokenSecret != "" {
-		cloneArgs = `-c 'credential.helper=!f() { echo username=x-access-token; echo "password=$(cat ` + SkillsTokenMountPath + `/` + SkillsTokenKey + `)"; }; f' --depth 1`
+		credFlag = `-c 'credential.helper=!f() { echo username=x-access-token; echo "password=$(cat ` + SkillsTokenMountPath + `/` + SkillsTokenKey + `)"; }; f'`
 	}
-	return []string{"sh", "-c", `git clone ` + cloneArgs + ` "$HARMOSTES_SKILLS_REPO" /tmp/agents && { [ -z "$HARMOSTES_SKILLS_REV" ] || { git -C /tmp/agents fetch --depth 1 origin "$HARMOSTES_SKILLS_REV" && git -C /tmp/agents checkout --detach FETCH_HEAD; }; } && mkdir -p /skills && cp -r /tmp/agents/skills/. /skills/ && { echo "[sync-skills] served skills revision: $(git -C /tmp/agents rev-parse HEAD)"; (find /skills -name 'SKILL.md' | sort | xargs -r sha256sum > /skills/.manifest) || echo "[sync-skills] manifest write failed (non-fatal)"; true; }`}
+	cloneArgs := "--depth 1"
+	subArgs := ""
+	if credFlag != "" {
+		cloneArgs = credFlag + " " + cloneArgs
+		subArgs = credFlag + " "
+	}
+	return []string{"sh", "-c", `git clone ` + cloneArgs + ` "$HARMOSTES_SKILLS_REPO" /tmp/agents && { [ -z "$HARMOSTES_SKILLS_REV" ] || { git -C /tmp/agents fetch --depth 1 origin "$HARMOSTES_SKILLS_REV" && git -C /tmp/agents checkout --detach FETCH_HEAD; }; } && { if [ -f /tmp/agents/.gitmodules ] && grep -q 'path = .harmostes' /tmp/agents/.gitmodules; then git -C /tmp/agents ` + subArgs + `submodule update --init --checkout --depth 1 .harmostes; fi; } && mkdir -p /skills && cp -r /tmp/agents/skills/. /skills/ && { if [ -L /skills/harmostes ]; then rm -f /skills/harmostes && cp -r /tmp/agents/.harmostes/skills/harmostes /skills/harmostes; fi; } && { echo "[sync-skills] served skills revision: $(git -C /tmp/agents rev-parse HEAD)"; (find /skills -name 'SKILL.md' | sort | xargs -r sha256sum > /skills/.manifest) || echo "[sync-skills] manifest write failed (non-fatal)"; true; }`}
 }
 
 // skillsInit builds the sync-skills init container (chart mirror: the
