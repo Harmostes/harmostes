@@ -321,6 +321,19 @@ func TestBuildJobSkillsTokenAuth(t *testing.T) {
 	if !strings.Contains(cmd, `-c 'credential.helper=!f() { echo username=x-access-token; echo "password=$(cat /var/run/secrets/harmostes-skills/token)"; }; f'`) {
 		t.Fatalf("token mode must clone via the fixed-path credential helper, got %q", cmd)
 	}
+	// `git submodule update` spawns a FRESH git clone for the submodule that
+	// reads only its own/global config — the parent clone's `-c` helper never
+	// reaches it, so private submodule targets fail auth without this. The
+	// token branch must pass the SAME helper explicitly BEFORE the submodule
+	// subcommand (`-c` and `-C /tmp/agents` both precede it).
+	if !strings.Contains(cmd, `then git -C /tmp/agents -c 'credential.helper=!f() { echo username=x-access-token; echo "password=$(cat /var/run/secrets/harmostes-skills/token)"; }; f' submodule update`) {
+		t.Fatalf("token mode must propagate the credential helper to the submodule update, got %q", cmd)
+	}
+	// Anonymous mode must NOT carry the helper at all — not on the clone,
+	// not on the submodule update.
+	if anon := skillsSyncCommand("")[2]; strings.Contains(anon, "credential.helper") {
+		t.Fatalf("anonymous sync-skills must not carry a credential helper, got %q", anon)
+	}
 	// The secret VALUE has no business anywhere in the podspec; the NAME
 	// only in the volume source (never the command, never env).
 	if strings.Contains(cmd, "harmostes-github-token") {
@@ -480,8 +493,28 @@ func TestBuildJobServesFreshSkills(t *testing.T) {
 	if strings.Contains(cmd, DefaultSkillsRepo) {
 		t.Fatalf("#407: the repo URL must never be spliced into the command string, got %q", cmd)
 	}
-	if !strings.Contains(cmd, "cp -rL /tmp/agents/skills/. /skills/") || !strings.Contains(cmd, ".manifest") {
-		t.Fatalf("sync-skills must copy skills/ (dereferenced) and write the sha256 manifest, got %q", cmd)
+	if !strings.Contains(cmd, "cp -r /tmp/agents/skills/. /skills/") || !strings.Contains(cmd, ".manifest") {
+		t.Fatalf("sync-skills must copy skills/ (plain cp, symlinks preserved) and write the sha256 manifest, got %q", cmd)
+	}
+	if strings.Contains(cmd, "cp -rL") {
+		t.Fatalf("sync-skills must NOT dereference the tree copy: the agents tree carries dangling bailian-* symlinks into a maintainer home dir and cp -rL stat-fails on them (whole sync dies), got %q", cmd)
+	}
+	// The ONLY dereference is the targeted harmostes step AFTER the tree
+	// copy: replace the skills/harmostes symlink with the fetched
+	// submodule's real files, guarded on the link existing. Pre-flip pins
+	// (no link) leave the tree copy untouched; a pin WITH the link whose
+	// submodule was not fetched fails loudly (missing source path).
+	for _, need := range []string{
+		`if [ -L /skills/harmostes ]; then`,
+		`rm -f /skills/harmostes`,
+		`cp -r /tmp/agents/.harmostes/skills/harmostes /skills/harmostes`,
+	} {
+		if !strings.Contains(cmd, need) {
+			t.Fatalf("sync-skills must carry the targeted harmostes dereference (%q), got %q", need, cmd)
+		}
+	}
+	if cpIdx := strings.Index(cmd, `cp -r /tmp/agents/skills/. /skills/`); cpIdx < 0 || cpIdx >= strings.Index(cmd, `[ -L /skills/harmostes ]`) {
+		t.Fatalf("the targeted dereference must run AFTER the tree copy, got %q", cmd)
 	}
 	// The harmostes skill is a git submodule + symlink in the agents repo
 	// (tibrezus/agents#187): `skills/harmostes -> ../.harmostes/skills/harmostes`
