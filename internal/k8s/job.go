@@ -99,12 +99,28 @@ func SkillsTokenSecret() string {
 // inherits it. The helper echoes an empty password if the mount is absent,
 // which GitHub answers with 401 — a loud init failure, not a silent
 // anonymous clone.
+//
+// Since tibrezus/agents#187 the harmostes skill's canonical home is THIS
+// repo (skills/harmostes/) and the agents repo links it through git: a
+// `.harmostes` gitlink marked `update = none` in .gitmodules (so recursive
+// checkouts of harmostes — which embeds agents as `.agents` — never recurse
+// through it) plus a `skills/harmostes -> ../.harmostes/skills/harmostes`
+// symlink. The sync therefore materializes the submodule after the rev
+// checkout, GUARDED: the guard (`[ -f .gitmodules ] && grep 'path =
+// .harmostes'`) skips pins that predate the flip (no .gitmodules entry —
+// backward compat with the currently-pinned rev), while a pin that DECLARES
+// the submodule and then cannot fetch it fails the init container loudly
+// (no `|| true`) — a half-served /skills must never look green. The
+// submodule update carries `--checkout` because that flag is what overrides
+// the `update = none` config, and `--depth 1` to keep it cheap. The copy is
+// `cp -rL` (dereference) so /skills/harmostes lands as real files on the
+// pod, not a dangling symlink.
 func skillsSyncCommand(tokenSecret string) []string {
 	cloneArgs := `--depth 1`
 	if tokenSecret != "" {
 		cloneArgs = `-c 'credential.helper=!f() { echo username=x-access-token; echo "password=$(cat ` + SkillsTokenMountPath + `/` + SkillsTokenKey + `)"; }; f' --depth 1`
 	}
-	return []string{"sh", "-c", `git clone ` + cloneArgs + ` "$HARMOSTES_SKILLS_REPO" /tmp/agents && { [ -z "$HARMOSTES_SKILLS_REV" ] || { git -C /tmp/agents fetch --depth 1 origin "$HARMOSTES_SKILLS_REV" && git -C /tmp/agents checkout --detach FETCH_HEAD; }; } && mkdir -p /skills && cp -r /tmp/agents/skills/. /skills/ && { echo "[sync-skills] served skills revision: $(git -C /tmp/agents rev-parse HEAD)"; (find /skills -name 'SKILL.md' | sort | xargs -r sha256sum > /skills/.manifest) || echo "[sync-skills] manifest write failed (non-fatal)"; true; }`}
+	return []string{"sh", "-c", `git clone ` + cloneArgs + ` "$HARMOSTES_SKILLS_REPO" /tmp/agents && { [ -z "$HARMOSTES_SKILLS_REV" ] || { git -C /tmp/agents fetch --depth 1 origin "$HARMOSTES_SKILLS_REV" && git -C /tmp/agents checkout --detach FETCH_HEAD; }; } && { if [ -f /tmp/agents/.gitmodules ] && grep -q 'path = .harmostes' /tmp/agents/.gitmodules; then git -C /tmp/agents submodule update --init --checkout --depth 1 .harmostes; fi; } && mkdir -p /skills && cp -rL /tmp/agents/skills/. /skills/ && { echo "[sync-skills] served skills revision: $(git -C /tmp/agents rev-parse HEAD)"; (find /skills -name 'SKILL.md' | sort | xargs -r sha256sum > /skills/.manifest) || echo "[sync-skills] manifest write failed (non-fatal)"; true; }`}
 }
 
 // skillsInit builds the sync-skills init container (chart mirror: the

@@ -32,11 +32,11 @@ var (
 // skillCLIVerbs parses the CLI verb table of references/suite.md: the first
 // cell of each row holds one or more backticked spans whose leading words
 // are "noun verb" (anything after the verb is the argument spec and is
-// ignored). A span that opens with a verb instead of a noun continues the
-// previous span's noun — the table writes `template list` / `template get
-// <n>` and `connectionprofile list` / `get <n>`. nouns is the registry's
-// noun set, used to tell a shorthand verb span from a noun span.
-func skillCLIVerbs(doc string, nouns map[string]bool) map[string]map[string]bool {
+// ignored). A span whose second field looks like an argument spec — it
+// starts with `<…>` or `[…]` — is shorthand for the previous noun: the
+// table writes `template list` / `template get <n>` and `connectionprofile
+// list` / `get <n>`.
+func skillCLIVerbs(doc string) map[string]map[string]bool {
 	verbs := map[string]map[string]bool{}
 	prevNoun := ""
 	for _, line := range strings.Split(doc, "\n") {
@@ -131,14 +131,12 @@ func skillMCPTokens(section string) []string {
 // capabilities. Returns human-readable drift lines (empty = in sync).
 func skillDrift(skillMD, suiteMD string, caps []Capability) []string {
 	registry := map[string]map[string]bool{}
-	nouns := map[string]bool{}
 	tools := map[string]bool{}
 	for _, c := range caps {
 		if registry[c.Noun] == nil {
 			registry[c.Noun] = map[string]bool{}
 		}
 		registry[c.Noun][c.Verb] = true
-		nouns[c.Noun] = true
 		tools[c.MCPTool()] = true
 	}
 	var errs []string
@@ -149,7 +147,7 @@ func skillDrift(skillMD, suiteMD string, caps []Capability) []string {
 		what  string
 		verbs map[string]map[string]bool
 	}{
-		{"skills/harmostes/references/suite.md CLI table", skillCLIVerbs(suiteMD, nouns)},
+		{"skills/harmostes/references/suite.md CLI table", skillCLIVerbs(suiteMD)},
 		{"skills/harmostes/SKILL.md inline verb inventory", skillInlineVerbs(skillMD)},
 	}
 	for _, inv := range inventories {

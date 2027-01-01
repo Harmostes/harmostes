@@ -480,8 +480,30 @@ func TestBuildJobServesFreshSkills(t *testing.T) {
 	if strings.Contains(cmd, DefaultSkillsRepo) {
 		t.Fatalf("#407: the repo URL must never be spliced into the command string, got %q", cmd)
 	}
-	if !strings.Contains(cmd, "cp -r /tmp/agents/skills/. /skills/") || !strings.Contains(cmd, ".manifest") {
-		t.Fatalf("sync-skills must copy skills/ and write the sha256 manifest, got %q", cmd)
+	if !strings.Contains(cmd, "cp -rL /tmp/agents/skills/. /skills/") || !strings.Contains(cmd, ".manifest") {
+		t.Fatalf("sync-skills must copy skills/ (dereferenced) and write the sha256 manifest, got %q", cmd)
+	}
+	// The harmostes skill is a git submodule + symlink in the agents repo
+	// (tibrezus/agents#187): `skills/harmostes -> ../.harmostes/skills/harmostes`
+	// with `update = none` in .gitmodules. The sync must materialize it —
+	// but GUARDED, because pins before the flip carry no `.harmostes` entry
+	// (backward compat): the `[ -f .gitmodules ]`+grep guard must precede
+	// the submodule update, the update must carry `--checkout` (the flag
+	// that overrides `update = none`) `--depth 1 .harmostes`, and nothing
+	// may swallow a submodule fetch failure (`|| true`) — a declared-but-
+	// unfetchable submodule must fail the init container loudly, never
+	// serve half of /skills.
+	guardIdx := strings.Index(cmd, `[ -f /tmp/agents/.gitmodules ]`)
+	grepIdx := strings.Index(cmd, `grep -q 'path = .harmostes' /tmp/agents/.gitmodules`)
+	subIdx := strings.Index(cmd, `git -C /tmp/agents submodule update --init --checkout --depth 1 .harmostes`)
+	if guardIdx < 0 || grepIdx < 0 || subIdx < 0 || !(guardIdx < grepIdx && grepIdx < subIdx) {
+		t.Fatalf("sync-skills must carry the guarded .harmostes submodule step (guard test, then grep guard, then update) in that order, got %q", cmd)
+	}
+	if !strings.Contains(cmd, `if [ -f /tmp/agents/.gitmodules ] && grep -q 'path = .harmostes' /tmp/agents/.gitmodules; then git -C /tmp/agents submodule update --init --checkout --depth 1 .harmostes; fi`) {
+		t.Fatalf("sync-skills submodule step must be the guarded if/then/fi form (guard-skip on pre-flip pins, loud failure on declared-but-unfetchable), got %q", cmd)
+	}
+	if strings.Contains(cmd, "|| true") {
+		t.Fatalf("sync-skills must not swallow failures with || true (a submodule fetch failure must fail loudly), got %q", cmd)
 	}
 	mountsSkills := false
 	for _, m := range ic.VolumeMounts {
