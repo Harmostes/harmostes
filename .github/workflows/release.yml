@@ -75,7 +75,7 @@ jobs:
       - name: Install gettext-base
         run: which envsubst || (sudo apt-get update -q && sudo apt-get install -y gettext-base)
 
-      - uses: sigstore/cosign-installer@v4.1.1
+      - uses: sigstore/cosign-installer@v4.1.4
 
       - uses: anchore/sbom-action/download-syft@v0
 
@@ -204,7 +204,7 @@ jobs:
       - name: Install gettext-base
         run: which envsubst || (sudo apt-get update -q && sudo apt-get install -y gettext-base)
 
-      - uses: sigstore/cosign-installer@v4.1.1
+      - uses: sigstore/cosign-installer@v4.1.4
 
       - uses: anchore/sbom-action/download-syft@v0
 
